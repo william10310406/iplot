@@ -138,7 +138,7 @@ def ready() -> None:
     """開機程式問：這一份核心的每一塊都載得起來嗎？載不起來就丟（語法錯、少了檔案），開機程式換下一份。"""
     import importlib
 
-    for name in ("core.core", "core.app", "core.worker", "core.bundled", "ui.cli", "ui.install", "ui.errlog", "ui.menu"):
+    for name in ("core.core", "core.app", "core.worker", "core.bundled", "ui.cli", "ui.install", "ui.errlog"):
         importlib.import_module(name)
 
 

@@ -13,8 +13,10 @@ import sys
 import threading
 from pathlib import Path
 
+import panel_web
 import pytest
 from conftest import FakeApp, FakeView, FakeWebview, make_module, until
+from panel_text import T as PANEL_T
 from test_report import (  # noqa: F401
     MODULE,
     load,
@@ -45,7 +47,7 @@ def other(**kw):
     return dataclasses.replace(ERR, **kw)
 
 
-# ── 同一種錯誤只問一次（errlog.Offer）──
+# ── 同一種錯誤只問一次（panel_web.Offer）──
 
 class Clock:
     def __init__(self):
@@ -56,14 +58,14 @@ class Clock:
 
 
 def test_offer_asks_once_for_the_same_kind_and_place():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert offer.due(ERR)
     assert not offer.due(ERR)
     assert not offer.due(other(message="'name'", traceback_text="另一段"))  # 類型、檔案、行號一樣就是同一種
 
 
 def test_offer_asks_again_for_a_different_kind_file_or_line():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert offer.due(ERR)
     assert offer.due(other(kind="ValueError"))
     assert offer.due(other(line=3))
@@ -72,7 +74,7 @@ def test_offer_asks_again_for_a_different_kind_file_or_line():
 
 def test_offer_asks_again_after_the_window():
     clock = Clock()
-    offer = errlog.Offer(window=600, clock=clock)
+    offer = panel_web.Offer(window=600, clock=clock)
     assert offer.due(ERR)
     clock.now += 599
     assert not offer.due(ERR)
@@ -81,13 +83,13 @@ def test_offer_asks_again_after_the_window():
 
 
 def test_offer_muted_never_asks():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     offer.muted = True
     assert not offer.due(ERR) and not offer.due(other(kind="ValueError"))
 
 
 def test_offer_skips_config_errors_and_the_reporter_skips_its_own_errors():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert not offer.due(other(source="config", module=None))
     assert offer.due(other(source="core", module=None))
     assert not lasterror.worth_reporting(other(module=REPORT_MODULE), REPORT_MODULE)  # 它壞了不能蓋掉原本那一筆
@@ -96,20 +98,20 @@ def test_offer_skips_config_errors_and_the_reporter_skips_its_own_errors():
 
 def test_offer_skips_a_cancelled_question_but_asks_about_the_modules_own_eoferror():
     # 體驗 2-08：在提問框按取消是使用者自己的動作；模組自己丟的 EOFError 才是模組的錯
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert not offer.due(other(kind="InputCancelled", message=T["input_cancelled"]))
     assert offer.due(other(kind="EOFError", message=T["input_cancelled"]))
 
 
-# ── 最近的訊息與 logs/last-error.json（errlog.Recent、lasterror.write）──
+# ── 最近的訊息與 logs/last-error.json（panel_web.Recent、lasterror.write）──
 
 def test_recent_keeps_the_last_lines_and_splits_multiline_text():
-    recent = errlog.Recent()
-    for i in range(errlog.RECENT + 5):
+    recent = panel_web.Recent()
+    for i in range(panel_web.RECENT + 5):
         recent.add(f"第 {i} 行")
     recent.add("甲\n乙")
     lines = recent.lines()
-    assert len(lines) == errlog.RECENT and lines[-2:] == ["甲", "乙"]
+    assert len(lines) == panel_web.RECENT and lines[-2:] == ["甲", "乙"]
 
 
 def test_write_puts_the_error_and_recent_lines_in_last_error_json(home):
@@ -257,7 +259,7 @@ def test_web_offer_asks_and_report_runs_on_error(live, home):
     answer_offer(panel, window, {"report": True, "mute": False})
     until(lambda: (home / "got.txt").exists())  # 答了回報：在問的那條執行緒裡交給提供者
     assert (home / "got.txt").read_text() == "ZeroDivisionError\n"
-    assert T["offer_report"].split("\n")[0] in offers(window)[0][1]
+    assert PANEL_T["offer_report"].split("\n")[0] in offers(window)[0][1]
 
 
 def test_web_offer_same_error_twice_asks_once(live, home):
@@ -382,37 +384,7 @@ def test_on_panel_error_pressed_opens_the_report(load, home, monkeypatch):
     assert seen == [(LOUD, ["a"])]
 
 
-# ── tkinter 面板 ──
-
-def test_tk_offer_once_and_mute(home, monkeypatch):
-    tkinter = pytest.importorskip("tkinter")
-    from conftest import new_tk
-    probe = new_tk()  # 只有 Linux 沒有顯示器才跳過
-    probe.update()  # macOS 的 Tk 9.0：沒跑過事件迴圈就 destroy，之後的事件迴圈會當掉（test_tk_smoke 的 _probe）
-    probe.destroy()
-    from ui.tk import Panel
-
-    install_reporter(home, ON_ERROR)
-    p = Panel("0.6.2", safe=True)
-    try:
-        core = Core(home, DEFAULT_CONFIG, p)
-        p.attach(core)
-        asked = []
-        monkeypatch.setattr(p, "ask_offer", lambda prompt: asked.append(prompt) or {"report": True, "mute": True})
-        p.report(ERR)
-        p.report(ERR)
-        p.root.update()
-        assert len(asked) == 1 and p.offer.muted
-        assert (home / "got.txt").read_text() == "KeyError\n"
-        p.report(other(kind="ValueError"))
-        p.root.update()
-        assert len(asked) == 1
-        assert json.loads((home / "logs" / "last-error.json").read_text(encoding="utf-8"))["kind"] == "ValueError"
-    finally:
-        p.root.update()
-        p.root.destroy()
-    assert tkinter
-
+# ── 救援面板（tkinter）：不問要不要回報，取消只說一行（D176）──
 
 def test_tk_cancelling_a_question_is_one_neutral_line_not_an_error(home, monkeypatch):
     pytest.importorskip("tkinter")
@@ -426,14 +398,12 @@ def test_tk_cancelling_a_question_is_one_neutral_line_not_an_error(home, monkeyp
     p = Panel("0.6.2", safe=True)
     try:
         p.attach(Core(home, DEFAULT_CONFIG, p))
-        asked = []
-        monkeypatch.setattr(p, "ask_offer", lambda prompt: asked.append(prompt) or {"report": True, "mute": False})
         p.report(other(kind="InputCancelled", message=T["input_cancelled"]))
         p.root.update()
         text = p.messages.get("1.0", "end")
         assert T["module_cancelled"].format(module="科學計算") in text
-        assert "EOFError" not in text and "InputCancelled" not in text and T["report_issue"] not in text
-        assert not asked and not (home / "logs" / "last-error.json").exists()
+        assert "EOFError" not in text and "InputCancelled" not in text and PANEL_T["report_issue"] not in text
+        assert not (home / "logs" / "last-error.json").exists()
         p.report(other(kind="EOFError"))  # 模組自己丟的照舊是錯誤
         p.root.update()
         assert "EOFError" in p.messages.get("1.0", "end")

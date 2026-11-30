@@ -8,6 +8,7 @@
 - 面板第一次畫出模組才把這一份記成 `.local/核心.good`；只 import 得過、畫不出來的不算（D173）。
 
 ### 變更
+- 後備的 tkinter 面板縮成救援面板，拿掉右鍵選單、「回報這個問題」與自動問要不要回報；核心不再認得 `menu.module`、`panel.error` 這兩個角色名（D176）。
 - 拿掉沒人用的 `history.restore`、`create.template`（D173）。
 - 新增 `Core.panel_api = 1`：面板能用的核心成員，見 `docs/api.md`「面板介面」（D175）。
 
