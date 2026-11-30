@@ -10,6 +10,7 @@
 ### 變更
 - 後備的 tkinter 面板縮成救援面板，拿掉右鍵選單、「回報這個問題」與自動問要不要回報；核心不再認得 `menu.module`、`panel.error` 這兩個角色名（D176）。
 - 拿掉沒人用的 `history.restore`、`create.template`（D173）。
+- 面板停在哪一層由面板自己記，核心不記（`api_version` 8、`panel_api` 2）：`app.modules` 是最上層，`app.run("名稱")` 先找叫的模組旁邊（D177）。
 - 新增 `Core.panel_api = 1`：面板能用的核心成員，見 `docs/api.md`「面板介面」（D175）。
 
 ## [1.0.1] - 2026-11-26

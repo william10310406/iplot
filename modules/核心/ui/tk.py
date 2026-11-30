@@ -10,8 +10,9 @@ from tkinter import filedialog, messagebox, simpledialog
 
 from core.core import Core
 from core.errors import describe
+from core.scan import is_module
 from core.text import T
-from core.types import ErrorInfo, Group, ModuleInfo, Scope
+from core.types import ErrorInfo, Group, ModuleInfo
 
 COLORS = {"here": "blue", "parent": "red", "extra": "green"}
 
@@ -25,6 +26,7 @@ class Panel:
         self.root.title(self.title + (T["safe_mode"] if safe else ""))
         self.root.geometry("420x600")
         self.core: Core | None = None
+        self.stack: list[ModuleInfo] = []  # 進到了哪一層：面板自己記，核心不知道（D177）
         self.crumbs = tk.Frame(self.root)
         self.crumbs.pack(fill="x", padx=8, pady=4)
         self.messages = tk.Text(self.root, height=10, wrap="word", state="disabled")
@@ -60,17 +62,32 @@ class Panel:
         if event.widget is self.root and self.core:
             self.core.rescan()
 
-    def show(self, scope: Scope) -> None:
-        """把範圍畫成麵包屑和按鈕；每次整個重畫。"""
+    def show(self, groups: tuple[Group, ...]) -> None:
+        """畫麵包屑和按鈕；每次整個重畫。進到下一層時只畫那一層（資料夾被刪掉了就退到還在的那一層）。"""
+        gone = next((i for i, m in enumerate(self.stack) if not is_module(m.folder)), len(self.stack))
+        del self.stack[gone:]
+        if self.stack:
+            here = self.stack[-1]
+            groups = (Group(here.title, self.stack[0].level, here.folder, self.core.children_of(here)),)
         for frame in (self.crumbs, self.body):
             for w in frame.winfo_children():
                 w.destroy()
-        for i, crumb in enumerate(scope.crumbs):
+        for i, crumb in enumerate(("iPLoT", *(m.title for m in self.stack))):
             if i:
                 tk.Label(self.crumbs, text="▸").pack(side="left")
-            tk.Button(self.crumbs, text=crumb, command=lambda i=i: self.core.back(i)).pack(side="left")
-        for group in scope.groups:
+            tk.Button(self.crumbs, text=crumb, command=lambda i=i: self.back(i)).pack(side="left")
+        for group in groups:
             self._group(group)
+
+    def enter(self, info: ModuleInfo) -> None:
+        """進到 info 底下那一層。"""
+        self.stack.append(info)
+        self.core.rescan()
+
+    def back(self, depth: int) -> None:
+        """麵包屑回上；0 是最上層。"""
+        del self.stack[depth:]
+        self.core.rescan()
 
     def _group(self, group: Group) -> None:
         head = tk.Frame(self.body)
@@ -90,7 +107,8 @@ class Panel:
         button = tk.Button(row, text=text, fg=color, anchor="w", command=lambda: self.core.press(info))
         button.pack(side="left", fill="x", expand=True)
         if info.has_children:
-            tk.Button(row, text="▸", command=lambda: self.core.enter(info)).pack(side="left")
+            tk.Button(row, text="▸", command=lambda: self.enter(info)).pack(side="left")
+
     def _create(self, parent: Path) -> None:
         name = self.ask(T["ask_name"])
         if name is not None:

@@ -651,7 +651,7 @@ def copied(home):
 
 
 def make_app(home):
-    """真的 App：app.home 是 tmp 的 iPLoT、app.version 是核心的版本；FakeCore 的 all_modules() 是空的。"""
+    """真的 App：app.home 是 tmp 的 iPLoT、app.version 是核心的版本；FakeCore 的 top() 看 tmp 的 modules/。"""
     return App(FakeCore(home, DEFAULT_CONFIG, FakeView()), copied(home))
 
 
@@ -2179,14 +2179,15 @@ ENV_LINE = "iPLoT 0.6.0・macOS 26.5（arm64）・Python 3.14.7"  # short_env �
 
 
 class ModulesCore(FakeCore):
-    """FakeCore，all_modules()（也就是 app.modules）回給定的 ModuleInfo：面板目前範圍內的模組。"""
+    """FakeCore，top()（也就是 app.modules）只有一組、裝著給定的 ModuleInfo：最上層的模組。"""
 
     def __init__(self, home, config, view, modules):
         super().__init__(home, config, view)
         self.modules = tuple(modules)
 
-    def all_modules(self):
-        return self.modules
+    def top(self):
+        from core.types import Group
+        return (Group("", "here", self.home, self.modules),)
 
 
 def science(home):
@@ -2216,7 +2217,7 @@ def test_run_opens_the_menu_page(load, tmp_path, web, opened):
     pages = [e for e in view.events if e[0] == "page-open"]
     assert len(pages) == 1 and pages[0][1] == "回報與討論"
     data = page_data(pages[0][2])
-    assert data["mode"] == "menu" and data["modules"] == [] and data["short_env"].startswith("iPLoT ")
+    assert data["mode"] == "menu" and data["modules"] == ["回報與討論"] and data["short_env"].startswith("iPLoT ")
     assert data["hint"] == load("report").HINT  # 換到預覽那一段才顯示（page.html 的 show），字一樣從資料來
     assert [e[0] for e in view.events] == ["page-open", "page-closed"]  # 沒送：不寫訊息區、不指檔案
     assert opened == []

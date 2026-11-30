@@ -148,6 +148,8 @@ def open_panel(app, home: pathlib.Path, *, ps=_ps, lsof=_lsof, popen=subprocess.
 def start(app, core, note=None, err=None, *, execv=os.execv):
     """開機程式交來 app 與核心（指令集）：開網頁面板，視窗關掉才回來（D162）。note 是要先寫進訊息區的話，
     err 是 config.py 的錯誤。lib/ 裡沒有 pywebview、或它找不到能用的視窗套件時丟 ImportError，開機程式會去裝、或退到後備面板。"""
+    if getattr(core, "panel_api", 1) < 2:  # 這一版自己記在哪一層，要核心的 top、children_of（D177）；舊核心退到救援面板
+        raise RuntimeError("這一版主控面板要比較新的 iPLoT，請在救援面板按「更新」")
     from panel_web import WebPanel  # 這個資料夾的檔：開機程式把資料夾放在 sys.path 最前面
 
     with contextlib.suppress(Exception):  # Dock 上寫「iPLoT」，不是「Python」（D166）；要在開視窗之前，做不到也照開

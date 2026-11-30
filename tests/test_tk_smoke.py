@@ -124,6 +124,20 @@ def test_enter_child_breadcrumb_and_warning_mark(home, panel):
     assert button(panel.body, "A") and button(panel.body, "⚠ Bad")
 
 
+def test_a_deleted_layer_falls_back_to_the_top(home, panel):
+    """D177：救援面板自己記在哪一層；那個資料夾被刪掉，重掃時退回最上層，不報錯。"""
+    import shutil
+    make_module(make_module(home / "modules", "A"), "C")
+    core = started(home, panel)
+    button(panel.body, "▸").invoke()
+    panel.root.update()
+    assert [m.name for m in panel.stack] == ["A"]
+    shutil.rmtree(home / "modules" / "A")
+    core.rescan()
+    panel.root.update()
+    assert panel.stack == [] and [b.cget("text") for b in widgets(panel.crumbs, tkinter.Button)] == ["iPLoT"]
+
+
 def test_open_file_button_uses_core_action(home, panel, monkeypatch):
     started(home, panel)
     seen = []
@@ -151,7 +165,7 @@ def test_the_rescue_panel_has_no_report_button_and_no_right_click_menu(home, pan
     make_module(home / "modules", "選單", MENU_SRC)
     make_module(home / "modules", "A", "def run(app):\n    1/0\n")
     core = started(home, panel)
-    [a] = [m for m in core.all_modules() if m.title == "A"]
+    [a] = [m for g in core.top() for m in g.modules if m.title == "A"]
     core.press(a)
     panel.root.update()
     assert embedded(panel) == [T["open_file"]]

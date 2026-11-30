@@ -866,7 +866,7 @@ def entry(load, home, monkeypatch):
         """main.py --run 找好模組之後的那一頭：真的 Core（不另開程序），在假的小視窗裡跑 name。"""
         app = real_app(home, config)
         core = app._core
-        info = next((m for m in core.all_modules() if m.name == name), None)
+        info = next((m for g in core.top() for m in g.modules if m.name == name), None)
         return window.outside(app, core, folder, info, list(files), problem, config_error, webview=wv)
 
     return types.SimpleNamespace(run=run, window=window, go=go, outside=outside, wv=wv, synced=synced, alerts=alerts,
@@ -1022,7 +1022,7 @@ def test_button_remembers_python_syncs_and_opens_the_page(load, home, monkeypatc
     view = FakeView()
     core = Core(home, DEFAULT_CONFIG, view)
     core.rescan()
-    [info] = [m for m in core.all_modules() if m.name == "互通"]
+    [info] = [m for g in core.top() for m in g.modules if m.name == "互通"]
     result = core.press(info, quiet=True)
     assert result.ok, result.error
     [(title, html, api)] = [e[1] for e in view.events if e[0] == "page"]
@@ -1239,7 +1239,7 @@ FAKE_CALENDAR = ('"""假的行事曆：不開真的行事曆，只說一句。""
 
 def found(core, name):
     core.rescan()
-    [info] = [m for m in core.all_modules() if m.name == name]
+    [info] = [m for g in core.top() for m in g.modules if m.name == name]
     return info
 
 
@@ -1505,7 +1505,7 @@ def test_an_added_snippet_does_nothing_inside_iplot(load, home, monkeypatch):
     monkeypatch.setattr(subprocess, "call", lambda *a, **k: pytest.fail("在 iPLoT 裡不該交出去"))
     c = Core(home, DEFAULT_CONFIG, FakeView())
     c.rescan()
-    assert c.press(next(m for m in c.all_modules() if m.name == "A")).ok
+    assert c.press(next(m for g in c.top() for m in g.modules if m.name == "A")).ok
 
 
 def test_an_added_snippet_without_iplot_runs_it_as_a_plain_script(load, tmp_path):

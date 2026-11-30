@@ -135,6 +135,20 @@ def test_nested_scope_is_one_child_group(panel, bridge, window, home):
     assert window.calls("show")[-1][0]["crumbs"] == ["iPLoT"]
 
 
+def test_the_panel_keeps_its_own_layer_and_drops_a_deleted_one(panel, bridge, window, home):
+    """D177：停在哪一層是面板自己記的；那一層的資料夾被刪掉，重掃時退回還在的那一層，不報錯。"""
+    folder = make_module(home / "modules", "A")
+    make_module(folder, "kid")
+    rescan(panel)
+    bridge.enter(str(folder.resolve()))
+    panel.wait()
+    assert [m.name for m in panel.stack] == ["A"] and not hasattr(panel.core, "scope")
+    import shutil
+    shutil.rmtree(folder)
+    rescan(panel)
+    assert window.calls("show")[-1][0]["crumbs"] == ["iPLoT"] and panel.stack == []
+
+
 def test_extra_root_shows_the_config_string_and_missing_root_has_note(home, tmp_path):
     p = WebPanel(home, "0.4.0", False, webview=FakeWebview())
     p.attach(Core(home, dataclasses.replace(DEFAULT_CONFIG, roots=("modules", "/nonexistent/x")), p))
@@ -224,8 +238,7 @@ def DEFAULT_INFO(folder):
 
 
 def test_scope_json_takes_any_icon_function(panel):
-    scope = dataclasses.replace(panel.core.scope)
-    assert scope_json(scope, lambda info: {"text": "x"})["crumbs"] == ["iPLoT"]
+    assert scope_json(["iPLoT"], panel.core.top(), lambda info: {"text": "x"})["crumbs"] == ["iPLoT"]
 
 
 # 工作執行緒

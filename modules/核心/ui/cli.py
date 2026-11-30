@@ -66,7 +66,7 @@ def resolve(core: Core, target: str, cwd: Path) -> tuple[ModuleInfo | None, str 
     if "/" in target or target.startswith("~"):
         return None, T["cli_gone"].format(path=target)
     name = unicodedata.normalize("NFC", target)
-    found = [m for m in core.all_modules() if m.name == name]
+    found = [m for g in core.top() for m in g.modules if m.name == name]
     if len(found) == 1:
         return found[0], None
     return None, T["ambiguous" if found else "not_found"].format(name=name, paths="\n".join(str(m.folder) for m in found))

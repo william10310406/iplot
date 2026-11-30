@@ -17,13 +17,14 @@ from .app import App
 from .create import AlreadyExists, BadName, new_module
 from .errors import describe, from_exception, reason
 from .text import T
-from .types import DEFAULT_CONFIG, Config, ErrorInfo, Group, ModuleInfo, Result, Root, Scope
+from .types import DEFAULT_CONFIG, Config, ErrorInfo, Group, ModuleInfo, Result, Root
 
 
 class View(Protocol):
-    """面板要做到的事：ui/ 裡的面板實作，測試用 FakeView。"""
+    """面板要做到的事：ui/ 裡的面板實作，測試用 FakeView。show 收到最上層的每一組；
+    面板停在哪一層、麵包屑怎麼排是面板自己的事，核心不記（D177）。"""
 
-    def show(self, scope: Scope) -> None: ...
+    def show(self, groups: tuple[Group, ...]) -> None: ...
     def log(self, text: str) -> None: ...
     def report(self, error: ErrorInfo) -> None: ...
     def ask(self, prompt: str, default: str = "") -> str | None: ...
@@ -64,19 +65,17 @@ def load_config(path: Path) -> tuple[Config, ErrorInfo | None]:
 
 
 class Core:
-    """iPLoT 的編排：重掃、進入／返回、按下、依名稱執行、依角色找模組（D159）、新增、回報核心錯誤。
+    """iPLoT 的編排：重掃、按下、依名稱執行、依角色找模組（D159）、新增、回報核心錯誤。
     separate：每按一次另開一個工作程序跑（D161，網頁面板用）；remote：自己就是工作程序，對主程序發問的函式。"""
 
-    panel_api = 1  # 面板（提供 main、run.outside 的模組）能碰的核心成員，見 docs/api.md「面板介面」；只加不減，要拿掉就升（D175）
+    panel_api = 2  # 面板（提供 main、run.outside 的模組）能碰的核心成員，見 docs/api.md「面板介面」；只加不減，要拿掉就升（D175）
     up: Callable[[], None] | None = None  # 第一次畫出模組時叫一次（ui/start.py 設的：把這一份核心記成開得起來的，D173）
 
     def __init__(self, home: Path, config: Config, view: View, safe: bool = False,
                  separate: bool = False, remote: Any = None) -> None:
         self.home, self.config, self.view, self.safe = home, config, view, safe
         self.separate, self.remote, self._blobs = separate, remote, {}  # _blobs：工作程序交回來的 memory（pickle 過）
-        self.scope = Scope(("iPLoT",), ())
         self.memories: dict[Path, dict] = {}
-        self._stack: list[ModuleInfo] = []
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -85,39 +84,25 @@ class Core:
         return scan.roots_from_config(self.home, ("modules",) if self.safe else self.config.roots)
 
     def rescan(self) -> None:
-        """重掃目前範圍並重畫；模組執行中只先記著，等執行結束才做。工作程序裡交給主程序做。"""
+        """重掃最上層並交給面板重畫；模組執行中只先記著，等執行結束才做。工作程序裡交給主程序做。"""
         if self.remote is not None:
             return self.remote("rescan")
         if self.running and not self.separate:
             self._pending = True
             return
-        gone = [i for i, m in enumerate(self._stack) if not scan.is_module(m.folder)]
-        del self._stack[gone[0] if gone else len(self._stack):]
-        if self._stack:
-            top = self._stack[-1]
-            kids = tuple(scan.find_children(top.folder, top.root))
-            groups = (Group(top.title, self._stack[0].level, top.folder, kids),)
-        else:
-            groups = tuple(scan.find_modules(self.roots()))
-        self.scope = Scope(("iPLoT", *(m.title for m in self._stack)), groups)
-        self.view.show(self.scope)
+        self.view.show(self.top())
         if (up := Core.up) is not None:  # 開機後第一次畫出模組：這一份核心開得起來，交回開機那一層（ui/start.py）記下來（D173）
             Core.up = None
             up()
 
-    def enter(self, info: ModuleInfo) -> None:
-        """進入下一層，顯示 info 底下的模組。"""
-        self._stack.append(info)
-        self.rescan()
+    def top(self) -> tuple[Group, ...]:
+        """每個根目錄最上層的模組，一個根目錄一組；每次都重新看磁碟。"""
+        return tuple(scan.find_modules(self.roots()))
 
-    def back(self, depth: int) -> None:
-        """麵包屑回上；depth 0 是頂層。"""
-        del self._stack[depth:]
-        self.rescan()
-
-    def all_modules(self) -> tuple[ModuleInfo, ...]:
-        """目前範圍內的所有模組。"""
-        return tuple(m for g in self.scope.groups for m in g.modules)
+    @staticmethod
+    def children_of(info: ModuleInfo) -> tuple[ModuleInfo, ...]:
+        """info 底下的模組（面板進到下一層時顯示的）；每次都重新看磁碟。"""
+        return tuple(scan.find_children(info.folder, info.root))
 
     def press(self, info: ModuleInfo, handler: str = "run", args: tuple = (),
               quiet: bool = False) -> Result:
@@ -166,14 +151,16 @@ class Core:
         threading.Thread(target=self.press, args=(info,), daemon=True).start()
         return None
 
-    def run_by_name(self, name: str | ModuleInfo) -> Result:
-        """執行另一個模組：先找面板目前這一層，找不到再找最上層；同一處有兩個同名就丟 LookupError，不猜。
-        名稱先 NFC 正規化。面板在最上層時只找一次，跟 0.5.0 一樣（D83）。"""
+    def run_by_name(self, name: str | ModuleInfo, near: ModuleInfo | None = None) -> Result:
+        """執行另一個模組：near（叫的那個模組）在下一層就先找它旁邊的，找不到再找最上層；
+        同一處有兩個同名就丟 LookupError，不猜。名稱先 NFC 正規化（D83）。跟面板停在哪一層無關（D177）。"""
         if isinstance(name, str):
             name = unicodedata.normalize("NFC", name)
-            found = [m for m in self.all_modules() if m.name == name]
-            if not found and self._stack:  # 面板停在下一層：退到最上層找
-                found = [m for g in scan.find_modules(self.roots()) for m in g.modules if m.name == name]
+            found = []
+            if near is not None and near.level == "child":
+                found = [m for m in scan.find_children(near.folder.parent, near.root) if m.name == name]
+            if not found:
+                found = [m for g in self.top() for m in g.modules if m.name == name]
             if len(found) != 1:
                 paths = "\n".join(str(m.folder) for m in found)
                 raise LookupError(T["ambiguous" if found else "not_found"].format(name=name, paths=paths))
@@ -183,7 +170,7 @@ class Core:
     def providers(self, role: str) -> list[ModuleInfo]:
         """最上層宣告了 PROVIDES 而且裡面有 role 的模組，依掃描順序（D159）。role 是什麼意思核心不管，
         由提供的模組和使用的模組自己約定。從外面裝進來的（有 .origin，誰放的核心不管）要使用者允許過才算。"""
-        found = [m for g in scan.find_modules(self.roots()) for m in g.modules if role in dict(m.provides)]
+        found = [m for g in self.top() for m in g.modules if role in dict(m.provides)]
         return [m for m in found if self._allowed(m)]
 
     def _allowed(self, info: ModuleInfo) -> bool:
@@ -195,7 +182,7 @@ class Core:
         with contextlib.suppress(OSError):
             if ok.read_text(encoding="utf-8") == stamp:
                 return True
-        tops = (m for g in scan.find_modules(self.roots()) for m in g.modules if not (m.folder / ".origin").exists())
+        tops = (m for g in self.top() for m in g.modules if not (m.folder / ".origin").exists())
         named = {r: n for m in tops for r, n in m.role_names}
         roles = "、".join(named.get(role, role) for role, _ in info.provides)  # 用角色的那一個寫的名字（D166）
         if info.folder in self._declined or not self.view.confirm(T["allow_roles"].format(title=info.title, roles=roles)):

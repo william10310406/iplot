@@ -10,5 +10,6 @@
   "replace_with": "不需要回收；列在這裡是為了讓所有核心改動都在同一張表上", "remove_by": "不回收"},
  {"id": "D174-os", "roles": ["os."], "where": ["modules/核心/core/core.py Core.action", "modules/核心/core/app.py app.open、edit、reveal、terminal、trash"], "why": "app.open 等五個是 0.5 就有的接口（只加不減）；核心替它們把相對路徑換成絕對路徑，交給提供 os.<名字> 的模組", "replace_with": "作業系統模組直接提供 app.open 等，路徑換成絕對路徑由 app 的轉接統一做（不看名字）；app 少了固定方法要升 api_version，所以放到 2.0", "remove_by": "2.0.0"},
  {"id": "D174-page", "roles": ["app.page"], "where": ["modules/核心/core/app.py App.page"], "why": "工作程序裡開頁面要交給提供 app.page 的模組，同時讓面板的狀態列說「頁面開著」（D166）", "replace_with": "頁面模組自己告訴面板頁面開著；App.page 拿掉，走 app. 的轉接（要升 api_version，所以放到 2.0）", "remove_by": "2.0.0"},
- {"id": "D174-cli", "roles": ["run.outside"], "where": ["modules/核心/ui/cli.py"], "why": "python3 main.py --run 有互通時用它的小視窗跑（D163）", "replace_with": "--run 的小視窗改由互通在呼叫 --run 那一頭決定，核心的 --run 只在終端機跑", "remove_by": "1.2.0"}
+ {"id": "D174-cli", "roles": ["run.outside"], "where": ["modules/核心/ui/cli.py"], "why": "python3 main.py --run 有互通時用它的小視窗跑（D163）", "replace_with": "--run 的小視窗改由互通在呼叫 --run 那一頭決定，核心的 --run 只在終端機跑", "remove_by": "1.2.0"},
+ {"id": "D177", "where": ["modules/主控面板/panel_web.py WebPanel.show、state、enter、back（288 → 306）", "modules/主控面板/iplot.py start 的 panel_api 檢查（127 → 129）"], "why": "「進到了哪一層、麵包屑」從核心搬進面板：核心少 16 行（919 → 903）；停在哪一層是畫面的事，核心不該記", "replace_with": "不回收：這是搬家不是長胖，面板自己記在哪一層就是要的分工；上限照搬完量到的數字重訂", "remove_by": "不回收", "raises": {"modules/主控面板/panel_web.py": 306, "modules/主控面板/iplot.py": 129}}
 ]

@@ -13,6 +13,8 @@
 ### 給寫模組與面板的人
 - 核心模組裡不准寫角色名，CI 會擋（AGENTS.md 第 12 條，D174）。
 - 面板（提供 `main` 的模組）能用的核心成員寫成一張表，見 `docs/api.md`「面板介面」（D175）。
+- `app.api_version` 8：`app.modules` 改成最上層（跟 `app.top_modules()` 一樣），`app.run("名稱")` 先找叫的模組旁邊、再找最上層，跟面板停在哪一層無關。在最上層按的模組不受影響；在下一層按下、又靠 `app.modules` 找旁邊模組的，改用 `app.children_of(app.parent)`（D177）。
+- 面板介面 `panel_api` 2：停在哪一層、麵包屑由面板自己記；核心拿掉 `scope`、`all_modules`、`enter`、`back`，加 `top()`、`children_of(info)`，`show` 收到最上層的每一組。改法見 `docs/api.md`「面板介面」（D177）。
 
 ## [1.0.1] - 2026-11-26
 

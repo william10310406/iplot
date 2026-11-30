@@ -14,7 +14,7 @@ from core.app import App
 from core.core import Core, View, load_config
 from core.runner import run_module
 from core.text import T
-from core.types import Config, ErrorInfo, Group, ModuleInfo, Result, Root, Scope
+from core.types import Config, ErrorInfo, Group, ModuleInfo, Result, Root
 
 SYSTEM_MODULE = "作業系統"  # 隨附的作業系統模組（提供 os.*）；1.0 起核心不知道這個名字（D164）
 
@@ -35,10 +35,11 @@ def test_version_and_api_version():
     (Core.__init__, [("self", EMPTY), ("home", EMPTY), ("config", EMPTY), ("view", EMPTY), ("safe", False),
                      ("separate", False), ("remote", None)]),
     (Core.rescan, [("self", EMPTY)]),
-    (Core.all_modules, [("self", EMPTY)]),
+    (Core.top, [("self", EMPTY)]),  # api 8：取代 all_modules（D177）
+    (Core.children_of, [("info", EMPTY)]),
     (Core.roots, [("self", EMPTY)]),
     (Core.press, [("self", EMPTY), ("info", EMPTY), ("handler", "run"), ("args", ()), ("quiet", False)]),
-    (Core.run_by_name, [("self", EMPTY), ("name", EMPTY)]),
+    (Core.run_by_name, [("self", EMPTY), ("name", EMPTY), ("near", None)]),
     (Core.action, [("self", EMPTY), ("name", EMPTY), ("args", EMPTY)]),
     (Core.providers, [("self", EMPTY), ("role", EMPTY)]),  # 0.8.0 起：角色（D159）
     (Core.call, [("self", EMPTY), ("role", EMPTY), ("args", EMPTY)]),
@@ -66,7 +67,7 @@ def test_action_takes_any_number_of_args():
 def test_core_attributes(home, view):
     c = Core(home, load_config(home / "config.py")[0], view)
     assert (c.home, c.config.roots) == (home, ("modules", ".."))
-    assert isinstance(c.scope, Scope)
+    assert not hasattr(c, "scope")  # 面板停在哪一層由面板自己記（D177，panel_api 2 拿掉 Scope）
     assert c.running == []  # 正在執行的模組（D152）
 
 
@@ -90,7 +91,6 @@ def test_load_config_returns_config_and_error(tmp_path):
     (ModuleInfo, {"name", "title", "description", "folder", "file", "root", "level", "has_run",
                   "accepts_files", "has_children", "error", "icon", "icon_file"}),
     (Result, {"ok", "error", "duration", "output", "value"}),
-    (Scope, {"crumbs", "groups"}),
     (Group, {"label", "level", "root", "modules", "note"}),
     (Root, {"label", "level", "path"}),
 ], ids=lambda x: getattr(x, "__name__", ""))
