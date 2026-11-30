@@ -6,7 +6,8 @@ python3 main.py [--safe | --run <模組> [檔案…]]：選面板 → 進入事�
 --run：不開面板，在面板外跑一個模組（ui/cli.py，D163）。
 
 開機程式先叫 ready()：這一份核心的每一塊都載得起來才用它，載不起來就換下一份（上一次開得起來的那一份、包裡帶的種子）。
-開得起來的這一份記成 .local/核心.good（remember），下次 modules/核心/ 被改壞了還有它。"""
+面板第一次畫出模組時（Core.up），這一份才記成 .local/核心.good（remember），下次 modules/核心/ 被改壞了還有它。
+只 import 得過不算：載得起來、按下才壞的核心不能蓋掉上一份好的（D173）。"""
 
 from __future__ import annotations
 
@@ -174,7 +175,7 @@ def remember(home: Path, kernel: Path) -> None:
 def main(home: Path, kernel: Path) -> None:
     """啟動 iPLoT。--safe：開 tkinter 面板，只掃 modules/。kernel 是開機程式選的那一份核心。"""
     from core import __version__
-    from core.core import load_config
+    from core.core import Core, load_config
     from ui import errlog
 
     errlog.install(home)  # 沒接住的例外也寫進 logs/iplot.log（D150）
@@ -182,7 +183,7 @@ def main(home: Path, kernel: Path) -> None:
     rebooted = os.environ.pop("IPLOT_BOOT", None) == "1"  # 這次啟動是不是剛裝完 lib/ 重啟的那一次
     config, err = load_config(home / "config.py")
     news = bundle_news(home, __version__)
-    remember(home, kernel)
+    Core.up = lambda: remember(home, kernel)  # 面板第一次畫出模組（--run 是找完模組）才算開得起來，才記成 .good（D173）
     if sys.argv[1:2] == ["--run"]:  # 在面板外跑一個模組（D163）：不開面板
         from ui import cli
 

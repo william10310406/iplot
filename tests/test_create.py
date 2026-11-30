@@ -5,15 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from core.create import AlreadyExists, BadName, new_module, template
+from core.create import AlreadyExists, BadName, new_module
 from core.meta import read_meta
+from core.text import TEMPLATE
 
 SNIPPET_MARK = "# ── 互通 ──"
 
 
 def test_template_is_readable_by_meta(tmp_path):
     f = tmp_path / "iplot.py"
-    f.write_text(template(), encoding="utf-8")
+    f.write_text(TEMPLATE, encoding="utf-8")
     m = read_meta(f)
     assert (m.has_run, m.accepts_files, m.title, m.error) == (True, False, None, None)
 
@@ -21,14 +22,14 @@ def test_template_is_readable_by_meta(tmp_path):
 def test_creates_folder_and_file(tmp_path):
     folder = new_module(tmp_path, "A")
     assert folder == tmp_path / "A"
-    assert (folder / "iplot.py").read_text(encoding="utf-8") == template()
+    assert (folder / "iplot.py").read_text(encoding="utf-8") == TEMPLATE
 
 
 def test_creates_missing_parent_folders(tmp_path):
     """modules/ 被刪掉時 ＋ 也要能用：父資料夾不存在就一併建立（種子要能從零啟動）。"""
     folder = new_module(tmp_path / "modules", "A")
     assert folder == tmp_path / "modules" / "A"
-    assert (folder / "iplot.py").read_text(encoding="utf-8") == template()
+    assert (folder / "iplot.py").read_text(encoding="utf-8") == TEMPLATE
 
 
 def test_existing_folder_without_iplot_becomes_module(tmp_path):
@@ -71,12 +72,12 @@ def test_never_overwrites_differently_cased_iplot(tmp_path):
 
 
 def test_template_says_run_is_optional():
-    assert "可省略" in template()
+    assert "可省略" in TEMPLATE
 
 
 def test_new_module_has_no_interop_snippet(tmp_path):
     """0.5.1 的範本回到 0.5.0 的樣子：＋ 建出來的 iplot.py 不帶「互通」那一小段（要直接執行就在「互通」按「加上」）。"""
-    assert SNIPPET_MARK not in template()
+    assert SNIPPET_MARK not in TEMPLATE
     folder = new_module(tmp_path, "A")
     assert SNIPPET_MARK not in (folder / "iplot.py").read_text(encoding="utf-8")
 
@@ -86,7 +87,7 @@ def test_template_passes_ruff():
     pytest.importorskip("ruff")
     root = Path(__file__).resolve().parents[1]
     r = subprocess.run([sys.executable, "-m", "ruff", "check", "--config", str(root / "pyproject.toml"),
-                        "--stdin-filename", "iplot.py", "-"], input=template(), capture_output=True,
+                        "--stdin-filename", "iplot.py", "-"], input=TEMPLATE, capture_output=True,
                        encoding="utf-8")   # 範本有中文與 emoji：不能用 Windows 預設的 cp1252 寫進 stdin
     assert r.returncode == 0, r.stdout
 
@@ -105,4 +106,4 @@ def test_failed_write_leaves_no_half_written_iplot_and_the_name_is_free_again(tm
         with pytest.raises(OSError):
             new_module(tmp_path, "A")
     assert sorted(p.name for p in (tmp_path / "A").iterdir()) == []
-    assert new_module(tmp_path, "A").joinpath("iplot.py").read_text(encoding="utf-8") == template()
+    assert new_module(tmp_path, "A").joinpath("iplot.py").read_text(encoding="utf-8") == TEMPLATE

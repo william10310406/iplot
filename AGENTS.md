@@ -94,6 +94,7 @@ import requests                  # 沒有退路、也沒宣告
 ## 二、改 iPLoT 本身（維護者與幫維護者寫程式的 AI）
 
 **12. 功能加在模組，不加在核心。核心與面板不准出現任何模組的名字或角色的意思。**（R6，`tests/test_budget.py::test_core_names_no_module_except_the_transitional_constants` 與 `tests/test_module_deps.py::test_no_new_violations`）
+角色名也一樣（D174，`tests/test_budget.py::test_kernel_has_no_role_names_except_registered`）：核心模組（`core/`、`ui/`）裡只准 `"main"` 與 `"app."` 這兩個指令集本身的字；還沒拿掉的登記在 `tools/exceptions.json` 的 `roles`，到了 `remove_by` 就紅。新功能要新的角色，改的是用它和提供它的兩個模組，核心不動。
 0.8 的三個過渡常數（`BUNDLED`、`SYSTEM_MODULE`、`REPORT_MODULE`）1.0 都拿掉了：隨附的有哪些，核心從雜湊表的鍵讀（D169）。白名單上永久留著的只有工作坊叫「互通」那一筆與 `core.runner` 這個名字。
 
 **13. 行數上限只降不升。**（`tests/test_budget.py::test_limits_never_go_up`、`test_file_within_limit`）

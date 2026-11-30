@@ -242,6 +242,14 @@ def _restore_excepthooks(monkeypatch):
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
 
 
+@pytest.fixture(autouse=True)
+def _no_boot_hook(monkeypatch):
+    """ui/start.py 的 main() 會設 Core.up（第一次畫出模組時記 .good，D173）：每個測試之後拿掉，別的測試的重掃才不會去記。"""
+    from core.core import Core
+
+    monkeypatch.setattr(Core, "up", None)
+
+
 @pytest.fixture
 def panel(home):
     """接好 Core、跑過 run() 的 WebPanel：假的 webview，不開視窗；啟動時的重掃已經做完。"""

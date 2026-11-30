@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -66,6 +67,9 @@ class Core:
     """iPLoT 的編排：重掃、進入／返回、按下、依名稱執行、依角色找模組（D159）、新增、回報核心錯誤。
     separate：每按一次另開一個工作程序跑（D161，網頁面板用）；remote：自己就是工作程序，對主程序發問的函式。"""
 
+    panel_api = 1  # 面板（提供 main、run.outside 的模組）能碰的核心成員，見 docs/api.md「面板介面」；只加不減，要拿掉就升（D175）
+    up: Callable[[], None] | None = None  # 第一次畫出模組時叫一次（ui/start.py 設的：把這一份核心記成開得起來的，D173）
+
     def __init__(self, home: Path, config: Config, view: View, safe: bool = False,
                  separate: bool = False, remote: Any = None) -> None:
         self.home, self.config, self.view, self.safe = home, config, view, safe
@@ -97,6 +101,9 @@ class Core:
             groups = tuple(scan.find_modules(self.roots()))
         self.scope = Scope(("iPLoT", *(m.title for m in self._stack)), groups)
         self.view.show(self.scope)
+        if (up := Core.up) is not None:  # 開機後第一次畫出模組：這一份核心開得起來，交回開機那一層（ui/start.py）記下來（D173）
+            Core.up = None
+            up()
 
     def enter(self, info: ModuleInfo) -> None:
         """進入下一層，顯示 info 底下的模組。"""
@@ -252,19 +259,20 @@ class Core:
         self.action("edit", folder / "iplot.py", self.config.editor, None)
         return folder
 
-    def _why(self, exc: OSError) -> str:
-        """OSError 的中文原因；errno 與英文原文寫進 logs/iplot.log，事後才查得到（審查 S4）。"""
+    def _note(self, text: str) -> None:
+        """寫一筆進 logs/iplot.log（時間在前）；寫不了就算了。"""
         with contextlib.suppress(OSError):
             (self.home / "logs").mkdir(exist_ok=True)
             with (self.home / "logs" / "iplot.log").open("a", encoding="utf-8", errors="replace") as f:
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n{type(exc).__name__}: {exc}\n")
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n{text}\n")
+
+    def _why(self, exc: OSError) -> str:
+        """OSError 的中文原因；errno 與英文原文寫進 logs/iplot.log，事後才查得到（審查 S4）。"""
+        self._note(f"{type(exc).__name__}: {exc}")
         return reason(exc)
 
     def report_internal(self, exc_type: type, exc: BaseException, tb: Any) -> None:
         """核心自己的錯誤（tkinter 回呼裡丟出來的）：寫進 logs/iplot.log，再進面板。記錄檔寫不了就只進面板。"""
         error = from_exception(exc, None, "core")
-        with contextlib.suppress(OSError):
-            (self.home / "logs").mkdir(exist_ok=True)
-            with (self.home / "logs" / "iplot.log").open("a", encoding="utf-8") as f:
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n{error.traceback_text}\n")
+        self._note(error.traceback_text)
         self.view.report(error)

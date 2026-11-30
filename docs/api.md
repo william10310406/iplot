@@ -188,3 +188,20 @@ def run(app):
 ```
 
 在安全模式與備用的 tkinter 面板執行它，不會開視窗：訊息區先記一行「這個面板沒有頁面…」，接著是「關掉之前按了 0 次」。
+
+## 面板介面（`panel_api = 1`，D175）
+
+面板也是模組：提供 `main` 的（隨附的「主控面板」）與提供 `run.outside` 的（「互通」的小視窗）。一般模組拿到的是 `app`；面板拿到的是核心本身（`core`），因為它要畫按鈕、處理「進到下一層」。面板**只准**用下面這些，其他的成員是核心的內部，下一版就可能改名（`tests/test_panel_contract.py` 擋）。只加不減；要拿掉東西就升 `Core.panel_api`。
+
+| 成員 | 用途 |
+|---|---|
+| `core.view = 面板` | 把自己接上去：之後核心要說的話（訊息、錯誤、對話框）都交給它。面板要做到 `show`、`log`、`report`、`ask`、`confirm`、`page`、`choose_files`、`choose_folder`，可以多做 `paging`、`restart` 與 `name` |
+| `core.config` | `config.py` 讀出來的設定 |
+| `core.scope`、`core.all_modules()` | 面板現在這一層：麵包屑、各組按鈕、這一層所有的模組 |
+| `core.rescan()`、`core.enter(info)`、`core.back(depth)` | 重掃並重畫；進到 `info` 的下一層；麵包屑回到第 `depth` 層 |
+| `core.press(info, handler="run", args=(), quiet=False)` | 按下（另開程序跑、存快照、錯誤進面板），回 `Result` |
+| `core.create(parent, name)` | 在 `parent` 新增一個模組並打開編輯器 |
+| `core.action(name, *args)` | 交給提供 `os.<name>` 的模組（打開、在 Finder 顯示、終端機……） |
+| `core.providers(role)`、`core.call(role, …)`、`core.each(role, …)`、`core.call_here(role, …)` | 依角色找模組、交給它（`call_here` 在面板這個程序裡直接跑） |
+| `core.describe(error)` | 錯誤的白話一句 |
+| `core.report_internal(type, exc, tb)` | 面板自己沒接住的例外：寫進記錄檔、進面板 |
