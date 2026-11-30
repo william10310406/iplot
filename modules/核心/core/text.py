@@ -55,6 +55,7 @@ T: dict[str, str] = {
     "config_type": "{name} 的型別不對，應該是 {expected}",
     "bad_root": "ROOTS 裡的 {entry} 不是合法路徑（~ 後面要接 /）",
     "no_panel": "找不到提供面板的模組，先用備用面板。隨附的面板模組可能被刪了：重新下載 iPLoT 就會回來。",
+    "panel_old": "「{title}」是舊版的面板，跟這一版 iPLoT 合不起來，先用救援面板。按「更新」換成新版就好了。",
     "panel_broken": "面板模組出錯了（{message}），先用備用面板。細節在 logs/iplot.log。",
     "cli_usage": "用法：python3 main.py --run <模組資料夾、iplot.py 或名字> [檔案…]",
     "cli_not_module": "不是模組：{path}（資料夾裡沒有 iplot.py）",

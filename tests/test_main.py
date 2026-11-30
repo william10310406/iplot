@@ -294,13 +294,31 @@ def test_run_web_without_a_panel_module_opens_the_rescue_panel_and_says_why(home
 
 def test_run_web_with_a_broken_panel_module_opens_the_rescue_panel_and_logs_it(home, monkeypatch):
     from core.types import DEFAULT_CONFIG
-    (home / "modules" / "主控面板" / "iplot.py").write_text('PROVIDES = {"main": "start"}\ndef start(app, core, note, err):\n'
+    (home / "modules" / "主控面板" / "iplot.py").write_text('PROVIDES = {"main": "start"}\nMIN_API = 8\ndef start(app, core, note, err):\n'
                                                        '    raise RuntimeError("面板壞了")\n', encoding="utf-8")
     main, seen = load_main(), []
     monkeypatch.setattr(main, "tk_or_exit", lambda home, config, err, safe, note=None: seen.append((safe, note)))
     main.run_web(home, DEFAULT_CONFIG, None)
     assert seen == [(False, T["panel_broken"].format(message="面板壞了"))]
     assert "RuntimeError: 面板壞了" in (home / "logs" / "iplot.log").read_text(encoding="utf-8")
+
+
+def test_an_old_panel_module_is_not_opened_and_the_rescue_panel_says_to_update(home, monkeypatch):
+    """D177：1.0.1 的主控面板（MIN_API 7）讀 core.scope，配這一版核心第一次重掃就壞、畫面一片空白（2026-11-30 驗收步驟 f）。
+    核心看面板的 MIN_API，不到 8 就不開它，直接用救援面板並說要更新。"""
+    from core.types import DEFAULT_CONFIG
+    (home / "modules" / "主控面板" / "iplot.py").write_text('PROVIDES = {"main": "start"}\nMIN_API = 7\ndef start(app, core, note, err):\n'
+                                                       '    raise AssertionError("不該開舊面板")\n', encoding="utf-8")
+    main, seen = load_main(), []
+    monkeypatch.setattr(main, "tk_or_exit", lambda home, config, err, safe, note=None: seen.append((safe, note)))
+    main.run_web(home, DEFAULT_CONFIG, None)
+    assert seen == [(False, T["panel_old"].format(title="主控面板"))]
+
+
+def test_the_bundled_panel_is_new_enough_for_this_core():
+    src = (Path(__file__).resolve().parents[1] / "modules" / "主控面板" / "iplot.py").read_text(encoding="utf-8")
+    [value] = [n.value.value for n in ast.parse(src).body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MIN_API"]
+    assert value >= load_main().PANEL_MIN_API
 
 
 def test_run_web_without_pywebview_is_import_error(home, monkeypatch):

@@ -208,4 +208,4 @@ def run(app):
 | `core.describe(error)` | 錯誤的白話一句 |
 | `core.report_internal(type, exc, tb)` | 面板自己沒接住的例外：寫進記錄檔、進面板 |
 
-`panel_api` 2（D177）拿掉了 `core.scope`、`core.all_modules()`、`core.enter`、`core.back` 與 `Scope` 型別，加了 `core.top()`、`core.children_of(info)`；`show` 收到的從 `Scope` 改成最上層的每一組。面板的改法：自己留一份「進了哪幾層」的清單，`show` 時最後一層還在就改畫 `core.children_of(最後一層)`，不在了就丟掉；進、退只改這份清單再 `core.rescan()`。
+`panel_api` 2（D177）拿掉了 `core.scope`、`core.all_modules()`、`core.enter`、`core.back` 與 `Scope` 型別，加了 `core.top()`、`core.children_of(info)`；`show` 收到的從 `Scope` 改成最上層的每一組。面板的改法：自己留一份「進了哪幾層」的清單，`show` 時最後一層還在就改畫 `core.children_of(最後一層)`，不在了就丟掉；進、退只改這份清單再 `core.rescan()`。面板的 `iplot.py` 要寫 `MIN_API = 8` 以上：開機那一層只開這麼新的面板，舊的（讀 `core.scope`）直接換成救援面板。

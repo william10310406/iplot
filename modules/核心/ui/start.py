@@ -21,6 +21,7 @@ from core.text import T
 if TYPE_CHECKING:
     from core.types import Config, ErrorInfo
 
+PANEL_MIN_API = 8  # 面板照 panel_api 2 寫（自己記在哪一層，D177）的 MIN_API
 INSTALL_SIZE = "40 MB"  # 第一次啟動要下載多少，給人看的概數（macOS 實測裝完 36 MB）
 
 
@@ -53,8 +54,10 @@ def run_web(home: Path, config: Config, err: ErrorInfo | None, note: str | None 
     core = Core(home, config, ConsoleView(), separate=True)  # 面板開起來之前，核心要說的話印在終端機
     errlog.sink = lambda exc: core.report_internal(type(exc), exc, exc.__traceback__)
     try:
-        if not core.providers("main"):
-            return tk_or_exit(home, config, err, False, "\n".join(filter(None, [note, T["no_panel"]])))
+        panels = core.providers("main")  # MIN_API 不到 PANEL_MIN_API 的是舊面板，讀 core.scope、第一次重掃就壞：一樣用救援面板
+        if not panels or panels[0].min_api < PANEL_MIN_API:
+            why = T["panel_old"].format(title=panels[0].title) if panels else T["no_panel"]
+            return tk_or_exit(home, config, err, False, "\n".join(filter(None, [note, why])))
         core.call_here("main", core, note, err)
     except ImportError:
         raise
