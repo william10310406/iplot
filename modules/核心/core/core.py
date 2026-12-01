@@ -75,7 +75,7 @@ class Core:
                  separate: bool = False, remote: Any = None) -> None:
         self.home, self.config, self.view, self.safe = home, config, view, safe
         self.separate, self.remote = separate, remote
-        self.memories = memory.Memories(memory.read, fresh=True)  # app.memory：各模組 .local/memory.json（D180）
+        self.memories = memory.Memories(memory.read, fresh=True)  # app.memory：各模組 .local/memory.json（D181）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -147,7 +147,7 @@ class Core:
                 self.rescan()
 
     def keep(self, found: dict, bad: list) -> None:
-        """把變了的 memory 寫進各模組的 .local/memory.json（D180）；有不是 JSON 的值、寫不了的，訊息區說一句。"""
+        """把變了的 memory 寫進各模組的 .local/memory.json（D181）；有不是 JSON 的值、寫不了的，訊息區說一句。"""
         for folder in bad:
             self.view.log(T["memory_not_json"].format(name=Path(folder).name))
         for folder, text in found.items():

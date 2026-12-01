@@ -100,7 +100,7 @@ class App:
 
     @property
     def memory(self) -> dict:
-        """這個模組自己的 dict，存在模組資料夾的 .local/memory.json，iPLoT 重開還在（D180）。只放 JSON 的值。"""
+        """這個模組自己的 dict，存在模組資料夾的 .local/memory.json，iPLoT 重開還在（D181）。只放 JSON 的值。"""
         return self._memory
 
     def log(self, text: str) -> None:

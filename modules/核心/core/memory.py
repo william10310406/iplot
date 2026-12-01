@@ -1,4 +1,4 @@
-"""app.memory 存在模組自己的 .local/memory.json，iPLoT 重開還在（D180）。只收 JSON 的值：
+"""app.memory 存在模組自己的 .local/memory.json，iPLoT 重開還在（D181）。只收 JSON 的值：
 程序之間、磁碟上都是 JSON 文字，不是 pickle，所以別的語言、別台電腦以後也讀得懂（分散式設計稿「跨程序只准 JSON」）。
 寫檔只在主程序：工作程序把變了的那幾份（JSON 文字）交回來，主程序寫。"""
 
