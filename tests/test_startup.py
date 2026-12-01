@@ -20,13 +20,13 @@ def started(home, view, roots=("modules", "..")):
 
 def test_empty_everything(home, view):
     c = started(home, view)
-    assert [(g.modules, g.note) for g in c.scope.groups] == [((), None), ((), None)]
+    assert [(g.modules, g.note) for g in c.top()] == [((), None), ((), None)]
 
 
 def test_missing_root_noted(home, view):
     c = started(home, view, ("modules", "/nonexistent"))
     # 「/nonexistent」在 home 所在磁碟的根目錄底下（Windows 上沒有磁碟機代號，會接成 C:\nonexistent）
-    assert str(Path(home.anchor, "nonexistent")) in c.scope.groups[1].note
+    assert str(Path(home.anchor, "nonexistent")) in c.top()[1].note
 
 
 def test_broken_config_falls_back(tmp_path):
@@ -47,7 +47,7 @@ def test_load_config_wrong_type_falls_back(tmp_path):
 def test_only_broken_module_listed(home, view):
     make_module(home / "modules", "Bad", "def run(app)\n    pass\n")
     c = started(home, view)
-    [info] = c.scope.groups[0].modules
+    [info] = c.top()[0].modules
     assert info.error is not None
     c.press(info)
     assert view.reports[0].line == 1
@@ -56,7 +56,7 @@ def test_only_broken_module_listed(home, view):
 def test_module_exit_keeps_core_alive(home, view):
     make_module(home / "modules", "A", "def run(app):\n    exit(1)\n")
     c = started(home, view)
-    [info] = c.scope.groups[0].modules
+    [info] = c.top()[0].modules
     assert not c.press(info).ok
     assert (view.reports[0].kind, view.reports[0].file, view.reports[0].line) == ("SystemExit", info.file, 2)
 
@@ -112,7 +112,7 @@ def test_plus_without_system_module(home, view):
     c.rescan()
     folder = c.create(home / "modules", "整理桌面")
     assert (folder / "iplot.py").exists()
-    assert any(m.name == "整理桌面" for m in c.all_modules())
+    assert any(m.name == "整理桌面" for g in c.top() for m in g.modules)
     assert view.logs[-1] == T["no_system"].format(role="os.edit")
 
 

@@ -34,7 +34,7 @@ PROVIDES = {"main": "start"}  # 開機程式要的面板（D162）
 # 工作坊裝來的模組要提供這些角色時，「要允許嗎？」用這些名字說（D166）
 ROLE_NAMES = {"main": "iPLoT 的主畫面", "menu.module": "右鍵選單裡的項目", "panel.error": "面板上的錯誤要不要回報"}
 NEEDS = ("menu.module", "panel.error", "os.activate", "os.app_name")  # 右鍵選單多的項目、錯誤那一列的「回報這個問題」、叫面板到最前面
-MIN_API = 7  # app.panel（D164）
+MIN_API = 8  # app.panel（D164）；面板自己記在哪一層，核心看這個數字決定開不開它（D177）
 REASONS = {errno.ENOENT: "找不到 Python 或 iPLoT 的 main.py", errno.EACCES: "沒有權限", errno.EPERM: "沒有權限",
            errno.ENOMEM: "記憶體不夠", errno.EAGAIN: "系統現在開不了新的程式"}
 
@@ -148,6 +148,8 @@ def open_panel(app, home: pathlib.Path, *, ps=_ps, lsof=_lsof, popen=subprocess.
 def start(app, core, note=None, err=None, *, execv=os.execv):
     """開機程式交來 app 與核心（指令集）：開網頁面板，視窗關掉才回來（D162）。note 是要先寫進訊息區的話，
     err 是 config.py 的錯誤。lib/ 裡沒有 pywebview、或它找不到能用的視窗套件時丟 ImportError，開機程式會去裝、或退到後備面板。"""
+    if getattr(core, "panel_api", 1) < 2:  # 這一版自己記在哪一層，要核心的 top、children_of（D177）；舊核心退到救援面板
+        raise RuntimeError("這一版主控面板要比較新的 iPLoT，請在救援面板按「更新」")
     from panel_web import WebPanel  # 這個資料夾的檔：開機程式把資料夾放在 sys.path 最前面
 
     with contextlib.suppress(Exception):  # Dock 上寫「iPLoT」，不是「Python」（D166）；要在開視窗之前，做不到也照開

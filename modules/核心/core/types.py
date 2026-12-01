@@ -77,14 +77,6 @@ class Group:
 
 
 @dataclass(frozen=True)
-class Scope:
-    """面板目前顯示的範圍。"""
-
-    crumbs: tuple[str, ...]
-    groups: tuple[Group, ...]
-
-
-@dataclass(frozen=True)
 class ErrorInfo:
     """錯誤變成的資料。"""
 

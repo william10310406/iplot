@@ -11,13 +11,13 @@ from typing import Any
 from core.core import Core
 from core.errors import describe
 from core.text import T
-from core.types import ErrorInfo, Scope
+from core.types import ErrorInfo, Group
 
 
 class ConsoleView:
     """印到主控台的最小 View：安裝時視窗還沒開，Core 要說的話（例如作業系統模組不在、壞了）印在這裡。"""
 
-    def show(self, scope: Scope) -> None:
+    def show(self, groups: tuple[Group, ...]) -> None:
         """沒有畫面可畫。"""
 
     def log(self, text: str) -> None:

@@ -49,7 +49,7 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
             err.close()
     pipe = Pipe(proc.stdout, proc.stdin)
     job = {"home": core.home, "config": core.config, "safe": core.safe, "info": info, "handler": handler,
-           "args": args, "scope": core.scope, "memories": dict(core._blobs), "panel": getattr(core.view, "name", None)}
+           "args": args, "memories": dict(core._blobs), "panel": getattr(core.view, "name", None)}
     try:
         pipe.send(("start", job))
         while (message := pipe.recv())[0] == "req":
@@ -115,7 +115,7 @@ class RemoteView:
     def __init__(self, remote: Remote, name: str | None = None) -> None:
         self._remote, self.name = remote, name  # name：開這個程序的面板是哪一種（app.panel）
 
-    def show(self, scope: Any) -> None:
+    def show(self, groups: Any) -> None:
         pass
 
     def page(self, title: str, html: str, api: object | None) -> None:
@@ -164,7 +164,7 @@ def serve(pipe: Pipe) -> None:
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
     core = Core(home, job["config"], RemoteView(remote, job.get("panel")), job["safe"], remote=remote)
-    core.scope, core.memories = job["scope"], _load(job["memories"])
+    core.memories = _load(job["memories"])
     core.running.append(info)
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
     try:

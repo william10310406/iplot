@@ -69,8 +69,8 @@ class FakeView:
     def reports(self):
         return [e[1] for e in self.events if e[0] == "report"]
 
-    def show(self, scope):
-        self.events.append(("show", scope))
+    def show(self, groups):
+        self.events.append(("show", groups))
 
     def log(self, text):
         self.events.append(("log", text))
@@ -126,8 +126,15 @@ class FakeCore:
         self.memories = {}
         self.calls = []
 
-    def all_modules(self):
-        return ()
+    def top(self):
+        return tuple(scan.find_modules(self.roots()))
+
+    @staticmethod
+    def children_of(info):
+        return tuple(scan.find_children(info.folder, info.root))
+
+    def providers(self, role):
+        return []
 
     @staticmethod
     def describe(error):
@@ -137,7 +144,7 @@ class FakeCore:
     def roots(self):
         return scan.roots_from_config(self.home, self.config.roots)
 
-    def run_by_name(self, name):
+    def run_by_name(self, name, near=None):
         self.calls.append(("run_by_name", name))
         return "result"
 
@@ -240,6 +247,14 @@ def _restore_excepthooks(monkeypatch):
 
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+
+
+@pytest.fixture(autouse=True)
+def _no_boot_hook(monkeypatch):
+    """ui/start.py 的 main() 會設 Core.up（第一次畫出模組時記 .good，D173）：每個測試之後拿掉，別的測試的重掃才不會去記。"""
+    from core.core import Core
+
+    monkeypatch.setattr(Core, "up", None)
 
 
 @pytest.fixture

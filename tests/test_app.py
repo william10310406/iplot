@@ -63,10 +63,11 @@ def test_ask_and_choose_delegate(fake_core, info):
     assert app.choose_files() == [Path("/f")] and app.choose_folder() == Path("/d")
 
 
-def test_api_version_is_7(fake_core, info):
+def test_api_version_is_8(fake_core, info):
     """3 加了 config、version、page；4 加了 parent、children（D152）；5 加了 call、each、providers 與轉接（D159）；
-    6 每按一次另開程序、加了 start 與 MIN_API（D161）；7 加了 top_modules、parent_of、children_of、panel、describe（D164）。"""
-    assert App(fake_core, info).api_version == 7
+    6 每按一次另開程序、加了 start 與 MIN_API（D161）；7 加了 top_modules、parent_of、children_of、panel、describe（D164）；
+    8 modules 改成最上層、run 先找叫的模組旁邊（D177）。"""
+    assert App(fake_core, info).api_version == 8
 
 
 def test_parent_of_and_children_of_work_for_any_module(fake_core, info):
@@ -170,4 +171,5 @@ def test_all_members_have_docstrings():
 
 def test_identity_members(fake_core, info, home):
     app = App(fake_core, info)
-    assert (app.module, app.home, app.modules) == (info, home, ())
+    assert (app.module, app.home) == (info, home)
+    assert app.modules == app.top_modules() and [m.name for m in app.modules] == ["A"]  # api 8：最上層（D177）

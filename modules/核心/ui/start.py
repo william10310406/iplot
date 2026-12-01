@@ -6,7 +6,8 @@ python3 main.py [--safe | --run <模組> [檔案…]]：選面板 → 進入事�
 --run：不開面板，在面板外跑一個模組（ui/cli.py，D163）。
 
 開機程式先叫 ready()：這一份核心的每一塊都載得起來才用它，載不起來就換下一份（上一次開得起來的那一份、包裡帶的種子）。
-開得起來的這一份記成 .local/核心.good（remember），下次 modules/核心/ 被改壞了還有它。"""
+面板第一次畫出模組時（Core.up），這一份才記成 .local/核心.good（remember），下次 modules/核心/ 被改壞了還有它。
+只 import 得過不算：載得起來、按下才壞的核心不能蓋掉上一份好的（D173）。"""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from core.text import T
 if TYPE_CHECKING:
     from core.types import Config, ErrorInfo
 
+PANEL_MIN_API = 8  # 面板照 panel_api 2 寫（自己記在哪一層，D177）的 MIN_API
 INSTALL_SIZE = "40 MB"  # 第一次啟動要下載多少，給人看的概數（macOS 實測裝完 36 MB）
 
 
@@ -52,8 +54,10 @@ def run_web(home: Path, config: Config, err: ErrorInfo | None, note: str | None 
     core = Core(home, config, ConsoleView(), separate=True)  # 面板開起來之前，核心要說的話印在終端機
     errlog.sink = lambda exc: core.report_internal(type(exc), exc, exc.__traceback__)
     try:
-        if not core.providers("main"):
-            return tk_or_exit(home, config, err, False, "\n".join(filter(None, [note, T["no_panel"]])))
+        panels = core.providers("main")  # MIN_API 不到 PANEL_MIN_API 的是舊面板，讀 core.scope、第一次重掃就壞：一樣用救援面板
+        if not panels or panels[0].min_api < PANEL_MIN_API:
+            why = T["panel_old"].format(title=panels[0].title) if panels else T["no_panel"]
+            return tk_or_exit(home, config, err, False, "\n".join(filter(None, [note, why])))
         core.call_here("main", core, note, err)
     except ImportError:
         raise
@@ -137,7 +141,7 @@ def ready() -> None:
     """開機程式問：這一份核心的每一塊都載得起來嗎？載不起來就丟（語法錯、少了檔案），開機程式換下一份。"""
     import importlib
 
-    for name in ("core.core", "core.app", "core.worker", "core.bundled", "ui.cli", "ui.install", "ui.errlog", "ui.menu"):
+    for name in ("core.core", "core.app", "core.worker", "core.bundled", "ui.cli", "ui.install", "ui.errlog"):
         importlib.import_module(name)
 
 
@@ -174,7 +178,7 @@ def remember(home: Path, kernel: Path) -> None:
 def main(home: Path, kernel: Path) -> None:
     """啟動 iPLoT。--safe：開 tkinter 面板，只掃 modules/。kernel 是開機程式選的那一份核心。"""
     from core import __version__
-    from core.core import load_config
+    from core.core import Core, load_config
     from ui import errlog
 
     errlog.install(home)  # 沒接住的例外也寫進 logs/iplot.log（D150）
@@ -182,7 +186,7 @@ def main(home: Path, kernel: Path) -> None:
     rebooted = os.environ.pop("IPLOT_BOOT", None) == "1"  # 這次啟動是不是剛裝完 lib/ 重啟的那一次
     config, err = load_config(home / "config.py")
     news = bundle_news(home, __version__)
-    remember(home, kernel)
+    Core.up = lambda: remember(home, kernel)  # 面板第一次畫出模組（--run 是找完模組）才算開得起來，才記成 .good（D173）
     if sys.argv[1:2] == ["--run"]:  # 在面板外跑一個模組（D163）：不開面板
         from ui import cli
 

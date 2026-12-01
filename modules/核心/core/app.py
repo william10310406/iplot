@@ -18,9 +18,10 @@ class App:
     （1 是第一版；2 拿掉了 window，見 D66；3 加了 config、version、page；4 加了 parent、children；
     5 加了 call、each、providers，以及「沒有的名字交給提供 app.<名字> 的模組」，見 D159；
     6 每按一次另開一個程序跑，加了 start，模組可以寫 MIN_API，見 D161；7 加了 top_modules、parent_of、children_of、panel、describe，
-    模組不用再 import 核心或猜自己在哪個面板，見 D164）。version 是核心的版本字串。"""
+    模組不用再 import 核心或猜自己在哪個面板，見 D164；8 面板停在哪一層由面板自己記，modules 改成最上層、
+    run 改成先找叫的模組旁邊，見 D177）。version 是核心的版本字串。"""
 
-    api_version: int = 7
+    api_version: int = 8
     version: str = __version__
 
     def __init__(self, core: Core, info: ModuleInfo) -> None:
@@ -58,8 +59,8 @@ class App:
 
     @property
     def modules(self) -> tuple[ModuleInfo, ...]:
-        """目前範圍內所有模組的唯讀清單。"""
-        return self._core.all_modules()
+        """每個根目錄最上層的模組，每次都重新看磁碟（api 8 起跟 top_modules 一樣，不再是面板停的那一層，D177）。"""
+        return self.top_modules()
 
     @property
     def parent(self) -> ModuleInfo | None:
@@ -72,8 +73,8 @@ class App:
         return self.children_of(self._info)
 
     def top_modules(self) -> tuple[ModuleInfo, ...]:
-        """每個根目錄最上層的模組，每次都重新看磁碟；不管面板現在停在哪一層（app.modules 是面板現在那一層）。"""
-        return tuple(m for g in scan.find_modules(self._core.roots()) for m in g.modules)
+        """每個根目錄最上層的模組，每次都重新看磁碟；不管面板現在停在哪一層。"""
+        return tuple(m for g in self._core.top() for m in g.modules)
 
     def parent_of(self, info: ModuleInfo) -> ModuleInfo | None:
         """任何一個模組的父層（跟 app.parent 一樣的規則）；例如導覽列替開頁面的模組畫「上一層」。"""
@@ -81,7 +82,7 @@ class App:
 
     def children_of(self, info: ModuleInfo) -> tuple[ModuleInfo, ...]:
         """任何一個模組的子模組（跟 app.children 一樣的規則）。"""
-        return tuple(scan.find_children(info.folder, info.root))
+        return self._core.children_of(info)
 
     @property
     def panel(self) -> str | None:
@@ -134,8 +135,8 @@ class App:
         return self._core.action("trash", Path(path).absolute())
 
     def run(self, name: str | ModuleInfo) -> Result:
-        """執行另一個模組：先找面板目前這一層，找不到再找最上層；同一處有兩個同名就丟 LookupError，不猜。"""
-        return self._core.run_by_name(name)
+        """執行另一個模組：這個模組在下一層就先找它旁邊的，找不到再找最上層；同一處有兩個同名就丟 LookupError，不猜。"""
+        return self._core.run_by_name(name, self._info)
 
     def start(self, name: ModuleInfo) -> None:
         """開始跑另一個模組，不等它跑完（它在自己的程序裡跑，頁面開著也不卡）；要等結果用 run。"""

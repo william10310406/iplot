@@ -6,7 +6,11 @@
 
 Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說明，問要不要自動安裝。
 
+### 修正
+- 核心改壞了（載得起來、但面板畫不出來）不會再被記成「上一份開得起來的」，蓋掉真的好的那一份（D173）。
+
 ### 變更
+- 安全模式與備用面板（tkinter）縮成救援面板：列出模組、單擊就跑、▸ 進下一層、＋ 新增、錯誤有「打開檔案」。右鍵選單與「回報這個問題」只在網頁面板；在救援面板要回報，按「回報與討論」這顆（D176）。
 - `iPLoT.bat` 改寫。舊的只看「`where py` 找得到就 `py -3`，不然 `python`」：在沒裝過 Python 的 Windows 11 上，`python` 會跑到 WindowsApps 裡的 Microsoft Store 捷徑，什麼都沒印就結束，視窗閃一下就關。
 - 新的依序試 `py -3`、PATH 上的 `python`（WindowsApps 裡的一律跳過）、`%LOCALAPPDATA%\Programs\Python\Python3*\python.exe`（取版本最高的）。標準是「能執行，並印出版本 ≥ 3.10」。
 - 找不到時用中文說明。有 winget 就問要不要自動安裝（Y/N），裝的是 `winget install -e --id Python.Python.3.13 --scope user --accept-package-agreements --accept-source-agreements`；裝完用完整路徑再找一次，找到就接著啟動 iPLoT。沒有 winget、選 N、或裝不起來：印出 https://www.python.org/downloads/ ，提醒安裝時勾「tcl/tk」和「Add python.exe to PATH」，視窗停住。
@@ -19,6 +23,12 @@ Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說�
 
 ### 維護
 - CI 的 Windows job 加兩項檢查：有 Python 時 `iPLoT.bat --check` 要 exit 0；PATH 只剩 System32、`LOCALAPPDATA` 指到空資料夾時要 exit 1、印出 `PYTHON=none` 與「找不到 Python」，而且不卡住（stdin 接 `nul`，限時 2 分鐘）。
+
+### 給寫模組與面板的人
+- 核心模組裡不准寫角色名，CI 會擋（AGENTS.md 第 12 條，D174）。
+- 面板（提供 `main` 的模組）能用的核心成員寫成一張表，見 `docs/api.md`「面板介面」（D175）。
+- `app.api_version` 8：`app.modules` 改成最上層（跟 `app.top_modules()` 一樣），`app.run("名稱")` 先找叫的模組旁邊、再找最上層，跟面板停在哪一層無關。在最上層按的模組不受影響；在下一層按下、又靠 `app.modules` 找旁邊模組的，改用 `app.children_of(app.parent)`（D177）。
+- 面板介面 `panel_api` 2：停在哪一層、麵包屑由面板自己記；核心拿掉 `scope`、`all_modules`、`enter`、`back`，加 `top()`、`children_of(info)`，`show` 收到最上層的每一組。改法見 `docs/api.md`「面板介面」（D177）。
 
 ### 已知狀況
 - 缺 Python 時的自動安裝（winget）已經在實機上驗過：2026-11-16 在 Windows 11 繁中上，沒有 Python 的乾淨電腦，雙擊 `iPLoT.bat` → 按 Y → 自動安裝 Python 3.13（約 25 秒）→ 接著裝介面（約 10 秒，`lib\` 約 5.8 MB）→ 啟動面板；第二次雙擊直接開面板；在 PATH 沒更新的舊視窗裡 `--check` 用完整路徑找到 Python313；`main.py --safe` 的 tkinter 面板能開。

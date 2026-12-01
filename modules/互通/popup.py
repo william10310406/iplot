@@ -247,7 +247,7 @@ class Popup:
 
     # View 的八個方法
 
-    def show(self, scope: Any) -> None:
+    def show(self, groups: Any) -> None:
         """小視窗沒有模組的清單：不做事。"""
 
     def log(self, text: str) -> None:

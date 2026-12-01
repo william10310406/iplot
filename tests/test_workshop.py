@@ -385,8 +385,8 @@ def test_nested_modules_are_asked_about_too(workshop, mods, src, tmp_path):
     view.answers = [False]
     core = Core(mods.parent, DEFAULT_CONFIG, view)
     core.rescan()
-    core.enter(next(m for m in core.all_modules() if m.name == "工具箱"))
-    core.press(next(m for m in core.all_modules() if m.name == "子工具"))
+    box = next(m for g in core.top() for m in g.modules if m.name == "工具箱")
+    core.press(next(m for m in core.children_of(box) if m.name == "子工具"))
     assert len(view.confirmed) == 1 and not (folder / "子工具" / "ran.txt").exists()
     (folder / ".unconfirmed").unlink()
     (folder / "子工具" / ".unconfirmed").unlink()
@@ -416,8 +416,8 @@ def test_module_folders_already_on_disk_are_asked_about_too(workshop, mods, src)
     view.answers = [False]
     core = Core(mods.parent, DEFAULT_CONFIG, view)
     core.rescan()
-    core.enter(next(m for m in core.all_modules() if m.name == "工具箱"))
-    core.press(next(m for m in core.all_modules() if m.name == "子工具"))
+    box = next(m for g in core.top() for m in g.modules if m.name == "工具箱")
+    core.press(next(m for m in core.children_of(box) if m.name == "子工具"))
     assert len(view.confirmed) == 1 and not (folder / "子工具" / "ran.txt").exists()
 
 
