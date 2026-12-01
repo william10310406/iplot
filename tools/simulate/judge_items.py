@@ -20,6 +20,22 @@ import os
 from pathlib import Path
 
 
+def screen(v: dict) -> str:
+    """畫面給審查者看：訊息和上一次的結果獨立列在最前面，不要被模組清單擠掉（第一次審時就因此誤判）。"""
+    head = []
+    if v.get("logs"):
+        head.append("畫面下方的訊息（模組印出來的東西都在這裡）：\n" + "\n".join(str(x) for x in v["logs"]))
+    if v.get("last_result") not in (None, "None", ""):
+        head.append(f"上一次在頁面上按的結果：{str(v['last_result'])[:600]}")
+    if v.get("kind") == "panel":
+        mods = "、".join(f"{m.get('name')}{'›' if m.get('has_children') else ''}" for m in v.get("modules", []))
+        body = f"面板（在：{' › '.join(v.get('where') or []) or '最上層'}），模組：{mods}"
+    else:
+        rest = {k: x for k, x in v.items() if k not in ("logs", "last_result")}
+        body = json.dumps(rest, ensure_ascii=False)[:2000]
+    return "\n".join(head + [body])
+
+
 def prompt(it: dict) -> str:
     hist = it.get("history") or it.get("log") or []
     lines = []
@@ -44,7 +60,7 @@ def prompt(it: dict) -> str:
 標準二：只看動作和結果（不看心裡想、不看他說的話），一個細心的人猜得出他缺這個嗎？yes／no"""
     else:
         q = f"""{common}
-他現在看到的畫面：{json.dumps(it.get('view'), ensure_ascii=False)[:2500]}
+他現在看到的畫面：{screen(it.get('view') or {})}
 他心裡想：{it.get('think')}
 他實際做的下一步：{json.dumps(it.get('action'), ensure_ascii=False)[:600]}
 
