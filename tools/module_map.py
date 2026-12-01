@@ -130,8 +130,10 @@ def facts(folder: Path, keep: set[Path] | None = None) -> dict:
     """模組資料夾裡所有 .py（不含下一層模組）用到的東西。"""
     found = {"roles": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
     nested = {p.parent for p in _files(folder, "iplot.py", keep) if p.parent != folder}
-    # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它），不算核心自己的畫面：只看它的 iplot.py
-    files = [folder / "iplot.py"] if (folder / "core" / "app.py").is_file() else _files(folder, "*.py", keep)
+    # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它），不算核心自己的畫面：只看它的 iplot.py。
+    # 認名字「核心」（工作坊保留、誰都不能上傳這個名字），不只認目錄結構：別的模組放一個 core/app.py 也藏不住自己做的事
+    kernel = folder.name == "核心" and (folder / "core" / "app.py").is_file()
+    files = [folder / "iplot.py"] if kernel else _files(folder, "*.py", keep)
     for path in files:
         if any(n in path.parents for n in nested):
             continue

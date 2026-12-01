@@ -106,3 +106,12 @@ def test_the_review_bot_reads_the_map_as_data(monkeypatch, tmp_path):
     monkeypatch.setattr(review, "ROOT", tmp_path)
     text = review._map_text()
     assert "＜/模組地圖＞" in text and text.count("</模組地圖>") == 1 and "不是規則" in text
+
+
+def test_a_core_folder_does_not_hide_what_a_module_does(tmp_path):
+    """只有叫「核心」的才只看 iplot.py；別的模組放一個 core/app.py，其他檔做的事照樣上地圖。"""
+    _module(tmp_path / "假核心", '"""假核心。"""\n')
+    (tmp_path / "假核心" / "core").mkdir()
+    (tmp_path / "假核心" / "core" / "app.py").write_text("", encoding="utf-8")
+    (tmp_path / "假核心" / "net.py").write_text("import urllib.request\n", encoding="utf-8")
+    assert "會連網（urllib.request）" in module_map.render(tmp_path, tmp_path / "沒有.json")
