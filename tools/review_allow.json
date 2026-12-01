@@ -42,6 +42,18 @@
   "why": "上線時（D188）已經有的舊帳，改掉就刪"
  },
  {
+  "rule": "Q2",
+  "file": "tools/simulate/sim.py",
+  "what": "session: 10 層（上限 5）",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
+  "rule": "Q2",
+  "file": "tools/simulate/suggest.py",
+  "what": "roles_in_code: 6 層（上限 5）",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
   "rule": "Q3",
   "file": "modules/互通/boot.py",
   "what": "ensure_python: 9 個（上限 8）",
@@ -148,6 +160,42 @@
   "file": "tools/check_deps.py",
   "what": "scan_module: except (SyntaxError, ValueError) 裡什麼都沒做",
   "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/simulate/brain.py",
+  "what": "_parse: except json.JSONDecodeError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/simulate/eval.py",
+  "what": "_parse_any: except json.JSONDecodeError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/simulate/explain_items.py",
+  "what": "main.one: except json.JSONDecodeError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/simulate/judge_items.py",
+  "what": "main.one: except json.JSONDecodeError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/simulate/sim.py",
+  "what": "session: except SessionOver 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/simulate/suggest.py",
+  "what": "roles_in_code: except (SyntaxError, ValueError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
  },
  {
   "rule": "S1",

@@ -426,7 +426,7 @@ def scan_file(path: Path, rel: str) -> list[tuple[str, str, str]]:
 def code_files(root: Path = ROOT) -> list[tuple[Path, str]]:
     """要審的檔：modules/ 底下全部、tools/、iPLoT 資料夾的 .py（main.py、config.py）。測試不審（測試本來就會故意寫壞東西）。"""
     out = [(p, p.relative_to(root).as_posix()) for p in _py_files(root / "modules")]
-    out += [(p, p.relative_to(root).as_posix()) for p in sorted((root / "tools").glob("*.py"))]
+    out += [(p, p.relative_to(root).as_posix()) for p in _py_files(root / "tools")]
     out += [(p, p.name) for p in sorted(root.glob("*.py"))]
     return out
 
