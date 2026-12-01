@@ -46,6 +46,7 @@ T: dict[str, str] = {
     "refresh_failed": "介面的套件這次沒有換成新的：{message}\n先用現有的開；有網路之後重新啟動 iPLoT 會再試一次。",
     "confirm_foreign": "『{title}』是從外面裝進來的，第一次執行前確認：它是會在這台電腦上執行的程式，能讀寫你的檔案。要執行嗎？",
     "cancelled": "已取消執行『{title}』",
+    "shared_role": "『{used}』和『{others}』都說自己提供「{role}」：會用『{used}』，其他的不會被用到。不要的那個請移走或改名。",
     "page_unsupported": "這個面板沒有頁面（安全模式與備用面板都是）；這個功能要在一般的網頁面板裡用",
     "title": "iPLoT v{version}",
     "safe_mode": "（安全模式）",

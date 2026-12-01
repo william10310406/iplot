@@ -45,6 +45,12 @@ def items(app, info):
 
 從工作坊裝來的模組宣告角色，第一次會先問使用者允不允許（D159）。
 
+每個角色是一條**契約**，登記在 `tools/contracts.json`（D180，`python3 tools/contracts.py` 與 `tests/test_contracts.py` 擋）：
+- 形狀（函式在 `app` 之後的參數）發佈後不准改。要改就提供新的一版 `"名字@2"`，舊的那一版留著轉接，沒人用了才拿掉。
+- 參數和回傳只放可以複製的值（文字、數字、清單、字典、路徑、`ModuleInfo`、`ErrorInfo`）。要傳活的東西（視窗、核心本身）的，表上寫 `kind: local` 和為什麼，只能在同一個程序跑。
+- 一個角色只能有一個模組提供（用 `app.each` 問每一個的角色，表上寫 `"many": true`，例如右鍵選單）；`main`、`app.`、`os.` 開頭的只有隨附模組能提供；`app.<名字>` 不准跟 `app` 本身有的名字一樣（提供了也叫不到）。
+- 新角色或改了模組之後跑 `python3 tools/contracts.py --write`，再補上 `kind`。
+
 **3. 用到的角色或模組，都要寫在 `iplot.py` 頂層的 `NEEDS`。可有可無的也要寫。**（R5）
 
 ```python

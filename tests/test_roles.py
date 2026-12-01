@@ -61,7 +61,7 @@ def test_call_runs_the_first_provider_and_each_runs_all(home, view):
     core = started(home, view)
     assert core.call("greet", "你") == "A 跟 你 打招呼"
     assert [(m.name, v) for m, v in core.each("greet", "我")] == [("A", "A 跟 我 打招呼"), ("B", "B 跟 我 打招呼")]
-    assert view.logs == []  # 走 press 的 quiet：不記「完成」
+    assert view.logs == ["『A』和『B』都說自己提供「greet」：會用『A』，其他的不會被用到。不要的那個請移走或改名。"]  # 走 press 的 quiet：不記「完成」；只說一次用哪一個（D180）
 
 
 def test_call_with_no_provider_is_none_and_says_nothing(home, view):

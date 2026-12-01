@@ -76,6 +76,7 @@ class Core:
         self.home, self.config, self.view, self.safe = home, config, view, safe
         self.separate, self.remote, self._blobs = separate, remote, {}  # _blobs：工作程序交回來的 memory（pickle 過）
         self.memories: dict[Path, dict] = {}
+        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D180）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -195,14 +196,24 @@ class Core:
 
     def call(self, role: str, *args: Any) -> Any:
         """交給第一個提供 role 的模組執行，回它的回傳值；沒有提供者回 None。"""
-        found = self.providers(role)
+        found = self._first(role)
         return self.run_role(found[0], role, args) if found else None
+
+    def _first(self, role: str) -> list[ModuleInfo]:
+        """call、call_here 只用第一個提供者：有好幾個的時候在訊息區說用哪一個，同一組只說一次（D180；以前靜默）。
+        each 本來就交給每一個，不說。"""
+        found = self.providers(role)
+        if len(found) > 1 and (key := (role, tuple(m.folder for m in found))) not in self._told:
+            self._told.add(key)
+            others = "、".join(m.title for m in found[1:])
+            self.view.log(T["shared_role"].format(role=role, used=found[0].title, others=others))
+        return found
 
     def call_here(self, role: str, *args: Any) -> Any:
         """在這個程序裡直接執行第一個提供 role 的模組，交給它 app 與 args，回它的回傳值；沒有提供者回 None（D162）。
         不另開程序、不接輸出、不改工作目錄：開機程式用它開面板，面板要佔著這個程序的主執行緒到視窗關掉。
         模組資料夾放進 sys.path 最前面，它自己的檔照常 import 得到；載入或執行時的例外照樣丟給呼叫的人。"""
-        found = self.providers(role)
+        found = self._first(role)
         if not found:
             return None
         info = found[0]
