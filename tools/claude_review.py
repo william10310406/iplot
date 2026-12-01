@@ -94,7 +94,12 @@ def _run(*args: str) -> str:
 def _rules_text() -> str:
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     rules = (ROOT / "tools" / "review.py").read_text(encoding="utf-8").split('"""')[1]
-    return f"<AGENTS.md>\n{agents}\n</AGENTS.md>\n\n<規則層會抓的東西 tools/review.py>\n{rules}\n</規則層會抓的東西>"
+    text = f"<AGENTS.md>\n{agents}\n</AGENTS.md>\n\n<規則層會抓的東西 tools/review.py>\n{rules}\n</規則層會抓的東西>"
+    # 模組地圖（D189）：哪個模組做什麼、畫面上哪一塊是誰畫的；iPLoT 在 docs/，工作坊在 repo 最上層
+    for name in ("docs/模組地圖.md", "模組地圖.md"):
+        if (ROOT / name).is_file():
+            return text + f"\n\n<模組地圖 {name}>\n{(ROOT / name).read_text(encoding='utf-8')}\n</模組地圖>"
+    return text
 
 
 def pack(chunks: list[tuple[str, str]], limit: int = MAX_CHARS) -> tuple[str, list[str]]:

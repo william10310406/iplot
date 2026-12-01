@@ -1,0 +1,292 @@
+"""模組地圖（D189）：每個模組做什麼、畫面上佔哪一塊、提供和需要哪些角色、東西存哪、跟誰互動。
+
+    python3 tools/module_map.py            # 照現在的模組重寫 docs/模組地圖.md
+    python3 tools/module_map.py --check    # 不寫檔；地圖跟模組對不上就印出來、回 1（tests/test_module_map.py 擋）
+    python3 tools/module_map.py --modules 資料夾 --out 檔案   # 別的模組資料夾（iplot-modules 用同一支）
+
+全部從模組的程式用 ast 讀出來，不執行任何模組，所以模組改了地圖就跟著改，不會過時：
+- 用途：iplot.py 開頭的說明字串（docstring）的第一段。隨附模組一定要寫（tests/test_module_map.py）。
+- 畫面：程式裡呼叫了什麼（app.page、app.ask、tkinter、webbrowser…），加上提供的角色的意思。
+  模組可以在 iplot.py 頂層寫 SCREEN = "…" 自己講清楚；有寫就排在最前面。
+- 角色：PROVIDES、NEEDS、程式裡的 app.call／app.each／app.providers，以及 app 上轉給角色的方法（APP_ROLES）。
+  角色的意思從各模組的 ROLE_NAMES 與 tools/contracts.json 來。
+- 狀態：用了 app.memory、.local/、設定.json、使用者的家目錄、iPLoT 的 logs/。
+修 bug、審查、模擬之前先讀這份：畫面上的一塊東西不一定是你打開的那個模組畫的。"""
+
+import argparse
+import ast
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULES = ROOT / "modules"
+OUT = ROOT / "docs" / "模組地圖.md"
+CONTRACTS = ROOT / "tools" / "contracts.json"
+
+# app 上這些方法其實是交給提供角色的模組做（modules/核心/core/app.py；tests/test_module_map.py 拿 app.py 核對）
+APP_ROLES = {"edit": "os.edit", "open": "os.open", "page": "app.page", "reveal": "os.reveal",
+             "terminal": "os.terminal", "trash": "os.trash"}
+ROLE_CALLS = {"call", "each", "providers", "call_here", "run_role"}
+DIALOGS = {"ask", "confirm", "choose_files", "choose_folder"}
+NETWORK = ("urllib.request", "http.client", "socket", "requests", "ssl", "smtplib")
+TITLE = "# 模組地圖"
+HEAD = """{title}
+
+這份是 `tools/module_map.py` 從模組的程式自動產生的，不要手改；模組改了就重跑一次（CI 會擋過時的）。
+修 bug、審查、模擬、寫新模組之前先看這份：畫面上的一塊東西不一定是你打開的那個模組畫的，
+例如頁面視窗是「提供 app.page 的模組」開的，視窗最上面那一排是「提供 page.top 的模組」畫的。
+
+每個模組的「用途」是它 `iplot.py` 開頭說明的第一段；「畫面」「存東西」是從程式裡看到的呼叫推出來的，
+模組可以在 `iplot.py` 頂層寫 `SCREEN = "…"` 自己講清楚。
+
+"""
+
+
+def _tree(path: Path) -> ast.Module | None:
+    try:
+        return ast.parse(path.read_text(encoding="utf-8-sig"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+
+
+def _literal(tree: ast.Module, name: str) -> object:
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            try:
+                return ast.literal_eval(node.value)
+            except ValueError:
+                return None
+    return None
+
+
+def purpose(tree: ast.Module) -> str:
+    """說明字串的第一段，接成一行。"""
+    doc = (ast.get_docstring(tree) or "").strip()
+    return " ".join(line.strip() for line in doc.split("\n\n")[0].splitlines())
+
+
+def version(folder: Path) -> str:
+    """CHANGELOG.md 最上面那一節有版本號的；沒有就空的。"""
+    try:
+        text = (folder / "CHANGELOG.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    found = re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.M)
+    return found[1] if found else ""
+
+
+def _first_str(node: ast.Call) -> str | None:
+    if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+        return node.args[0].value
+    return None
+
+
+def _attr_call(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return None
+
+
+def _imports(node: ast.AST) -> set[str]:
+    if isinstance(node, ast.Import):
+        return {a.name for a in node.names}
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        return {node.module} | {f"{node.module}.{a.name}" for a in node.names}
+    return set()
+
+
+def _strings(node: ast.AST) -> set[str]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "Path":
+        return {f"Path.{node.attr}"}
+    return set()
+
+
+def facts(folder: Path) -> dict:
+    """模組資料夾裡所有 .py（不含下一層模組）用到的東西。"""
+    found = {"roles": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
+    nested = {p.parent for p in folder.rglob("iplot.py") if p.parent != folder}
+    # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它），不算核心自己的畫面：只看它的 iplot.py
+    files = [folder / "iplot.py"] if (folder / "core" / "app.py").is_file() else sorted(folder.rglob("*.py"))
+    for path in files:
+        if any(n in path.parents for n in nested) or ".venv" in path.parts:
+            continue
+        for node in ast.walk(_tree(path) or ast.Module([], [])):
+            name = _attr_call(node)
+            if name in ROLE_CALLS and _first_str(node):
+                found["roles"].add(_first_str(node))
+            elif name == "action" and _first_str(node):
+                found["roles"].add("os." + _first_str(node))
+            if name and isinstance(node.func.value, ast.Name) and node.func.value.id == "app":
+                found["app"].add(name)
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "app":
+                found["app"].add(node.attr)
+            found["popen"] |= name in ("Popen", "spawn")
+            found["imports"] |= _imports(node)
+            found["strings"] |= _strings(node)
+    found["roles"] |= {APP_ROLES[n] for n in found["app"] if n in APP_ROLES}
+    return found
+
+
+def read(folder: Path) -> dict | None:
+    tree = _tree(folder / "iplot.py")
+    if tree is None:
+        return None
+    provides = _literal(tree, "PROVIDES")
+    needs = _literal(tree, "NEEDS")
+    role_names = _literal(tree, "ROLE_NAMES")
+    return {"name": folder.name, "title": _literal(tree, "TITLE") or folder.name, "icon": _literal(tree, "ICON") or "",
+            "purpose": purpose(tree), "screen": _literal(tree, "SCREEN") or "", "min_api": _literal(tree, "MIN_API"),
+            "version": version(folder), "provides": sorted(provides) if isinstance(provides, dict) else [],
+            "needs": [n for n in needs if isinstance(n, str)] if isinstance(needs, (tuple, list, set)) else [],
+            "role_names": role_names if isinstance(role_names, dict) else {}, "facts": facts(folder),
+            "children": sorted(p.parent.relative_to(folder).as_posix() for p in folder.rglob("iplot.py")
+                               if p.parent != folder and ".venv" not in p.parts)}
+
+
+def survey(modules: Path) -> list[dict]:
+    return [m for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and (m := read(p)) is not None]
+
+
+def meanings(mods: list[dict], contracts: Path) -> dict[str, str]:
+    out = {}
+    if contracts.is_file():
+        out = {k: v.get("meaning", "") for k, v in json.loads(contracts.read_text(encoding="utf-8")).items()}
+    for m in mods:
+        out.update({k: v for k, v in m["role_names"].items() if isinstance(v, str)})
+    return out
+
+
+def uses(m: dict, names: set[str]) -> tuple[list[str], list[str]]:
+    """（用到的角色, 用到的模組名）。NEEDS 裡是模組名的算模組，其他都算角色。"""
+    roles = (set(m["needs"]) - names) | m["facts"]["roles"]
+    return sorted(roles - set(m["provides"])), sorted(set(m["needs"]) & names)
+
+
+def screen(m: dict, mean: dict[str, str], prov: dict[str, list[str]]) -> list[str]:
+    f, app = m["facts"], m["facts"]["app"]
+    out = [m["screen"]] if m["screen"] else []
+    out += [f"提供 `{r}`：{mean.get(r) or '（沒寫意思）'}" for r in m["provides"]]
+    if "app.page" in f["roles"]:
+        out.append(f"開頁面視窗（`app.page`）：視窗是「{_who(prov.get('app.page', []))}」開的，"
+                   f"視窗最上面那一排是「{_who(prov.get('page.top', []))}」畫的（`page.top`），不是這個模組")
+    if app & DIALOGS:
+        out.append("跳對話框（" + "、".join(f"`app.{n}`" for n in sorted(app & DIALOGS)) + "）")
+    if "log" in app:
+        out.append("在面板下方的訊息區寫字（`app.log`）")
+    tops = {i.split(".")[0] for i in f["imports"]}
+    if "tkinter" in tops:
+        out.append("自己開 tkinter 視窗")
+    if "webview" in tops:
+        out.append("直接用 pywebview")
+    if "webbrowser" in tops:
+        out.append("用瀏覽器打開網頁")
+    return out or ["沒有自己的畫面"]
+
+
+def storage(m: dict) -> list[str]:
+    s, out = m["facts"]["strings"], []
+    if "memory" in m["facts"]["app"]:
+        out.append("`app.memory`（模組資料夾的 `.local/memory.json`）")
+    if any(x == ".local" or x.startswith(".local/") for x in s):
+        out.append("`.local/`")
+    if any("設定.json" in x for x in s):
+        out.append("`設定.json`")
+    if s & {"Path.home", "~"} or any(x.startswith("~/") for x in s):
+        out.append("使用者的家目錄（`~`）")
+    if any(x == "logs" or x.startswith("logs/") for x in s):
+        out.append("iPLoT 的 `logs/`")
+    return out
+
+
+def others(m: dict) -> list[str]:
+    out = []
+    if m["facts"]["popen"]:
+        out.append("另開程序")
+    net = sorted(n for n in NETWORK if n in m["facts"]["imports"])
+    if net:
+        out.append("會連網（" + "、".join(net) + "）")
+    if "run" in m["facts"]["app"] or "start" in m["facts"]["app"]:
+        out.append("會叫別的模組（`app.run`／`app.start`）")
+    return out
+
+
+def providers_of(mods: list[dict]) -> dict[str, list[str]]:
+    out = {}
+    for m in mods:
+        for r in m["provides"]:
+            out.setdefault(r, []).append(m["name"])
+    return out
+
+
+def users_of(mods: list[dict], names: set[str]) -> dict[str, list[str]]:
+    out = {}
+    for m in mods:
+        for r in uses(m, names)[0]:
+            out.setdefault(r, []).append(m["name"])
+    return out
+
+
+def _who(names: list[str]) -> str:
+    return "、".join(names) if names else "（沒有）"
+
+
+def role_table(mods: list[dict], mean: dict[str, str], names: set[str]) -> list[str]:
+    prov, used = providers_of(mods), users_of(mods, names)
+    lines = ["## 角色：誰提供、誰用", "", "| 角色 | 意思 | 提供的模組 | 用它的模組 |", "|---|---|---|---|"]
+    for r in sorted(set(prov) | set(used)):
+        lines.append(f"| `{r}` | {mean.get(r, '')} | {_who(prov.get(r, []))} | {_who(used.get(r, []))} |")
+    return lines + [""]
+
+
+def section(m: dict, mods: list[dict], mean: dict[str, str], names: set[str]) -> list[str]:
+    prov, used = providers_of(mods), users_of(mods, names)
+    roles, needs = uses(m, names)
+    meta = [x for x in (m["version"] and f"版本 {m['version']}", m["min_api"] and f"MIN_API {m['min_api']}") if x]
+    head = f"## {m['icon']} {m['title']}".replace("##  ", "## ")
+    head += f"（資料夾 `{m['name']}`）" if m["title"] != m["name"] else ""
+    lines = [head, "", f"- 用途：{m['purpose'] or '（iplot.py 開頭沒寫說明）'}"]
+    lines += ["- 畫面：" + "；".join(screen(m, mean, prov))]
+    for r in m["provides"]:
+        lines.append(f"- 提供 `{r}`，用它的：{_who([u for u in used.get(r, []) if u != m['name']])}")
+    lines += [f"- 用 `{r}`（{mean.get(r, '')}）→ {_who(prov.get(r, []))}" for r in roles]
+    lines += [f"- 用模組「{n}」（寫在 NEEDS）" for n in needs]
+    lines += ["- 存東西：" + "、".join(storage(m))] if storage(m) else []
+    lines += ["- 其他：" + "、".join(others(m))] if others(m) else []
+    lines += ["- 下一層：" + "、".join(m["children"])] if m["children"] else []
+    lines += ["- " + "，".join(meta)] if meta else []
+    return lines + [""]
+
+
+def render(modules: Path = MODULES, contracts: Path = CONTRACTS, title: str = TITLE) -> str:
+    mods = survey(modules)
+    mean, names = meanings(mods, contracts), {m["name"] for m in mods}
+    lines = [HEAD.format(title=title).rstrip("\n"), "", *role_table(mods, mean, names), "## 每個模組", ""]
+    for m in mods:
+        lines += section(m, mods, mean, names)[:-1] + [""]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="產生模組地圖")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--modules", type=Path, default=MODULES)
+    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--contracts", type=Path, default=CONTRACTS)
+    args = parser.parse_args(argv)
+    text = render(args.modules, args.contracts)
+    if args.check:
+        old = args.out.read_text(encoding="utf-8") if args.out.is_file() else ""
+        if old != text:
+            print(f"{args.out} 跟現在的模組對不上：跑 python3 tools/module_map.py 重新產生")
+            return 1
+        return 0
+    args.out.write_text(text, encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

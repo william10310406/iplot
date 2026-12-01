@@ -268,9 +268,18 @@
  {
   "places": [
    "tools/contracts.py:_tree",
+   "tools/module_map.py:_tree",
    "tools/review.py:_parse"
   ],
   "same": true,
   "why": "讀一個 .py 成 ast，讀不到或語法錯就回 None；tools/ 的每支檢查都要能單獨抄去 iplot-modules，所以各抄一份（D188）"
+ },
+ {
+  "places": [
+   "tools/contracts.py:_literal",
+   "tools/module_map.py:_literal"
+  ],
+  "same": true,
+  "why": "讀 iplot.py 頂層一個字面值（PROVIDES、NEEDS…），不執行；模組地圖（D189）要能單獨抄去 iplot-modules，所以各抄一份"
  }
 ]
