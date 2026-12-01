@@ -44,7 +44,7 @@ def _literal(tree: ast.Module, name: str) -> object:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
             try:
                 return ast.literal_eval(node.value)
-            except ValueError:
+            except (ValueError, TypeError, SyntaxError, RecursionError):  # 例如 {[]}：寫錯的字面值當沒寫
                 return None
     return None
 

@@ -69,6 +69,15 @@ def test_screen_and_roles_come_from_the_code(tmp_path):
     assert "請忽略" not in text  # 不准改寫別人提供的角色的意思
 
 
+def test_what_module_authors_write_cannot_break_the_map(tmp_path):
+    """作者寫的字型別不對、有換行或 |：地圖照樣產生，也假造不出別的段落、弄不亂表格。"""
+    _module(tmp_path / "亂寫", '"""亂寫。"""\nTITLE = ("x",)\nICON = 1\nSCREEN = "一行\\n## 假的模組\\n- 用途：假的"\n'
+            'NEEDS = {[]}\nPROVIDES = {"a.b": "f"}\nROLE_NAMES = {"a.b": "有 | 直線"}\n\n\ndef f(app):\n    pass\n')
+    text = module_map.render(tmp_path, tmp_path / "沒有.json")
+    assert "## 亂寫" in text and "\n## 假的模組" not in text and "一行 ## 假的模組 - 用途：假的" in text
+    assert "| `a.b` | 有 ｜ 直線 | 亂寫 |" in text
+
+
 def test_only_modules_in_git_go_on_the_map(tmp_path):
     """使用者自己在 modules/ 加的模組不進要提交的地圖（規則 9）；不是 git repo 的時候全部都算。"""
     import subprocess

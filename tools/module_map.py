@@ -59,15 +59,23 @@ def _literal(tree: ast.Module, name: str) -> object:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
             try:
                 return ast.literal_eval(node.value)
-            except ValueError:
+            except (ValueError, TypeError, SyntaxError, RecursionError):  # 例如 {[]}：寫錯的字面值當沒寫
                 return None
     return None
+
+
+def clean(text: object, limit: int = 200) -> str:
+    """模組作者寫的字：不是字串當空的；接成一行、| 換成全形、太長截掉，寫進地圖時不能假造別的段落或弄亂表格。"""
+    if not isinstance(text, str):
+        return ""
+    text = " ".join(text.split()).replace("|", "｜")
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 def purpose(tree: ast.Module) -> str:
     """說明字串的第一段，接成一行。"""
     doc = (ast.get_docstring(tree) or "").strip()
-    return " ".join(line.strip() for line in doc.split("\n\n")[0].splitlines())
+    return clean(doc.split("\n\n")[0], 600)
 
 
 def version(folder: Path) -> str:
@@ -150,9 +158,12 @@ def read(folder: Path) -> dict | None:
     provides = _literal(tree, "PROVIDES")
     needs = _literal(tree, "NEEDS")
     role_names = _literal(tree, "ROLE_NAMES")
-    return {"name": folder.name, "title": _literal(tree, "TITLE") or folder.name, "icon": _literal(tree, "ICON") or "",
-            "purpose": purpose(tree), "screen": _literal(tree, "SCREEN") or "", "min_api": _literal(tree, "MIN_API"),
-            "version": version(folder), "provides": sorted(provides) if isinstance(provides, dict) else [],
+    min_api = _literal(tree, "MIN_API")
+    return {"name": folder.name, "title": clean(_literal(tree, "TITLE")) or folder.name,
+            "icon": clean(_literal(tree, "ICON"), 16), "purpose": purpose(tree), "screen": clean(_literal(tree, "SCREEN")),
+            "min_api": min_api if isinstance(min_api, int) else None,
+            "version": version(folder),
+            "provides": sorted(clean(r, 80) for r in provides if isinstance(r, str)) if isinstance(provides, dict) else [],
             "needs": [n for n in needs if isinstance(n, str)] if isinstance(needs, (tuple, list, set)) else [],
             "role_names": role_names if isinstance(role_names, dict) else {}, "facts": facts(folder),
             "children": [p.parent.relative_to(folder).as_posix() for p in _files(folder, "iplot.py")
@@ -173,8 +184,11 @@ def tracked(modules: Path) -> set[str] | None:
 
 def survey(modules: Path) -> list[dict]:
     keep = tracked(modules)
-    return [m for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and not p.name.startswith(".")
-            and (keep is None or p.name in keep) and (m := read(p)) is not None]
+    found = [p for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and not p.name.startswith(".")]
+    left = [p.name for p in found if keep is not None and p.name not in keep]
+    if left:
+        print(f"這些模組不在 git 裡，沒放進地圖（新模組要放的話先 git add）：{'、'.join(left)}", file=sys.stderr)
+    return [m for p in found if p.name not in left and (m := read(p)) is not None]
 
 
 def meanings(mods: list[dict], contracts: Path) -> dict[str, str]:
@@ -184,8 +198,8 @@ def meanings(mods: list[dict], contracts: Path) -> dict[str, str]:
         out = {k: v.get("meaning", "") for k, v in json.loads(contracts.read_text(encoding="utf-8")).items()}
     for m in mods:
         for role in m["provides"]:
-            if not out.get(role) and isinstance(m["role_names"].get(role), str):
-                out[role] = m["role_names"][role]
+            if not out.get(role) and clean(m["role_names"].get(role)):
+                out[role] = clean(m["role_names"][role])
     return out
 
 
