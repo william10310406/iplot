@@ -2,11 +2,10 @@
 改掉的要從基準刪掉；另外用小模組核對每一條規則真的抓得到、也不會亂抓。"""
 import importlib.util
 import json
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import git_in
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("iplot_review", ROOT / "tools" / "review.py")
@@ -213,12 +212,8 @@ def test_schema_and_prompt_say_code_only():
 
 def test_claude_sees_the_diff_of_chinese_paths(tmp_path, monkeypatch):
     """git 預設把中文路徑加引號輸出；不處理的話 Claude 拿到的中文檔 diff 是空的。"""
-    import importlib.util as iu
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmp_path)}
-
     def git(*args):
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, env=env)
+        git_in(tmp_path, *args)
 
     git("init", "-q", "-b", "main")
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
@@ -229,8 +224,8 @@ def test_claude_sees_the_diff_of_chinese_paths(tmp_path, monkeypatch):
     (tmp_path / "模組" / "工具.py").write_text("y = 2\n", encoding="utf-8")
     git("add", "-A")
     git("commit", "-q", "-m", "change")
-    spec = iu.spec_from_file_location("iplot_claude_review_z", ROOT / "tools" / "claude_review.py")
-    cr = iu.module_from_spec(spec)
+    spec = importlib.util.spec_from_file_location("iplot_claude_review_z", ROOT / "tools" / "claude_review.py")
+    cr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cr)
     monkeypatch.setattr(cr, "ROOT", tmp_path)
     chunks = dict(cr.diff_chunks("base"))
@@ -240,12 +235,8 @@ def test_claude_sees_the_diff_of_chinese_paths(tmp_path, monkeypatch):
 
 def test_workshop_pr_reviews_the_modules_it_touches(tmp_path, monkeypatch):
     """工作坊沒有基準：直接改 modules/ 的 PR 也要過規則層，只審動到的模組；用設定切換，不看檔案在不在。"""
-    import importlib.util as iu
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmp_path)}
-
     def git(*args):
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, env=env)
+        git_in(tmp_path, *args)
 
     for name in ("甲", "乙"):
         (tmp_path / "modules" / name).mkdir(parents=True)
@@ -257,8 +248,8 @@ def test_workshop_pr_reviews_the_modules_it_touches(tmp_path, monkeypatch):
     (tmp_path / "modules" / "甲" / "iplot.py").write_text("def run(app):\n    eval(app.text)\n", encoding="utf-8")
     git("commit", "-qam", "change")
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
-    spec = iu.spec_from_file_location("iplot_claude_review_w", ROOT / "tools" / "claude_review.py")
-    cr = iu.module_from_spec(spec)
+    spec = importlib.util.spec_from_file_location("iplot_claude_review_w", ROOT / "tools" / "claude_review.py")
+    cr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cr)
     monkeypatch.setattr(cr, "ROOT", tmp_path)
     monkeypatch.setenv("IPLOT_REVIEW_SCOPE", "modules")
@@ -277,10 +268,9 @@ def test_workshop_pr_reviews_the_modules_it_touches(tmp_path, monkeypatch):
 ])
 def test_main_pr_blocks_on_guard_or_severe(tmp_path, monkeypatch, guarded, labels, fork, key, severe, code):
     """擋不擋合併的接線：守門有東西或 Claude 標「嚴重」就回 1，只有「審查-已確認」放行。"""
-    import importlib.util as iu
     import types
-    spec = iu.spec_from_file_location("iplot_claude_review_main", ROOT / "tools" / "claude_review.py")
-    cr = iu.module_from_spec(spec)
+    spec = importlib.util.spec_from_file_location("iplot_claude_review_main", ROOT / "tools" / "claude_review.py")
+    cr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cr)
     fake = types.SimpleNamespace(findings=lambda base: guarded, markdown=lambda found: f"守門 {len(found)}\n")
     monkeypatch.setitem(__import__("sys").modules, "review_tests", fake)
@@ -303,10 +293,9 @@ def test_main_pr_blocks_on_guard_or_severe(tmp_path, monkeypatch, guarded, label
 
 def test_pr_description_goes_inside_the_data_area(monkeypatch):
     """作者寫的 PR 說明放在資料區裡，而且不能自己把標籤關掉。"""
-    import importlib.util as iu
     import types
-    spec = iu.spec_from_file_location("iplot_claude_review_claim", ROOT / "tools" / "claude_review.py")
-    cr = iu.module_from_spec(spec)
+    spec = importlib.util.spec_from_file_location("iplot_claude_review_claim", ROOT / "tools" / "claude_review.py")
+    cr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cr)
     seen = {}
 

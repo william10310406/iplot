@@ -8,10 +8,10 @@ CI 全綠只代表現有的測試都過；把測試刪掉、跳過、放寬，CI
 
 - T1 刪掉測試檔（裡面的測試沒有原封不動搬到別的檔）。
 - T2 刪掉測試函式（test_ 開頭）。改名或搬到別的檔不算：同樣的本體在新的那一側還找得到。
-- T3 一個測試檔（含 conftest.py）裡的 skip／xfail 變多（pytest.mark.skip、pytest.mark.xfail、pytest.skip(…)、
+- T3 整個 PR 的測試檔（含 conftest.py，改名也算）裡 skip／xfail 的總數變多（pytest.mark.skip、pytest.mark.xfail、pytest.skip(…)、
   pytest.xfail(…)、pytest.importorskip(…)、unittest.skip…、collect_ignore）。skipif 不在這裡算（各作業系統本來就有），交給 Claude 層判斷是不是拿來躲失敗。
 - T4 留著的測試函式裡，斷言變少（assert、pytest.raises、pytest.warns、pytest.approx 都算一個）。
-- T5 放寬檢查：基準或白名單多了筆數或整個檔刪了（tools/review_allow.json、tools/deps_allow.json、tools/copies.json）、
+- T5 放寬檢查：基準或白名單多了新的一筆（刪一筆換一筆也算）或整個檔刪了（tools/review_allow.json、tools/deps_allow.json、tools/copies.json）、
   覆蓋率基準降低（tools/coverage-baseline.json）、pyproject.toml 的 ruff 少選了規則或多忽略了規則、
   pytest 設定多了少收測試的選項（--deselect、--ignore、-k）、CI 設定（.github/workflows/）少了 run: 步驟
   或多了失敗也當成功（continue-on-error、|| true）。
@@ -28,8 +28,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py|conftest\.py)$")
-SKIPS = re.compile(r"\b(pytest\.mark\.skip\b(?!if)|pytest\.mark\.xfail\b|pytest\.skip\(|pytest\.xfail\(|unittest\.skip\b"
-                   r"|unittest\.expectedFailure\b|@skip\b|\bimportorskip\(|\bcollect_ignore(_glob)?\s*[+=])")
+SKIPS = re.compile(r"\b(mark\.skip\b(?!if)|mark\.xfail\b|pytest\.skip\(|pytest\.xfail\(|unittest\.skip\b|SkipTest\b"
+                   r"|unittest\.expectedFailure\b|@skip\b|importorskip\(|collect_ignore(_glob)?\s*[+=])")
 ASSERT_CALLS = ("pytest.raises", "pytest.warns", "pytest.approx", "raises", "warns", "approx")
 PYTEST_CONFIGS = {"pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
 NARROWING = re.compile(r"--deselect\b|--ignore(-glob)?\b|(^|[\s\"'])-k\b|-p\s*no:|--co\b")  # pytest 少收測試的選項
@@ -95,12 +95,29 @@ def skips(text: str | None) -> int:
     return len(SKIPS.findall(text or ""))
 
 
-def _json_len(text: str | None) -> int:
+def _more_skips(counts: dict[str, tuple[int, int]]) -> list[tuple[str, str, str]]:
+    """T3 比整個 PR 的總數：測試檔改名（git 看成刪＋加）再加 skip 也算；一邊少一邊多、總數沒變的不算。"""
+    if sum(b for _, b in counts.values()) <= sum(a for a, _ in counts.values()):
+        return []
+    return [("T3", path, f"skip／xfail 從 {a} 個變成 {b} 個") for path, (a, b) in counts.items() if b > a]
+
+
+def _entries(text: str | None) -> set[str]:
+    """白名單的每一筆，拿掉 why／until 之後的樣子；抄本表的一組拆成一個一個位置（往組裡多塞一個也看得到）。"""
     try:
         data = json.loads(text or "[]")
     except ValueError:
-        return 0
-    return len(data) if isinstance(data, (list, dict)) else 0
+        return set()
+    rows = data if isinstance(data, list) else [{"key": k, "value": v} for k, v in data.items()] if isinstance(data, dict) else []
+    out = set()
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("places"), list):
+            out |= {f"places:{p}" for p in row["places"]}
+        elif isinstance(row, dict):
+            out.add(json.dumps({k: v for k, v in row.items() if k not in ("why", "until")}, ensure_ascii=False, sort_keys=True))
+        else:
+            out.add(json.dumps(row, ensure_ascii=False, sort_keys=True))
+    return out
 
 
 def _coverage(text: str | None) -> float | None:
@@ -142,8 +159,9 @@ def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, st
     out = []
     if path in COUNTED | {"tools/coverage-baseline.json"} and old is not None and new is None:
         return [("T5", path, "整個檔刪了")]
-    if path in COUNTED and _json_len(new) > _json_len(old):
-        out.append(("T5", path, f"從 {_json_len(old)} 筆變成 {_json_len(new)} 筆"))
+    added = sorted(_entries(new) - _entries(old)) if path in COUNTED else []
+    if added:
+        out.append(("T5", path, f"多了 {len(added)} 筆：" + "；".join(a[:120] for a in added[:3])))
     a, b = _coverage(old), _coverage(new)
     if path == "tools/coverage-baseline.json" and a is not None and b is not None and b < a:
         out.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
@@ -170,7 +188,7 @@ def findings(base: str) -> list[tuple[str, str, str]]:
     base = _git("merge-base", base, "HEAD").strip()  # changed 用 base...HEAD（從分岔點比），舊的那一側也要從分岔點拿
     files = changed(base)
     found = []
-    before_tests, after_tests, deleted = {}, {}, set()
+    before_tests, after_tests, deleted, skip_counts = {}, {}, set(), {}
     for status, path in files:
         if not TEST_FILE.search(path):
             continue
@@ -179,12 +197,13 @@ def findings(base: str) -> list[tuple[str, str, str]]:
         before_tests[path], after_tests[path] = tests_in(old), tests_in(new)
         if status == "D":
             deleted.add(path)
+            skip_counts[path] = (skips(old), 0)
             continue
-        if (status == "M" or path.endswith("conftest.py")) and skips(new) > skips(old):
-            found.append(("T3", path, f"skip／xfail 從 {skips(old)} 個變成 {skips(new)} 個"))
+        skip_counts[path] = (skips(old), skips(new))
         for name, fn in before_tests[path].items():
             if name in after_tests[path] and asserts(after_tests[path][name]) < asserts(fn):
                 found.append(("T4", path, f"{name}: 斷言從 {asserts(fn)} 個變成 {asserts(after_tests[path][name])} 個"))
+    found += _more_skips(skip_counts)
     still = {_body_hash(fn) for tests in after_tests.values() for fn in tests.values()}
     for path, tests in before_tests.items():
         gone = [name for name, fn in tests.items() if name not in after_tests.get(path, {}) and _body_hash(fn) not in still]

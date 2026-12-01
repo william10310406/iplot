@@ -1,11 +1,10 @@
 """審查機器人的測試守門（D190，tools/review_tests.py）：在一個暫時的 git repo 裡做出「刪測試、跳過、斷言變少、放寬檢查」，
 核對每一種都抓得到；改名、搬檔、加測試、加斷言這些正常的改動不會被抓。"""
 import importlib.util
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import git_in
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("iplot_review_tests", ROOT / "tools" / "review_tests.py")
@@ -15,10 +14,7 @@ spec.loader.exec_module(rt)
 GOOD = "def test_add():\n    assert 1 + 1 == 2\n    assert 2 + 2 == 4\n\n\ndef test_sub():\n    assert 3 - 1 == 2\n"
 
 
-def git(repo, *args):
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(repo)}
-    subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=repo, check=True, capture_output=True, env=env)
+git = git_in
 
 
 @pytest.fixture
@@ -89,7 +85,7 @@ def test_more_tests_and_asserts_are_fine(repo):
 
 def test_t5_baseline_grows(repo):
     found = after(repo, {"tools/review_allow.json": '[{"rule": "Q4", "file": "a.py", "what": "x", "why": "y"}]'})
-    assert found == {("T5", "從 0 筆變成 1 筆")}
+    assert found == {("T5", '多了 1 筆：{"file": "a.py", "rule": "Q4", "what": "x"}')}
 
 
 def test_t5_coverage_baseline_drops(repo):
@@ -182,3 +178,39 @@ def test_t5_ci_step_made_to_always_pass(repo, ci):
 ])
 def test_t3_other_ways_to_not_run_tests(repo, files):
     assert {r for r, _ in after(repo, files)} == {"T3"}
+
+
+def test_t5_swapping_one_allowlist_entry_for_another(repo):
+    """修掉一筆舊帳、換一筆新的，筆數沒變也要抓；只改 why 不算。"""
+    write(repo, {"tools/review_allow.json": '[{"rule": "Q1", "file": "a.py", "what": "f", "why": "舊"}]'})
+    git(repo, "commit", "-qam", "one entry")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"tools/review_allow.json": '[{"rule": "Q1", "file": "a.py", "what": "f", "why": "改寫理由"}]'}) == set()
+    found = after(repo, {"tools/review_allow.json": '[{"rule": "S1", "file": "b.py", "what": "eval", "why": "y"}]'})
+    assert {r for r, _ in found} == {"T5"}
+
+
+def test_t5_one_more_place_in_a_copies_group(repo):
+    write(repo, {"tools/copies.json": '[{"places": ["a.py:f", "b.py:f"], "same": true, "why": "x"}]'})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "copies")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"tools/copies.json": '[{"places": ["a.py:f"], "same": true, "why": "x"}]'}) == set()
+    found = after(repo, {"tools/copies.json": '[{"places": ["a.py:f", "c.py:f"], "same": true, "why": "x"}]'})
+    assert found == {("T5", "多了 1 筆：places:c.py:f")}
+
+
+@pytest.mark.parametrize("head", ["import pytest\n\npytestmark = pytest.mark.skip\n\n\n",
+                                  "from pytest import mark\n\n\n@mark.skip\n"])
+def test_t3_rename_and_skip(repo, head):
+    """改名（git 看成刪＋加）再加 skip：測試原封不動搬走了，但一個都沒跑。"""
+    found = after(repo, {"tests/test_arith.py": head + GOOD}, delete=["tests/test_math.py"])
+    assert {r for r, _ in found} == {"T3"}
+
+
+def test_t3_moving_a_skip_between_files_is_fine(repo):
+    write(repo, {"tests/test_math.py": "import pytest\n\n\n@pytest.mark.skip(reason='x')\n" + GOOD})
+    git(repo, "commit", "-qam", "has a skip")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"tests/test_arith.py": "import pytest\n\n\n@pytest.mark.skip(reason='x')\n" + GOOD},
+                 delete=["tests/test_math.py"]) == set()
