@@ -76,6 +76,9 @@ def test_what_module_authors_write_cannot_break_the_map(tmp_path):
     text = module_map.render(tmp_path, tmp_path / "沒有.json")
     assert "## 亂寫" in text and "\n## 假的模組" not in text and "一行 ## 假的模組 - 用途：假的" in text
     assert "| `a.b` | 有 ｜ 直線 | 亂寫 |" in text
+    _module(tmp_path / "亂需要", '"""亂需要。"""\nNEEDS = ("x\\n## 假的 | `y`",)\n')
+    text = module_map.render(tmp_path, tmp_path / "沒有.json")
+    assert "\n## 假的" not in text and "x ## 假的 ｜ 'y'" in text
 
 
 def test_only_modules_in_git_go_on_the_map(tmp_path):
@@ -87,8 +90,11 @@ def test_only_modules_in_git_go_on_the_map(tmp_path):
     assert "我自己的" in module_map.render(tmp_path, tmp_path / "沒有.json")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "隨附/iplot.py"], cwd=tmp_path, check=True)
+    (tmp_path / "隨附" / "本機實驗.py").write_text("import tkinter\n", encoding="utf-8")
+    _module(tmp_path / "隨附" / "學生作業", '"""學生作業。"""\n')
     text = module_map.render(tmp_path, tmp_path / "沒有.json")
     assert "## 隨附" in text and "我自己的" not in text
+    assert "tkinter" not in text and "學生作業" not in text  # 模組裡沒追蹤的檔也不算
 
 
 def test_the_review_bot_reads_the_map_as_data(monkeypatch, tmp_path):

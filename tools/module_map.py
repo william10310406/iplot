@@ -68,7 +68,7 @@ def clean(text: object, limit: int = 200) -> str:
     """模組作者寫的字：不是字串當空的；接成一行、| 換成全形、太長截掉，寫進地圖時不能假造別的段落或弄亂表格。"""
     if not isinstance(text, str):
         return ""
-    text = " ".join(text.split()).replace("|", "｜")
+    text = " ".join(text.split()).replace("|", "｜").replace("`", "'")
     return text if len(text) <= limit else text[:limit] + "…"
 
 
@@ -116,30 +116,31 @@ def _strings(node: ast.AST) -> set[str]:
     return set()
 
 
-def _files(folder: Path, pattern: str) -> list[Path]:
+def _files(folder: Path, pattern: str, keep: set[Path] | None = None) -> list[Path]:
     """folder 底下符合 pattern 的檔。點資料夾（.venv、.history、.backup、.local：每台電腦自己的、舊版）整個不走進去。"""
     found = []
     for here, dirs, names in os.walk(folder):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
-        found += [Path(here) / n for n in names if fnmatch.fnmatch(n, pattern)]
+        found += [Path(here) / n for n in names if fnmatch.fnmatch(n, pattern)
+                  and (keep is None or Path(here) / n in keep)]
     return sorted(found)
 
 
-def facts(folder: Path) -> dict:
+def facts(folder: Path, keep: set[Path] | None = None) -> dict:
     """模組資料夾裡所有 .py（不含下一層模組）用到的東西。"""
     found = {"roles": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
-    nested = {p.parent for p in _files(folder, "iplot.py") if p.parent != folder}
+    nested = {p.parent for p in _files(folder, "iplot.py", keep) if p.parent != folder}
     # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它），不算核心自己的畫面：只看它的 iplot.py
-    files = [folder / "iplot.py"] if (folder / "core" / "app.py").is_file() else _files(folder, "*.py")
+    files = [folder / "iplot.py"] if (folder / "core" / "app.py").is_file() else _files(folder, "*.py", keep)
     for path in files:
         if any(n in path.parents for n in nested):
             continue
         for node in ast.walk(_tree(path) or ast.Module([], [])):
             name = _attr_call(node)
             if name in ROLE_CALLS and _first_str(node):
-                found["roles"].add(_first_str(node))
+                found["roles"].add(clean(_first_str(node), 80))
             elif name == "action" and _first_str(node):
-                found["roles"].add("os." + _first_str(node))
+                found["roles"].add("os." + clean(_first_str(node), 80))
             if name and isinstance(node.func.value, ast.Name) and node.func.value.id == "app":
                 found["app"].add(name)
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "app":
@@ -151,7 +152,7 @@ def facts(folder: Path) -> dict:
     return found
 
 
-def read(folder: Path) -> dict | None:
+def read(folder: Path, keep: set[Path] | None = None) -> dict | None:
     tree = _tree(folder / "iplot.py")
     if tree is None:
         return None
@@ -159,36 +160,35 @@ def read(folder: Path) -> dict | None:
     needs = _literal(tree, "NEEDS")
     role_names = _literal(tree, "ROLE_NAMES")
     min_api = _literal(tree, "MIN_API")
-    return {"name": folder.name, "title": clean(_literal(tree, "TITLE")) or folder.name,
+    return {"name": clean(folder.name, 80), "title": clean(_literal(tree, "TITLE")) or clean(folder.name, 80),
             "icon": clean(_literal(tree, "ICON"), 16), "purpose": purpose(tree), "screen": clean(_literal(tree, "SCREEN")),
             "min_api": min_api if isinstance(min_api, int) else None,
             "version": version(folder),
             "provides": sorted(clean(r, 80) for r in provides if isinstance(r, str)) if isinstance(provides, dict) else [],
-            "needs": [n for n in needs if isinstance(n, str)] if isinstance(needs, (tuple, list, set)) else [],
-            "role_names": role_names if isinstance(role_names, dict) else {}, "facts": facts(folder),
-            "children": [p.parent.relative_to(folder).as_posix() for p in _files(folder, "iplot.py")
+            "needs": [clean(n, 80) for n in needs if isinstance(n, str)] if isinstance(needs, (tuple, list, set)) else [],
+            "role_names": role_names if isinstance(role_names, dict) else {}, "facts": facts(folder, keep),
+            "children": [clean(p.parent.relative_to(folder).as_posix(), 80) for p in _files(folder, "iplot.py", keep)
                          if p.parent != folder]}
 
 
-def tracked(modules: Path) -> set[str] | None:
-    """git 追蹤的模組（iplot.py 在 git 裡的那幾個）；不是 git repo、git 不能用就回 None，全部都算。
-    使用者自己在 modules/ 加的模組不進地圖：每台電腦自己的東西不進要提交的檔（規則 9）。"""
+def tracked(modules: Path) -> set[Path] | None:
+    """git 追蹤的檔（絕對路徑）；不是 git repo、git 不能用、一個都沒有就回 None，全部都算。
+    沒追蹤的模組、模組裡沒追蹤的檔都不進地圖：每台電腦自己的東西不進要提交的檔（規則 9），地圖在哪台電腦產生都一樣。"""
     try:
         done = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=modules, capture_output=True, check=False)
     except OSError:
         return None
-    names = {p.split("/")[0] for p in done.stdout.decode("utf-8", "replace").split("\0") if p.count("/") == 1
-             and p.endswith("/iplot.py")}
-    return names if done.returncode == 0 and names else None
+    paths = {modules / p for p in done.stdout.decode("utf-8", "replace").split("\0") if p}
+    return paths if done.returncode == 0 and paths else None
 
 
 def survey(modules: Path) -> list[dict]:
     keep = tracked(modules)
     found = [p for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and not p.name.startswith(".")]
-    left = [p.name for p in found if keep is not None and p.name not in keep]
+    left = [p.name for p in found if keep is not None and p / "iplot.py" not in keep]
     if left:
         print(f"這些模組不在 git 裡，沒放進地圖（新模組要放的話先 git add）：{'、'.join(left)}", file=sys.stderr)
-    return [m for p in found if p.name not in left and (m := read(p)) is not None]
+    return [m for p in found if p.name not in left and (m := read(p, keep)) is not None]
 
 
 def meanings(mods: list[dict], contracts: Path) -> dict[str, str]:
