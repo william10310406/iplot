@@ -126,3 +126,10 @@ def test_github_gets_one_new_file_per_piece():
     (request,) = seen
     assert request.get_method() == "PUT" and request.full_url.endswith(f"/repos/{mod.REPO}/contents/events/abc/2026-12-01-42.jsonl")
     assert request.headers["Authorization"] == "Bearer tok" and json.loads(request.data)["content"] == "eAo="
+
+
+def test_windows_line_endings_become_plain_newlines(setup):
+    home, folder, drive = setup
+    (home / ".local" / "events" / "2026-12-01.jsonl").write_bytes(b'{"a": 1}\r\n')
+    mod.run(App(home, folder, answer=str(drive)))
+    assert [p.read_bytes() for p in drive.glob("*/*.jsonl")] == [b'{"a": 1}\n']

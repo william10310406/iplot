@@ -72,14 +72,14 @@ def unsent(events: Path, sent: dict) -> list[tuple[str, int, str]]:
             continue
         data = data[:data.rfind(b"\n") + 1]
         if data:
-            out.append((path.name, start + len(data), data.decode("utf-8", "replace")))
+            out.append((path.name, start + len(data), data.decode("utf-8", "replace").replace("\r\n", "\n")))  # Windows 寫的是 \r\n
     return out
 
 
 def to_drive(drive: Path, who: str, name: str, text: str) -> None:
     folder = Path(drive, who)
     folder.mkdir(exist_ok=True)
-    with open(folder / name, "a", encoding="utf-8") as f:
+    with open(folder / name, "a", encoding="utf-8", newline="") as f:  # 一律 \n，不讓 Windows 再加 \r
         f.write(text)
 
 
