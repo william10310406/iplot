@@ -1,0 +1,308 @@
+[
+ {
+  "id": "ang1",
+  "name": "小安",
+  "who": "大學部助理，喜歡做可愛的小模組",
+  "today": "新增一個叫「車車」的模組，讓它印出一台載著胖胖豬的車",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "會請 ChatGPT 寫程式貼進去；做壞了就再新增一個",
+  "based_on": "參考 Angelina1114 的真實回報（自己做好玩的模組、想用滑鼠改名刪除、想同時開多個視窗、在意上方導覽列、回報很短）"
+ },
+ {
+  "id": "ang2",
+  "name": "小安",
+  "who": "大學部助理",
+  "today": "想把昨天亂建的幾個模組改名或丟掉，再整理一下面板",
+  "computer_skill": "3/5",
+  "patience": "低",
+  "habits": "找不到改名就會試右鍵、進出各層亂點；不耐煩會直接離開",
+  "based_on": "參考 Angelina1114 的真實回報（自己做好玩的模組、想用滑鼠改名刪除、想同時開多個視窗、在意上方導覽列、回報很短）"
+ },
+ {
+  "id": "ang3",
+  "name": "小安",
+  "who": "大學部助理",
+  "today": "同時打開行事曆和另一個模組，看兩個視窗能不能一起開",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "開了一個沒反應就會再按一次",
+  "based_on": "參考 Angelina1114 的真實回報（自己做好玩的模組、想用滑鼠改名刪除、想同時開多個視窗、在意上方導覽列、回報很短）"
+ },
+ {
+  "id": "ang4",
+  "name": "小安",
+  "who": "大學部助理",
+  "today": "從導覽列（上面那一列）切到同一層的其他模組",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "在意導覽列有沒有顯示上一層和同一層",
+  "based_on": "參考 Angelina1114 的真實回報（自己做好玩的模組、想用滑鼠改名刪除、想同時開多個視窗、在意上方導覽列、回報很短）"
+ },
+ {
+  "id": "luc1",
+  "name": "阿樂",
+  "who": "研究室成員，用行事曆記事",
+  "today": "在行事曆看這個月，點進某一天寫日記，再回月份看",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "按進日期後找不到返回就會困惑，可能關掉重開",
+  "based_on": "參考 lucas55412 的真實回報（用行事曆查日期、會卡在日期頁回不到月份、從工作坊裝模組）"
+ },
+ {
+  "id": "luc2",
+  "name": "阿樂",
+  "who": "研究室成員",
+  "today": "在行事曆補寫上週三和上週五的內容，順便看今年的整年",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "打字簡短；日期有時打錯格式",
+  "based_on": "參考 lucas55412 的真實回報（用行事曆查日期、會卡在日期頁回不到月份、從工作坊裝模組）"
+ },
+ {
+  "id": "luc3",
+  "name": "阿樂",
+  "who": "研究室成員",
+  "today": "看看工作坊有什麼模組可以裝",
+  "computer_skill": "2/5",
+  "patience": "高",
+  "habits": "會一個一個看說明，不一定真的裝",
+  "based_on": "參考 lucas55412 的真實回報（用行事曆查日期、會卡在日期頁回不到月份、從工作坊裝模組）"
+ },
+ {
+  "id": "grad1",
+  "name": "佳穎",
+  "who": "碩一研究生，修科學計算",
+  "today": "把這週的作業交出去（科學計算的收作業）",
+  "computer_skill": "2/5",
+  "patience": "低",
+  "habits": "deadline 前一小時才做；遇到錯誤會很慌",
+  "based_on": "虛構",
+  "files": {
+   "Documents/作業/hw3.py": "import numpy as np\nprint(np.linspace(0,1,5))\n"
+  }
+ },
+ {
+  "id": "grad2",
+  "name": "志明",
+  "who": "碩二研究生，寫論文",
+  "today": "想做一個模組，一按就打開論文資料夾和開 Terminal",
+  "computer_skill": "4/5",
+  "patience": "高",
+  "habits": "自己會寫一點 Python，會改原始碼",
+  "based_on": "虛構",
+  "files": {
+   "Documents/論文/草稿.md": "# 第三章\n"
+  }
+ },
+ {
+  "id": "grad3",
+  "name": "雅婷",
+  "who": "碩一研究生，剛拿到 iPLoT",
+  "today": "第一次打開，想搞懂這是什麼，每個按鈕按按看",
+  "computer_skill": "1/5",
+  "patience": "中",
+  "habits": "看不懂術語；按到需要輸入的就隨便打或取消",
+  "based_on": "虛構"
+ },
+ {
+  "id": "grad4",
+  "name": "冠宇",
+  "who": "博士生，重度使用者",
+  "today": "早上開工：按開工、看行事曆今天的事、開 Terminal",
+  "computer_skill": "4/5",
+  "patience": "低",
+  "habits": "動作很快、很少看說明，每天固定流程",
+  "based_on": "虛構"
+ },
+ {
+  "id": "tea1",
+  "name": "陳老師",
+  "who": "大學老師，管課程",
+  "today": "在課程作業新增一門課，看範例課程長怎樣",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "怕按壞東西，看到「確定要…」會先取消再想",
+  "based_on": "虛構"
+ },
+ {
+  "id": "tea2",
+  "name": "林老師",
+  "who": "大學老師",
+  "today": "在行事曆排下週的課和會議，標成公開",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "每天只用一下，會把行事曆當記事本",
+  "based_on": "虛構"
+ },
+ {
+  "id": "tea3",
+  "name": "王老師",
+  "who": "高中老師，被學生推薦來用",
+  "today": "只想知道怎麼把自己的講義資料夾變成一個按鈕",
+  "computer_skill": "1/5",
+  "patience": "低",
+  "habits": "不會寫程式；看到程式碼就想放棄",
+  "based_on": "虛構"
+ },
+ {
+  "id": "ta1",
+  "name": "助教小周",
+  "who": "課程助教",
+  "today": "匯入學生的作業包並檢查",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "重複做同樣的事，希望越快越好",
+  "based_on": "虛構"
+ },
+ {
+  "id": "ta2",
+  "name": "助教小葉",
+  "who": "課程助教",
+  "today": "整理面板：把不用的模組丟掉，留下常用的",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "會先確認東西是什麼才丟",
+  "based_on": "虛構"
+ },
+ {
+  "id": "rep1",
+  "name": "阿哲",
+  "who": "手下，負責回報問題",
+  "today": "找出一個會出錯的地方，用「回報與討論」回報",
+  "computer_skill": "3/5",
+  "patience": "高",
+  "habits": "會故意試奇怪的輸入（空白、很長的字、特殊符號）",
+  "based_on": "虛構"
+ },
+ {
+  "id": "rep2",
+  "name": "小涵",
+  "who": "手下",
+  "today": "遇到問題想看看討論區有沒有人問過",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "不太會描述問題，常只寫一句",
+  "based_on": "虛構"
+ },
+ {
+  "id": "dev1",
+  "name": "William 的學弟",
+  "who": "會寫程式的研究助理",
+  "today": "寫一個新模組：輸入城市名稱就印出一句問候",
+  "computer_skill": "4/5",
+  "patience": "高",
+  "habits": "第一版常有 bug，看到錯誤會改程式再試",
+  "based_on": "虛構"
+ },
+ {
+  "id": "dev2",
+  "name": "Kevin",
+  "who": "資工系學生，好奇心強",
+  "today": "看核心原始碼、看作業系統模組，試著改一個隨附模組",
+  "computer_skill": "5/5",
+  "patience": "高",
+  "habits": "喜歡打開程式碼研究，會進子模組看",
+  "based_on": "虛構"
+ },
+ {
+  "id": "dev3",
+  "name": "小魚",
+  "who": "會一點 Python",
+  "today": "做一個記帳小模組，用 app.ask 問金額、存到 app.memory",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "會用 ChatGPT 寫，貼上後不一定能跑",
+  "based_on": "虛構"
+ },
+ {
+  "id": "cas1",
+  "name": "阿姨",
+  "who": "研究室行政",
+  "today": "只會用行事曆，偶爾按錯別的按鈕",
+  "computer_skill": "1/5",
+  "patience": "低",
+  "habits": "按錯就慌，馬上關掉",
+  "based_on": "虛構"
+ },
+ {
+  "id": "cas2",
+  "name": "阿豪",
+  "who": "研究室成員，偶爾用",
+  "today": "忘了上次怎麼用，隨便看看",
+  "computer_skill": "2/5",
+  "patience": "低",
+  "habits": "沒有明確目的，五六步就離開",
+  "based_on": "虛構"
+ },
+ {
+  "id": "cas3",
+  "name": "小美",
+  "who": "大學部專題生",
+  "today": "把下週要報告的日期記在行事曆",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "會在行事曆每一天亂點看看",
+  "based_on": "虛構"
+ },
+ {
+  "id": "org1",
+  "name": "研究室管理員",
+  "who": "管大家的電腦",
+  "today": "更新 iPLoT、看版本、試重新啟動",
+  "computer_skill": "4/5",
+  "patience": "中",
+  "habits": "會看訊息區每一行；遇到問題按回報",
+  "based_on": "虛構"
+ },
+ {
+  "id": "org2",
+  "name": "整理狂",
+  "who": "做事很有條理的研究生",
+  "today": "用「整理」把模組分層：建一個上層模組，再把東西放進下一層",
+  "computer_skill": "3/5",
+  "patience": "高",
+  "habits": "會建子模組、進出各層確認",
+  "based_on": "虛構"
+ },
+ {
+  "id": "exp1",
+  "name": "Lean 使用者",
+  "who": "數學系研究生",
+  "today": "打開 Lean 模組看能做什麼",
+  "computer_skill": "3/5",
+  "patience": "中",
+  "habits": "對數學工具有興趣，對其他模組沒興趣",
+  "based_on": "虛構"
+ },
+ {
+  "id": "exp2",
+  "name": "科學計算新手",
+  "who": "大一新生",
+  "today": "在科學計算看範例、試跑一個",
+  "computer_skill": "1/5",
+  "patience": "中",
+  "habits": "看到錯誤訊息會照著做",
+  "based_on": "虛構"
+ },
+ {
+  "id": "mix1",
+  "name": "兼職工讀生",
+  "who": "幫老師做雜事",
+  "today": "老師交代：開課程作業看有沒有新作業，再記到行事曆",
+  "computer_skill": "2/5",
+  "patience": "中",
+  "habits": "照指示一步步做，做完就走",
+  "based_on": "虛構"
+ },
+ {
+  "id": "mix2",
+  "name": "夜貓子",
+  "who": "晚上才用電腦的研究生",
+  "today": "深夜想新增一個「睡前清單」模組，問自己三個問題",
+  "computer_skill": "3/5",
+  "patience": "低",
+  "habits": "打字隨便，錯字多",
+  "based_on": "虛構"
+ }
+]
