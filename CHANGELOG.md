@@ -18,6 +18,7 @@
 
 ### 給寫模組與面板的人
 - 核心模組裡不准寫角色名，CI 會擋（AGENTS.md 第 12 條，D174）。
+- 模組自己的 `.py` 檔或資料夾跟標準庫、`core`、`ui` 同名（例如 `calendar.py`、`core.py`）會被依賴檢查抓出來（R12）：這種檔不是被 iPLoT 的那一份蓋掉、就是反過來蓋掉標準庫。iPLoT 自己的模組 CI 會擋，工作坊收件時對別人的模組只警告（AGENTS.md 第 1 條，D180）。
 - 面板（提供 `main` 的模組）能用的核心成員寫成一張表，見 `docs/api.md`「面板介面」（D175）。
 - `app.api_version` 8：`app.modules` 改成最上層（跟 `app.top_modules()` 一樣），`app.run("名稱")` 先找叫的模組旁邊、再找最上層，跟面板停在哪一層無關。在最上層按的模組不受影響；在下一層按下、又靠 `app.modules` 找旁邊模組的，改用 `app.children_of(app.parent)`（D177）。
 - 面板介面 `panel_api` 2：停在哪一層、麵包屑由面板自己記；核心拿掉 `scope`、`all_modules`、`enter`、`back`，加 `top()`、`children_of(info)`，`show` 收到最上層的每一組。改法見 `docs/api.md`「面板介面」（D177）。

@@ -17,6 +17,9 @@
   iplot.py 頂層的 NEEDS = ("角色或模組名", ...) 裡。
 - R11 另開程序把錯誤輸出丟掉：任何呼叫帶 stderr=subprocess.DEVNULL（D160 第 3 條）。另開的程序失敗了要有人知道：
   接到 logs/separate.log，並確認它起來了（行事曆、主控面板的 _spawn，互通的 separate.here）。
+- R12 自己的檔蓋掉別人的名字：有 iplot.py 的資料夾裡，.py 檔或套件資料夾跟標準庫或 core、ui 同名（例如 calendar.py、
+  core.py）。模組執行時自己的資料夾在 sys.path 最前面：core、ui 與已經載入的標準庫拿到的是 iPLoT 那一份（自己的檔靜默沒用到），
+  還沒載入的標準庫反過來被自己的檔蓋掉，連標準庫裡 import 它的地方也一起壞（例如 calendar.py 會弄壞 http.cookiejar）。
 - R6 核心與面板（modules/核心/ 的 core/、ui/）出現模組的名字。這兩個資料夾是核心本身，不當成模組的程式碼查；
   「核心」模組自己的 iplot.py 照一般模組查。iPLoT 資料夾的 main.py 是凍結的開機程式（D167），它本來就要知道核心在哪。
 iplot-modules 收件時跑同一份（tools/check_deps.py 與 tools/deps_allow.json 逐字抄過去）：維護者的模組有新的違規就退回，
@@ -98,6 +101,22 @@ def _requires(top: Path) -> bool:
 
 
 ROLE_CALLS = {"call", "each", "providers", "run_role"}
+TAKEN = STDLIB | {"core", "ui"}  # R12：模組自己的檔不能叫這些名字
+
+
+def shadowing(top: Path) -> list[tuple[str, str, str]]:
+    """R12：top（和它底下每一個有 iplot.py 的資料夾）直接放著的 .py 檔或套件資料夾，名字是標準庫或 core、ui 的。"""
+    found = []
+    for marker in sorted(top.rglob("iplot.py")):
+        folder = marker.parent
+        if any(p.startswith(".") or p == "__pycache__" for p in folder.relative_to(top).parts):
+            continue
+        for child in sorted(folder.iterdir()):
+            name = child.stem if child.suffix == ".py" and child.is_file() else child.name
+            package = child.is_dir() and not child.is_symlink() and any(child.glob("*.py"))
+            if name in TAKEN and (package or child.suffix == ".py"):
+                found.append(("R12", f"modules/{child.relative_to(top.parent).as_posix()}", name))
+    return found
 
 
 def needs(top: Path) -> set[str]:
@@ -127,6 +146,8 @@ def scan_module(top: Path, names: set[str]) -> list[tuple[str, str, str]]:
     kernel = set(kernel_files()) if top == KERNEL else set()
     own = {p.name for p in top.rglob("*") if p.is_dir()}  # 自己裡面的資料夾：同名的字串說的是自己的檔
     others = names - {top.name} - own
+    if top != KERNEL:  # 核心本身就叫 core、ui
+        found += shadowing(top)
     for path in sorted(top.rglob("*.py")):
         if "__pycache__" in path.parts or path in kernel or ".local" in path.relative_to(top).parts:
             continue
