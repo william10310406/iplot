@@ -59,14 +59,40 @@ def pick(cands: list[dict], n: int, seed: int) -> list[dict]:
     return chosen
 
 
+def suggest_items(dirs: list[Path], labels_path: Path | None) -> list[dict]:
+    """建議題的候選：to_train 的 suggest 題（id 前面有 s:），拆成審題頁好畫的欄位。"""
+    from to_train import build  # noqa: PLC0415
+
+    labels = {}
+    if labels_path:
+        labels = {r["id"]: r["module"] for r in map(json.loads, filter(str.strip, labels_path.read_text(encoding="utf-8").splitlines()))}
+    ex, _ = build([s for s in load_steps(dirs) if s["source"] == "synthetic"], labels, "suggest")
+    out = []
+    for e in ex:
+        user, ans = e["messages"][1]["content"], json.loads(e["messages"][2]["content"])
+        log_part, _, mods = user.partition("\n\n現在有的模組：")
+        out.append({"id": e["id"], "task": "suggest", "persona": e["persona"],
+                    "log": log_part.split("\n")[1:], "modules": mods.split("、"), **ans})
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("dirs", nargs="+", type=Path)
     ap.add_argument("--n", type=int, default=200)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--task", choices=["next", "suggest"], default="next")
+    ap.add_argument("--labels", type=Path, help="建議題：label_wishes.py 的輸出")
     a = ap.parse_args(argv)
-    items = pick(candidates([s for s in load_steps(a.dirs) if s["source"] == "synthetic"]), a.n, a.seed)
+    if a.task == "suggest":
+        items = suggest_items(a.dirs, a.labels)
+        random.Random(a.seed).shuffle(items)
+        items = items[: a.n]
+        for c in items:
+            c["action"] = {"do": "suggest"}
+    else:
+        items = pick(candidates([s for s in load_steps(a.dirs) if s["source"] == "synthetic"]), a.n, a.seed)
     for i, it in enumerate(items, 1):
         it["n"] = i
     a.out.write_text("[\n" + ",\n".join(json.dumps(it, ensure_ascii=False, default=str) for it in items) + "\n]\n",

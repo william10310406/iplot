@@ -128,9 +128,47 @@ function tally(){
   }).join('');
 }
 
+function renderSuggest(it, r){
+  const m = it.module || {}; const fx = r && r.verdict === 'fix' ? r.fix : null;
+  const roles = x => x && (x.needs || []).length ? `用到：${x.needs.map(esc).join('、')}` : '';
+  $('#main').innerHTML = `
+  <section class="panel">
+    <p class="k">第 ${cur + 1} 題 · 人物 ${esc(it.persona)}</p>
+    <p class="k">這段時間做過的事（只有動作，看不到他心裡怎麼想）</p>
+    <ol class="hist">${it.log.map(h => `<li>${hist(h)}</li>`).join('')}</ol>
+    <p class="k">他現在有的模組</p>
+    <div class="screen"><div class="mods">${it.modules.map(n => `<div class="mod"><b>${esc(n)}</b></div>`).join('')}</div></div>
+  </section>
+  <section class="panel decide">
+    <p class="k">推斷他缺的是</p>
+    <p class="think">${esc(it.need)}</p>
+    <p class="k">建議新增的模組</p>
+    <p class="act">「${esc(m.name)}」：${esc(m.purpose)}</p>
+    <p class="k">${roles(m)}</p>
+    ${fx ? `<p class="k" style="margin-top:12px">你改成：<b>「${esc(fx.module.name)}」：${esc(fx.module.purpose)}</b></p>` : ''}
+    <div class="verdict">
+      <button class="v-ok${r && r.verdict === 'ok' ? ' on' : ''}" data-v="ok">對</button>
+      <button class="v-bad${r && r.verdict === 'wrong' ? ' on' : ''}" data-v="wrong">錯</button>
+      <button class="v-fix${r && r.verdict === 'fix' ? ' on' : ''}" data-v="fix">修改</button>
+    </div>
+    <div id="fixbox"></div>
+    <div class="nav"><button data-go="-1">上一題</button><button data-go="todo">下一題未審</button><button data-go="1">下一題</button></div>
+    <div class="status" id="status">${db ? '' : '這個畫面現在存不了結果（沒有登入或沒有權限），只能看。'}</div>
+  </section>`;
+  if (fixing === it.id){
+    const p = (fx && fx.module) || m;
+    $('#fixbox').innerHTML = `<div class="fixbox"><p class="k">他缺的是</p><input type="text" id="fs-need" value="${esc((fx && fx.need) || it.need)}">
+      <p class="k" style="margin-top:10px">模組名字</p><input type="text" id="fs-name" value="${esc(p.name)}">
+      <p class="k" style="margin-top:10px">一句話用途</p><input type="text" id="fs-purpose" value="${esc(p.purpose)}">
+      <button class="save" id="fs-save">存成修改後的答案</button></div>`;
+    $('#fs-save').onclick = () => { fixing = null; save(it, 'fix', {need: $('#fs-need').value, module: {...m, name: $('#fs-name').value, purpose: $('#fs-purpose').value}}); };
+  }
+}
+
 function render(){
   tally();
   const it = items[cur]; if (!it) return;
+  if (it.task === 'suggest'){ renderSuggest(it, reviews[it.id]); return; }
   const r = reviews[it.id]; const a = it.action;
   $('#main').innerHTML = `
   <section class="panel">
@@ -223,8 +261,9 @@ document.addEventListener('keydown', e => {
 });
 
 async function start(){
-  try { items = await (await fetch('items.json')).json(); }
+  try { items = await (await fetch(document.querySelector('meta[name=items]')?.content || 'items.json')).json(); }
   catch { $('#main').innerHTML = '<div class="empty">題目檔讀不到。請跟 Claude 說一聲。</div>'; return; }
+  if (items[0] && items[0].task === 'suggest'){ document.title = '新模組建議審查'; $('h1').textContent = '新模組建議審查'; $('.sub').textContent = '每題是一段使用紀錄和從中推斷出的新模組建議。建議合理按對，不合理按錯，方向對但名字或用途要改就按修改。'; }
   const first = items.findIndex(it => !reviews[it.id]); cur = first >= 0 ? first : 0;
   render();
   db = await window.claude?.use?.('db') ?? null;
