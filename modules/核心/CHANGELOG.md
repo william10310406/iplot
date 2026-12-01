@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### 新增
+- 每按一次、每次角色被叫，記一筆事件到 iPLoT 資料夾的 `.local/events/YYYY-MM-DD.jsonl`（JSON Lines）：只記形狀不記內容，工作程序交回主程序寫；`IPLOT_EVENT_SOURCE`、`IPLOT_EVENT_TAGS` 蓋在每一筆上（D182）。
 - `app.memory` 存進模組自己的 `.local/memory.json`，iPLoT 關掉再開還在；只收 JSON 的值，放了別的東西那一次不存、訊息區說一句。程序之間傳的 memory 改成 JSON 文字，不再是 pickle（D181）。
 
 ### 修正

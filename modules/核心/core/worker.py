@@ -55,8 +55,9 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         pipe.send(("start", job))
         while (message := pipe.recv())[0] == "req":
             threading.Thread(target=_serve, args=(core, pipe, *message[1:]), daemon=True).start()
-        _, result, (found, bad) = message
+        _, result, (found, bad), noted = message
         core.keep(found, bad)
+        core.note(noted)
     except (EOFError, OSError):
         died = T["worker_died"].format(code=proc.wait())
         result = Result(False, ErrorInfo("WorkerDied", died, info.file, None, "", "module", info.name), 0.0, "")
@@ -154,9 +155,9 @@ def serve(pipe: Pipe) -> None:
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
     changes = core.memories.changed()  # 只算一次：算的時候存不了的會退回上一次存的
     try:
-        pipe.send(("done", result, changes))
+        pipe.send(("done", result, changes, core.events))
     except Exception as exc:  # noqa: BLE001  回傳值傳不過去：說清楚是哪個型別，結果當作出錯
         what = T["not_passable"].format(title=info.title, kind=type(result.value).__name__)
         error = ErrorInfo("NotPassable", what, info.file, None, repr(exc), "module", info.name)
-        pipe.send(("done", Result(False, error, result.duration, result.output), changes))
+        pipe.send(("done", Result(False, error, result.duration, result.output), changes, core.events))
     sys.stdout.flush()
