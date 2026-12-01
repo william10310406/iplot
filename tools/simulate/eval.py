@@ -108,7 +108,7 @@ def run_mlx(model: str, adapter: str | None, msgs: list[list[dict]]) -> list[str
     return out
 
 
-def load_hf(model: str, adapter: str | None):
+def load_hf(model: str, adapter: str | None, q4: bool = False):
     """transformers 的模型＋（train_torch.py 存的）LoRA，放到 GPU。"""
     import torch  # noqa: PLC0415  只在有 GPU 的機器上用
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
@@ -116,7 +116,9 @@ def load_hf(model: str, adapter: str | None):
     tok = AutoTokenizer.from_pretrained(adapter or model)
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
-    m = AutoModelForCausalLM.from_pretrained(model, torch_dtype=torch.bfloat16, device_map="cuda")
+    from train_torch import quant  # noqa: PLC0415
+
+    m = AutoModelForCausalLM.from_pretrained(model, torch_dtype=torch.bfloat16, device_map="cuda", quantization_config=quant(q4))
     if adapter:
         from peft import PeftModel  # noqa: PLC0415
 
@@ -125,11 +127,11 @@ def load_hf(model: str, adapter: str | None):
     return m, tok
 
 
-def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 8) -> list[str]:
+def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 8, q4: bool = False) -> list[str]:
     """貪婪解碼、左邊補齊成批跑。"""
     import torch  # noqa: PLC0415
 
-    m, tok = load_hf(model, adapter)
+    m, tok = load_hf(model, adapter, q4)
     tok.padding_side = "left"
     out = []
     for i in range(0, len(msgs), bs):
@@ -150,6 +152,7 @@ def main(argv=None):
     ap.add_argument("--mlx-model")
     ap.add_argument("--hf-model", help="在 GPU 上用 transformers 跑（train_torch.py 訓練的）")
     ap.add_argument("--adapter")
+    ap.add_argument("--4bit", dest="q4", action="store_true", help="底模用 4-bit 載入（訓練時用了 --4bit 就加）")
     ap.add_argument("--save-pred", type=Path, help="把模型產生的原始答案存下來（一行一個 JSON 字串）")
     ap.add_argument("--split", default="test", help="預設 test；只有沒評測題時才用 valid 看過擬合")
     a = ap.parse_args(argv)
@@ -162,7 +165,7 @@ def main(argv=None):
     elif a.mlx_model:
         raw = run_mlx(a.mlx_model, a.adapter, prompts(f))
     elif a.hf_model:
-        raw = run_hf(a.hf_model, a.adapter, prompts(f))
+        raw = run_hf(a.hf_model, a.adapter, prompts(f), q4=a.q4)
     else:
         raw = None
     if raw is not None and a.save_pred and not a.pred:

@@ -107,12 +107,13 @@ def train_and_score(cfg: dict, root: Path, cyc: Path) -> dict:
     sh([py, "tools/simulate/train_torch.py", str(cyc / "data"), "--model", m, "--out", str(cyc / "model"),
         *cfg.get("train_args", [])], cyc / "run.log", repo)
     best = str(cyc / "model" / "best")
+    q4 = ["--4bit"] if "--4bit" in cfg.get("train_args", []) else []
     with (cyc / "score.json").open("w", encoding="utf-8") as f:
         subprocess.run([py, "tools/simulate/eval.py", str(cyc / "data"), "--hf-model", m, "--adapter", best,
-                        "--save-pred", str(cyc / "pred.jsonl")], cwd=repo, stdout=f,
+                        "--save-pred", str(cyc / "pred.jsonl"), *q4], cwd=repo, stdout=f,
                        stderr=(cyc / "eval.log").open("w"), check=True)
     sh([py, "tools/simulate/module_probs.py", str(cyc / "data"), "--hf-model", m, "--adapter", best,
-        "--out", str(cyc / "module_probs.jsonl")], cyc / "run.log", repo)
+        "--out", str(cyc / "module_probs.jsonl"), *q4], cyc / "run.log", repo)
     return json.loads((cyc / "score.json").read_text(encoding="utf-8"))
 
 

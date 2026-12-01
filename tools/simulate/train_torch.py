@@ -7,6 +7,7 @@
 - 只對 assistant 的回答算損失（題目本身不學）。
 - 每 --eval-every 步用整份 valid 算一次 val loss（MLX 版只抽 25 批，雜訊大），最好的那份存在 <out>/best。
 - 連續 --patience 次 val 沒進步就停。
+- 7B 在 20GB 切片上用 --4bit（QLoRA）：python3 train_torch.py <資料> --model Qwen/Qwen2.5-7B-Instruct --4bit --out ...
 - 學校給的是 A100 的 MIG 切片（約 20GB）：預設一次 1 題、累積 8 題才更新一次（等效 batch 8）。步數算的是更新次數。
 """
 
@@ -71,7 +72,20 @@ def args(argv=None):
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--patience", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--4bit", dest="q4", action="store_true",
+                    help="QLoRA：底模用 4-bit 載入（要 bitsandbytes），7B 在 20GB 的切片上也放得下")
     return ap.parse_args(argv)
+
+
+def quant(q4: bool):
+    """4-bit（NF4）載入的設定；不用 4-bit 就回 None。"""
+    if not q4:
+        return None
+    import torch  # noqa: PLC0415
+    from transformers import BitsAndBytesConfig  # noqa: PLC0415
+
+    return BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+                              bnb_4bit_compute_dtype=torch.bfloat16)
 
 
 def setup(a):
@@ -82,9 +96,15 @@ def setup(a):
 
     torch.manual_seed(a.seed)
     tok = AutoTokenizer.from_pretrained(a.model)
-    model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="cuda")
-    model.gradient_checkpointing_enable()
-    model.enable_input_require_grads()
+    model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="cuda",
+                                                 quantization_config=quant(a.q4))
+    if a.q4:
+        from peft import prepare_model_for_kbit_training  # noqa: PLC0415
+
+        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    else:
+        model.gradient_checkpointing_enable()
+        model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
                                              target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
                                                              "gate_proj", "up_proj", "down_proj"]))
