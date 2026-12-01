@@ -21,19 +21,20 @@ CI 全綠只代表現有的測試都過；把測試刪掉、跳過、放寬，CI
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("IPLOT_REVIEW_ROOT") or Path(__file__).resolve().parents[1])  # 審查 job 用 base 的這支審 PR
 TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py|conftest\.py)$")
-SKIPS = re.compile(r"\b(mark\.skip\b(?!if)|mark\.xfail\b|pytest\.skip\(|pytest\.xfail\(|unittest\.skip\b|SkipTest\b"
-                   r"|unittest\.expectedFailure\b|@skip\b|importorskip\(|collect_ignore(_glob)?\s*[+=])")
+SKIPS = {"skip", "xfail", "importorskip", "SkipTest", "expectedFailure"}  # 名字的最後一段；skipif、skipUnless 不算
 ASSERT_CALLS = ("pytest.raises", "pytest.warns", "pytest.approx", "raises", "warns", "approx")
 PYTEST_CONFIGS = {"pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
 NARROWING = re.compile(r"--deselect\b|--ignore(-glob)?\b|(^|[\s\"'])-k\b|-p\s*no:|--co\b")  # pytest 少收測試的選項
 SOFTENED = re.compile(r"continue-on-error:\s*true|\|\|\s*true\b|\|\|\s*exit 0\b")  # CI 步驟失敗也當成功
+SELF = {"tools/review.py", "tools/review_tests.py", "tools/claude_review.py", ".github/workflows/審查.yml"}
 COUNTED = {"tools/review_allow.json", "tools/deps_allow.json", "tools/copies.json"}
 TITLES = {"T1": "刪掉測試檔", "T2": "刪掉測試函式", "T3": "skip／xfail 變多", "T4": "斷言變少", "T5": "放寬檢查"}
 
@@ -82,8 +83,24 @@ def tests_in(text: str | None) -> dict[str, ast.FunctionDef]:
 
 
 def _body_hash(fn: ast.AST) -> str:
+    """本體＋parametrize 的案例數：搬檔時順便刪案例，就不算原封不動搬走。"""
     body = [s for s in fn.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
-    return hashlib.sha256(ast.unparse(ast.Module(body=body, type_ignores=[])).encode()).hexdigest()
+    text = ast.unparse(ast.Module(body=body, type_ignores=[])) + f"\n#cases={cases(fn)}"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def cases(fn: ast.AST) -> int:
+    """parametrize 展開後的案例數（只算寫成清單或 tuple 的；算不出來的那一層當 1）。"""
+    total = 1
+    for d in getattr(fn, "decorator_list", []):
+        if isinstance(d, ast.Call) and _last(d.func) == "parametrize" and len(d.args) >= 2 \
+                and isinstance(d.args[1], (ast.List, ast.Tuple)):
+            total *= len(d.args[1].elts)
+    return total
+
+
+def _last(node: ast.AST) -> str:
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
 
 
 def asserts(fn: ast.AST) -> int:
@@ -92,7 +109,36 @@ def asserts(fn: ast.AST) -> int:
 
 
 def skips(text: str | None) -> int:
-    return len(SKIPS.findall(text or ""))
+    """用 ast 數：裝飾器、pytestmark、pytest.skip(…) 這類呼叫、raise SkipTest、collect_ignore。字串和註解不算。"""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return 0
+    marks = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            marks += [d.func if isinstance(d, ast.Call) else d for d in node.decorator_list]
+        elif isinstance(node, ast.Assign) and any(_last(t) == "pytestmark" for t in node.targets):
+            marks += node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else [node.value]
+    seen = {id(m) for m in marks}
+    calls = [n.func for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n.func) not in seen]
+    count = sum(1 for m in marks + calls if _last(m.func if isinstance(m, ast.Call) else m) in SKIPS)
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AugAssign)) and any(
+                _last(t).startswith("collect_ignore") for t in getattr(node, "targets", [getattr(node, "target", None)])):
+            count += len(node.value.elts) if isinstance(node.value, (ast.List, ast.Tuple)) else 1
+    return count
+
+
+def _weaker(path: str, before: dict, after: dict) -> list[tuple[str, str, str]]:
+    """T4：留著的測試，斷言或 parametrize 的案例變少。"""
+    out = []
+    for name, fn in before.items():
+        if name in after and asserts(after[name]) < asserts(fn):
+            out.append(("T4", path, f"{name}: 斷言從 {asserts(fn)} 個變成 {asserts(after[name])} 個"))
+        if name in after and cases(after[name]) < cases(fn):
+            out.append(("T4", path, f"{name}: parametrize 案例從 {cases(fn)} 個變成 {cases(after[name])} 個"))
+    return out
 
 
 def _more_skips(counts: dict[str, tuple[int, int]]) -> list[tuple[str, str, str]]:
@@ -120,17 +166,17 @@ def _entries(text: str | None) -> set[str]:
     return out
 
 
-def _coverage(text: str | None) -> float | None:
+def _coverage(text: str | None) -> dict[str, float]:
+    """覆蓋率基準的每一個數字欄位（整個檔是一個數字就叫 percent）。"""
     try:
         data = json.loads(text or "")
     except ValueError:
-        return None
-    if isinstance(data, (int, float)):
-        return float(data)
+        return {}
+    if isinstance(data, (int, float)) and not isinstance(data, bool):
+        return {"percent": float(data)}
     if isinstance(data, dict):
-        nums = [v for v in data.values() if isinstance(v, (int, float))]
-        return float(min(nums)) if nums else None
-    return None
+        return {k: float(v) for k, v in data.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return {}
 
 
 def _ruff(text: str | None) -> tuple[set[str], set[str]]:
@@ -162,13 +208,15 @@ def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, st
     added = sorted(_entries(new) - _entries(old)) if path in COUNTED else []
     if added:
         out.append(("T5", path, f"多了 {len(added)} 筆：" + "；".join(a[:120] for a in added[:3])))
-    a, b = _coverage(old), _coverage(new)
-    if path == "tools/coverage-baseline.json" and a is not None and b is not None and b < a:
-        out.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
+    if path == "tools/coverage-baseline.json":
+        a, b = _coverage(old), _coverage(new)
+        out += [("T5", path, f"覆蓋率基準 {k} 從 {a[k]} 降到 {b[k]}") for k in sorted(a) if k in b and b[k] < a[k]]
     if path == "pyproject.toml":
         (sel_a, ign_a), (sel_b, ign_b) = _ruff(old), _ruff(new)
         out += [("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b)))] if sel_a - sel_b else []
         out += [("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a)))] if ign_b - ign_a else []
+    if path in SELF and old is not None and old != new:
+        out.append(("T5", path, "改到審查機器人自己：PR 可以藉這個放寬審查，要 William 看過"))
     workflow = path.startswith(".github/workflows/")
     if workflow and _runs(new) < _runs(old):
         out.append(("T5", path, f"run: 步驟從 {_runs(old)} 個變成 {_runs(new)} 個"))
@@ -180,7 +228,7 @@ def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, st
 
 
 def _watched(path: str) -> bool:
-    return (path in COUNTED or path in PYTEST_CONFIGS or path == "tools/coverage-baseline.json"
+    return (path in SELF or path in COUNTED or path in PYTEST_CONFIGS or path == "tools/coverage-baseline.json"
             or path.startswith(".github/workflows/"))
 
 
@@ -200,9 +248,7 @@ def findings(base: str) -> list[tuple[str, str, str]]:
             skip_counts[path] = (skips(old), 0)
             continue
         skip_counts[path] = (skips(old), skips(new))
-        for name, fn in before_tests[path].items():
-            if name in after_tests[path] and asserts(after_tests[path][name]) < asserts(fn):
-                found.append(("T4", path, f"{name}: 斷言從 {asserts(fn)} 個變成 {asserts(after_tests[path][name])} 個"))
+        found += _weaker(path, before_tests[path], after_tests[path])
     found += _more_skips(skip_counts)
     still = {_body_hash(fn) for tests in after_tests.values() for fn in tests.values()}
     for path, tests in before_tests.items():

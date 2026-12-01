@@ -89,7 +89,7 @@ def test_t5_baseline_grows(repo):
 
 
 def test_t5_coverage_baseline_drops(repo):
-    assert after(repo, {"tools/coverage-baseline.json": '{"percent": 88.0}'}) == {("T5", "覆蓋率基準從 90.5 降到 88.0")}
+    assert after(repo, {"tools/coverage-baseline.json": '{"percent": 88.0}'}) == {("T5", "覆蓋率基準 percent 從 90.5 降到 88.0")}
 
 
 def test_t5_ruff_loosened(repo):
@@ -214,3 +214,44 @@ def test_t3_moving_a_skip_between_files_is_fine(repo):
     git(repo, "tag", "-f", "base")
     assert after(repo, {"tests/test_arith.py": "import pytest\n\n\n@pytest.mark.skip(reason='x')\n" + GOOD},
                  delete=["tests/test_math.py"]) == set()
+
+
+def test_t3_skip_only_in_strings_or_comments_is_not_counted(repo):
+    text = GOOD + '\n\ndef test_doc():\n    """不要用 pytest.mark.skip。"""\n    # pytest.skip("x")\n    assert "@pytest.mark.skip" in "@pytest.mark.skip"\n'
+    assert after(repo, {"tests/test_math.py": text}) == set()
+
+
+def test_t3_trading_a_skip_in_a_comment_for_a_real_one(repo):
+    write(repo, {"tests/test_math.py": "# 以前用過 pytest.skip(\"x\")\n" + GOOD})
+    git(repo, "commit", "-qam", "comment")
+    git(repo, "tag", "-f", "base")
+    found = after(repo, {"tests/test_math.py": "import pytest\n\n\n@pytest.mark.skip\n" + GOOD})
+    assert {r for r, _ in found} == {"T3"}
+
+
+def test_t4_fewer_parametrize_cases(repo):
+    param = "import pytest\n\n\n@pytest.mark.parametrize('a, b', [(1, 2), (2, 3), (3, 4)])\ndef test_inc(a, b):\n    assert a + 1 == b\n"
+    write(repo, {"tests/test_param.py": param})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "param")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"tests/test_param.py": param.replace(", (3, 4)", "")}) == {
+        ("T4", "test_inc: parametrize 案例從 3 個變成 2 個")}
+
+
+def test_t5_any_coverage_field_dropping(repo):
+    write(repo, {"tools/coverage-baseline.json": '{"percent": 90.5, "core": 95.0}'})
+    git(repo, "commit", "-qam", "two fields")
+    git(repo, "tag", "-f", "base")
+    found = after(repo, {"tools/coverage-baseline.json": '{"percent": 91.0, "core": 80.0}'})
+    assert found == {("T5", "覆蓋率基準 core 從 95.0 降到 80.0")}
+
+
+def test_t5_changing_the_review_bot_itself(repo):
+    """PR 改得掉守門，守門就沒有意義：動到審查機器人自己的檔，要 William 看過。"""
+    write(repo, {"tools/review_tests.py": "x = 1\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "bot")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"tools/review_tests.py": "x = 2\n"}) == {
+        ("T5", "改到審查機器人自己：PR 可以藉這個放寬審查，要 William 看過")}

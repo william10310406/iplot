@@ -19,7 +19,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("IPLOT_REVIEW_ROOT") or Path(__file__).resolve().parents[1])  # 審查 job 用 base 的這支審 PR 的檔
 MODEL = "claude-opus-5-5"
 MARK = "<!-- iplot-review -->"
 OVERRIDE = "審查-已確認"
@@ -277,7 +277,7 @@ def main_folder(folder: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(ROOT / "tools"))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # review_tests、review 用跟這支同一份（base 的）
     if "--folder" in sys.argv:
         sys.exit(main_folder(Path(sys.argv[sys.argv.index("--folder") + 1])))
     sys.exit(main_pr())
