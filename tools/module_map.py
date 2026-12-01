@@ -176,10 +176,16 @@ def tracked(modules: Path) -> set[Path] | None:
     沒追蹤的模組、模組裡沒追蹤的檔都不進地圖：每台電腦自己的東西不進要提交的檔（規則 9），地圖在哪台電腦產生都一樣。"""
     try:
         done = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=modules, capture_output=True, check=False)
-    except OSError:
+    except OSError as exc:
+        print(f"叫不動 git（{exc}）：modules/ 底下全部的模組都會進地圖，提交前看一眼有沒有自己的東西", file=sys.stderr)
         return None
     paths = {modules / p for p in done.stdout.decode("utf-8", "replace").split("\0") if p}
-    return paths if done.returncode == 0 and paths else None
+    if done.returncode != 0 or not paths:
+        why = done.stderr.decode("utf-8", "replace").strip().splitlines()[:1] or ["沒有追蹤的檔"]
+        print(f"讀不到 git 追蹤的檔（{why[0]}）：modules/ 底下全部的模組都會進地圖，提交前看一眼有沒有自己的東西",
+              file=sys.stderr)
+        return None
+    return paths
 
 
 def survey(modules: Path) -> list[dict]:
