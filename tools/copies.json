@@ -248,5 +248,21 @@
   ],
   "same": true,
   "why": "「是不是模組」跟核心 core/scan.py 的 is_module 一樣（符號連結不算、iPLoT.py 不算）；模組不 import 核心（R2），所以各抄一份"
+ },
+ {
+  "places": [
+   "modules/核心/core/events.py:shape",
+   "tools/simulate/sim.py:_shape"
+  ],
+  "same": true,
+  "why": "模擬器代記事件（沙盒核心沒有 events.py 時）要跟核心事件紀錄 v1 的 result 格式一樣（D182）；模擬器不能 import 核心，所以抄"
+ },
+ {
+  "places": [
+   "modules/版本/vbranch.py:version",
+   "tools/simulate/sim.py:_ver"
+  ],
+  "same": true,
+  "why": "模組的版本＝CHANGELOG 最上面有版本號的那一節；模擬器算族譜的 parent 要跟「版本」模組（D187）認的一樣。模擬器不能 import 模組，所以抄"
  }
 ]
