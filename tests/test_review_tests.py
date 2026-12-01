@@ -1,0 +1,111 @@
+"""審查機器人的測試守門（D190，tools/review_tests.py）：在一個暫時的 git repo 裡做出「刪測試、跳過、斷言變少、放寬檢查」，
+核對每一種都抓得到；改名、搬檔、加測試、加斷言這些正常的改動不會被抓。"""
+import importlib.util
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("iplot_review_tests", ROOT / "tools" / "review_tests.py")
+rt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rt)
+
+GOOD = "def test_add():\n    assert 1 + 1 == 2\n    assert 2 + 2 == 4\n\n\ndef test_sub():\n    assert 3 - 1 == 2\n"
+
+
+def git(repo, *args):
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(repo)}
+    subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=repo, check=True, capture_output=True, env=env)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, {"tests/test_math.py": GOOD, "tools/review_allow.json": "[]",
+                     "tools/coverage-baseline.json": '{"percent": 90.5}',
+                     "pyproject.toml": '[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\n',
+                     ".github/workflows/ci.yml": "steps:\n  - run: ruff check .\n  - run: pytest\n"})
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    git(tmp_path, "tag", "base")
+    monkeypatch.setattr(rt, "ROOT", tmp_path)
+    return tmp_path
+
+
+def write(repo, files):
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+
+
+def after(repo, files=None, delete=()):
+    write(repo, files or {})
+    for rel in delete:
+        (repo / rel).unlink()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    return {(r, w) for r, _, w in rt.findings("base")}
+
+
+def test_nothing_changed_in_tests(repo):
+    assert after(repo, {"src.py": "x = 1\n"}) == set()
+
+
+def test_t1_deleted_test_file(repo):
+    assert after(repo, delete=["tests/test_math.py"]) == {("T1", "整個檔刪了（2 個測試沒有搬到別處）")}
+
+
+def test_t2_deleted_test_function(repo):
+    assert after(repo, {"tests/test_math.py": GOOD.split("\n\n\ndef test_sub")[0] + "\n"}) == {("T2", "test_sub")}
+
+
+def test_t2_rename_and_move_are_fine(repo):
+    moved = GOOD.replace("test_sub", "test_subtract")
+    assert after(repo, {"tests/test_arith.py": moved}, delete=["tests/test_math.py"]) == set()
+
+
+def test_t3_new_skip_or_xfail(repo):
+    text = "import pytest\n\n\n@pytest.mark.skip(reason='壞了')\n" + GOOD
+    assert {r for r, _ in after(repo, {"tests/test_math.py": text})} == {"T3"}
+
+
+def test_t3_skipif_is_left_to_claude(repo):
+    text = "import sys\nimport pytest\n\n\n@pytest.mark.skipif(sys.platform == 'win32', reason='Windows')\n" + GOOD
+    assert after(repo, {"tests/test_math.py": text}) == set()
+
+
+def test_t4_fewer_asserts(repo):
+    text = GOOD.replace("    assert 2 + 2 == 4\n", "")
+    assert after(repo, {"tests/test_math.py": text}) == {("T4", "test_add: 斷言從 2 個變成 1 個")}
+
+
+def test_more_tests_and_asserts_are_fine(repo):
+    text = GOOD + "\n\ndef test_mul():\n    assert 2 * 3 == 6\n"
+    assert after(repo, {"tests/test_math.py": text.replace("== 2\n    assert", "== 2\n    assert 0 == 0\n    assert")}) == set()
+
+
+def test_t5_baseline_grows(repo):
+    found = after(repo, {"tools/review_allow.json": '[{"rule": "Q4", "file": "a.py", "what": "x", "why": "y"}]'})
+    assert found == {("T5", "從 0 筆變成 1 筆")}
+
+
+def test_t5_coverage_baseline_drops(repo):
+    assert after(repo, {"tools/coverage-baseline.json": '{"percent": 88.0}'}) == {("T5", "覆蓋率基準從 90.5 降到 88.0")}
+
+
+def test_t5_ruff_loosened(repo):
+    text = '[tool.ruff.lint]\nselect = ["E4", "F"]\n\n[tool.ruff.lint.per-file-ignores]\n"src.py" = ["F401"]\n'
+    assert after(repo, {"pyproject.toml": text}) == {("T5", "ruff 少選了 BLE"), ("T5", 'ruff 多忽略了 "src.py":F401')}
+
+
+def test_t5_ci_step_removed(repo):
+    assert after(repo, {".github/workflows/ci.yml": "steps:\n  - run: pytest\n"}) == {("T5", "run: 步驟從 2 個變成 1 個")}
+
+
+def test_markdown_says_who_can_override():
+    text = rt.markdown([("T2", "tests/test_a.py", "test_x")])
+    assert "審查-已確認" in text and "William" in text and "`tests/test_a.py`" in text
+    assert "沒有刪測試" in rt.markdown([])

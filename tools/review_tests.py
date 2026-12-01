@@ -1,0 +1,203 @@
+"""審查機器人的測試守門（D190）：比一個 PR 前後的測試，抓「為了讓 CI 變綠而動測試」。只用 git 與 ast，不執行任何程式。
+
+    python3 tools/review_tests.py BASE          # 比 BASE...HEAD，列出問題；有就回 1
+    python3 tools/review_tests.py BASE --markdown
+
+CI 全綠只代表現有的測試都過；把測試刪掉、跳過、放寬，CI 一樣會綠，問題卻沒有解決。所以這幾種改動一律擋，
+確定是對的（例如測的功能整個拿掉了）由 William 在 PR 貼「審查-已確認」標籤放行：
+
+- T1 刪掉測試檔（裡面的測試沒有原封不動搬到別的檔）。
+- T2 刪掉測試函式（test_ 開頭）。改名或搬到別的檔不算：同樣的本體在新的那一側還找得到。
+- T3 一個測試檔裡的 skip／xfail 變多（pytest.mark.skip、pytest.mark.xfail、pytest.skip(…)、pytest.xfail(…)、
+  unittest.skip…）。skipif 不在這裡算（各作業系統本來就有），交給 Claude 層判斷是不是拿來躲失敗。
+- T4 留著的測試函式裡，斷言變少（assert、pytest.raises、pytest.warns、pytest.approx 都算一個）。
+- T5 放寬檢查：基準或白名單多了筆數（tools/review_allow.json、tools/deps_allow.json、tools/copies.json）、
+  覆蓋率基準降低（tools/coverage-baseline.json）、pyproject.toml 的 ruff 少選了規則或多忽略了規則、
+  CI 設定（.github/workflows/）少了 run: 步驟。
+
+「測試有沒有真的測到修的東西」（只測假的、預期值改成跟錯的輸出一樣、mock 掉要測的東西）程式判斷不了，交給 Claude 層。"""
+
+import ast
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py)$")
+SKIPS = re.compile(r"\b(pytest\.mark\.skip\b(?!if)|pytest\.mark\.xfail\b|pytest\.skip\(|pytest\.xfail\(|unittest\.skip\b"
+                   r"|unittest\.expectedFailure\b|@skip\b)")
+ASSERT_CALLS = ("pytest.raises", "pytest.warns", "pytest.approx", "raises", "warns", "approx")
+COUNTED = {"tools/review_allow.json", "tools/deps_allow.json", "tools/copies.json"}
+TITLES = {"T1": "刪掉測試檔", "T2": "刪掉測試函式", "T3": "skip／xfail 變多", "T4": "斷言變少", "T5": "放寬檢查"}
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          check=True).stdout
+
+
+def _show(rev: str, path: str) -> str | None:
+    """rev 那一側的檔；沒有這個檔回 None。"""
+    try:
+        return _git("show", f"{rev}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+
+
+def _now(path: str) -> str | None:
+    try:
+        return (ROOT / path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def changed(base: str) -> list[tuple[str, str]]:
+    """（狀態, 路徑）：A 新增、M 改、D 刪；改名拆成 D 舊 ＋ A 新，T2 再用本體比對認出來。"""
+    out = []
+    for line in _git("diff", "--name-status", "--no-renames", f"{base}...HEAD").splitlines():
+        status, _, path = line.partition("\t")
+        out.append((status[:1], path))
+    return out
+
+
+def tests_in(text: str | None) -> dict[str, ast.FunctionDef]:
+    """「類別.函式」→ 函式節點，只拿 test_ 開頭的。讀不了回空的。"""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return {}
+    found = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            found[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            found |= {f"{node.name}.{n.name}": n for n in node.body
+                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")}
+    return found
+
+
+def _body_hash(fn: ast.AST) -> str:
+    body = [s for s in fn.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+    return hashlib.sha256(ast.unparse(ast.Module(body=body, type_ignores=[])).encode()).hexdigest()
+
+
+def asserts(fn: ast.AST) -> int:
+    return sum(1 for node in ast.walk(fn) if isinstance(node, ast.Assert)
+               or (isinstance(node, ast.Call) and ast.unparse(node.func) in ASSERT_CALLS))
+
+
+def skips(text: str | None) -> int:
+    return len(SKIPS.findall(text or ""))
+
+
+def _json_len(text: str | None) -> int:
+    try:
+        data = json.loads(text or "[]")
+    except ValueError:
+        return 0
+    return len(data) if isinstance(data, (list, dict)) else 0
+
+
+def _coverage(text: str | None) -> float | None:
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return None
+    if isinstance(data, (int, float)):
+        return float(data)
+    if isinstance(data, dict):
+        nums = [v for v in data.values() if isinstance(v, (int, float))]
+        return float(min(nums)) if nums else None
+    return None
+
+
+def _ruff(text: str | None) -> tuple[set[str], set[str]]:
+    """pyproject.toml 的（select 的規則, 所有被忽略的規則）。"""
+    text = text or ""
+    m = re.search(r"^select\s*=\s*\[([^\]]*)\]", text, re.M)
+    selected = set(re.findall(r'"([A-Z]+\d*)"', m.group(1))) if m else set()
+    ignored = set()
+    for line in text.splitlines():
+        if re.match(r'^\s*(ignore|extend-ignore)\s*=|^\s*"[^"]+"\s*=\s*\[', line):
+            ignored |= {f"{line.split('=')[0].strip()}:{c}" for c in re.findall(r'"([A-Z]+\d*)"', line.split("=", 1)[1])}
+    return selected, ignored
+
+
+def _runs(text: str | None) -> int:
+    return len(re.findall(r"^\s*-?\s*run:", text or "", re.M))
+
+
+def findings(base: str) -> list[tuple[str, str, str]]:
+    files = changed(base)
+    found = []
+    before_tests, after_tests, deleted = {}, {}, set()
+    for status, path in files:
+        if not TEST_FILE.search(path):
+            continue
+        old = _show(base, path) if status in ("M", "D") else None
+        new = _now(path) if status in ("M", "A") else None
+        before_tests[path], after_tests[path] = tests_in(old), tests_in(new)
+        if status == "D":
+            deleted.add(path)
+            continue
+        if status == "M" and skips(new) > skips(old):
+            found.append(("T3", path, f"skip／xfail 從 {skips(old)} 個變成 {skips(new)} 個"))
+        for name, fn in before_tests[path].items():
+            if name in after_tests[path] and asserts(after_tests[path][name]) < asserts(fn):
+                found.append(("T4", path, f"{name}: 斷言從 {asserts(fn)} 個變成 {asserts(after_tests[path][name])} 個"))
+    still = {_body_hash(fn) for tests in after_tests.values() for fn in tests.values()}
+    for path, tests in before_tests.items():
+        gone = [name for name, fn in tests.items() if name not in after_tests.get(path, {}) and _body_hash(fn) not in still]
+        if path in deleted and gone:
+            found.append(("T1", path, f"整個檔刪了（{len(gone)} 個測試沒有搬到別處）"))
+        elif path not in deleted:
+            found += [("T2", path, name) for name in gone]
+    for _status, path in files:
+        old, new = _show(base, path), _now(path)
+        if path in COUNTED and _json_len(new) > _json_len(old):
+            found.append(("T5", path, f"從 {_json_len(old)} 筆變成 {_json_len(new)} 筆"))
+        elif path == "tools/coverage-baseline.json":
+            a, b = _coverage(old), _coverage(new)
+            if a is not None and b is not None and b < a:
+                found.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
+        elif path == "pyproject.toml":
+            (sel_a, ign_a), (sel_b, ign_b) = _ruff(old), _ruff(new)
+            if sel_a - sel_b:
+                found.append(("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b))))
+            if ign_b - ign_a:
+                found.append(("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a))))
+        elif path.startswith(".github/workflows/") and _runs(new) < _runs(old):
+            found.append(("T5", path, f"run: 步驟從 {_runs(old)} 個變成 {_runs(new)} 個"))
+    return sorted(set(found))
+
+
+def markdown(found: list[tuple[str, str, str]]) -> str:
+    lines = ["## 審查機器人：測試守門", ""]
+    if not found:
+        return "\n".join(lines + ["沒有刪測試、跳過測試、斷言變少或放寬檢查。"]) + "\n"
+    lines += [f"**有 {len(found)} 個改動會讓 CI 比較容易綠、卻不代表問題解決了，先不合併。** "
+              "確定是對的（例如測的功能整個拿掉了），由 William 貼「審查-已確認」標籤放行。", "",
+              "| 規則 | 檔案 | 哪裡 |", "|---|---|---|"]
+    lines += [f"| {r} {TITLES[r]} | `{f}` | {w.replace('|', '¦')} |" for r, f, w in found]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    base = next((a for a in argv if not a.startswith("--")), None)
+    if base is None:
+        print("用法：python3 tools/review_tests.py BASE [--markdown]")
+        return 2
+    found = findings(base)
+    if "--markdown" in argv:
+        print(markdown(found), end="")
+    else:
+        for r, f, w in found:
+            print(f"{r} {TITLES[r]} {f}: {w}")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
