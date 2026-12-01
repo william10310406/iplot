@@ -98,3 +98,22 @@ def test_r11_throwing_away_a_childs_errors(tree):
     source = "import subprocess\nsubprocess.Popen(['x'], stderr=subprocess.DEVNULL)\n"
     assert scan(tree, source) == {("R11", "subprocess.Popen(stderr=DEVNULL)")}
     assert scan(tree, "import subprocess\nsubprocess.Popen(['x'], stdout=subprocess.DEVNULL)\n") == set()
+
+
+def test_r12_own_files_named_like_the_stdlib_or_the_kernel(tree):
+    """模組資料夾在 sys.path 最前面：自己的 calendar.py 蓋掉標準庫，自己的 core.py 反而拿到 iPLoT 的核心（D179）。"""
+    (tree / "甲" / "json").mkdir()
+    (tree / "甲" / "json" / "__init__.py").write_text("", encoding="utf-8")
+    (tree / "甲" / "子").mkdir()
+    (tree / "甲" / "子" / "iplot.py").write_text("", encoding="utf-8")
+    extra = {"calendar.py": "", "core.py": "", "helper.py": "", "ui.txt": "", "子/ui.py": ""}
+    assert scan(tree, "", extra=extra) == {("R12", "calendar"), ("R12", "core"), ("R12", "json"), ("R12", "ui")}
+
+
+def test_r12_skips_folders_that_are_not_on_sys_path(tree):
+    """沒有 iplot.py 的子資料夾、點開頭的資料夾不在 sys.path 上：裡面叫什麼都不算。"""
+    for rel in ("資料/calendar.py", ".local/json.py", ".history/x/iplot.py"):
+        (tree / "甲" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / "甲" / rel).write_text("", encoding="utf-8")
+    (tree / "甲" / ".history" / "x" / "core.py").write_text("", encoding="utf-8")
+    assert scan(tree, "") == set()

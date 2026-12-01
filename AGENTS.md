@@ -23,6 +23,9 @@ from core import scan          # 核心的內部，下一版就可能改名
 from core.types import ModuleInfo
 ```
 
+自己的 `.py` 檔和資料夾也不要取 `core`、`ui` 或標準庫的名字（`calendar.py`、`json/`、`email.py`…）。**（R12）**
+模組跑的時候自己的資料夾在 `sys.path` 最前面：`core.py` 會靜默拿到 iPLoT 的核心、你的檔根本沒用到；`calendar.py` 反過來蓋掉標準庫，連標準庫裡用到它的地方（例如 `http.cookiejar`）都一起壞。取個帶模組特色的名字，例如 `cal_pages.py`。
+
 **2. 不准用名字或檔案路徑碰別的模組。要用別的模組的功能，用角色：`app.call`、`app.each`、`app.providers`。**（R1）
 
 ```python
