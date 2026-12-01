@@ -126,3 +126,59 @@ def test_t5_deleting_a_baseline_is_loosening(repo):
     found = after(repo, delete=["tools/review_allow.json", "tools/coverage-baseline.json"])
     assert found == {("T5", "整個檔刪了")}
     assert len(rt.findings("base")) == 2
+
+
+def test_binary_files_do_not_crash(repo):
+    """改到圖示這類不是 UTF-8 的檔，守門不能崩潰（崩了整個審查 job 紅，正常的 PR 也合不了）。"""
+    for content in (b"\x89PNG\xff\xfe\x00\x80", b"\x89PNG\xfe\xff\x81"):
+        (repo / "icon.png").write_bytes(content)
+        (repo / "tests" / "data.bin").write_bytes(content)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "binary")
+    git(repo, "tag", "-f", "base", "HEAD~1")
+    assert rt.findings("base") == []
+
+
+def test_compares_from_where_the_branch_forked(repo):
+    """main 在分岔之後加了測試、PR 沒有先合 main：不能把 main 新加的測試算成 PR 刪的。"""
+    git(repo, "checkout", "-q", "-b", "pr")
+    git(repo, "checkout", "-q", "main")
+    write(repo, {"tests/test_math.py": GOOD + "\n\ndef test_x():\n    assert True\n"})
+    git(repo, "commit", "-qam", "main moves on")
+    git(repo, "checkout", "-q", "pr")
+    write(repo, {"tests/test_math.py": GOOD.replace("== 2\n    assert", "== 2\n    assert 0 == 0\n    assert")})
+    git(repo, "commit", "-qam", "pr")
+    assert rt.findings("main") == []
+
+
+@pytest.mark.parametrize("text, what", [
+    ('[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\nignore = [\n    "F401",\n]\n', "ruff 多忽略了 ignore:F401"),
+    ('[tool.ruff.lint]\nselect = [\n    "E4",\n    "F",\n]\n', "ruff 少選了 BLE"),
+    ('[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\n\n[tool.pytest.ini_options]\naddopts = "--deselect tests/test_math.py::test_sub"\n',
+     "pytest 少收測試的選項（--deselect、--ignore、-k…）變多"),
+    ('[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\n\n[tool.pytest.ini_options]\naddopts = "-k \'not sub\'"\n',
+     "pytest 少收測試的選項（--deselect、--ignore、-k…）變多"),
+])
+def test_t5_pyproject_loosened_other_ways(repo, text, what):
+    assert after(repo, {"pyproject.toml": text}) == {("T5", what)}
+
+
+def test_t5_extend_select_counts_as_selected(repo):
+    write(repo, {"pyproject.toml": '[tool.ruff.lint]\nselect = ["E4", "F"]\nextend-select = ["BLE"]\n'})
+    git(repo, "commit", "-qam", "same rules, other key")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"pyproject.toml": '[tool.ruff.lint]\nselect = ["E4", "F"]\n'}) == {("T5", "ruff 少選了 BLE")}
+
+
+@pytest.mark.parametrize("ci", ["steps:\n  - run: ruff check . || true\n  - run: pytest\n",
+                                "steps:\n  - run: ruff check .\n    continue-on-error: true\n  - run: pytest\n"])
+def test_t5_ci_step_made_to_always_pass(repo, ci):
+    assert after(repo, {".github/workflows/ci.yml": ci}) == {("T5", "步驟失敗也當成功（continue-on-error、|| true）變多")}
+
+
+@pytest.mark.parametrize("files", [
+    {"conftest.py": "collect_ignore = ['tests/test_math.py']\n"},
+    {"tests/test_math.py": "import pytest\nnp = pytest.importorskip('numpy_that_ci_lacks')\n" + GOOD},
+])
+def test_t3_other_ways_to_not_run_tests(repo, files):
+    assert {r for r, _ in after(repo, files)} == {"T3"}

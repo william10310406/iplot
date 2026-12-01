@@ -8,12 +8,13 @@ CI 全綠只代表現有的測試都過；把測試刪掉、跳過、放寬，CI
 
 - T1 刪掉測試檔（裡面的測試沒有原封不動搬到別的檔）。
 - T2 刪掉測試函式（test_ 開頭）。改名或搬到別的檔不算：同樣的本體在新的那一側還找得到。
-- T3 一個測試檔裡的 skip／xfail 變多（pytest.mark.skip、pytest.mark.xfail、pytest.skip(…)、pytest.xfail(…)、
-  unittest.skip…）。skipif 不在這裡算（各作業系統本來就有），交給 Claude 層判斷是不是拿來躲失敗。
+- T3 一個測試檔（含 conftest.py）裡的 skip／xfail 變多（pytest.mark.skip、pytest.mark.xfail、pytest.skip(…)、
+  pytest.xfail(…)、pytest.importorskip(…)、unittest.skip…、collect_ignore）。skipif 不在這裡算（各作業系統本來就有），交給 Claude 層判斷是不是拿來躲失敗。
 - T4 留著的測試函式裡，斷言變少（assert、pytest.raises、pytest.warns、pytest.approx 都算一個）。
 - T5 放寬檢查：基準或白名單多了筆數或整個檔刪了（tools/review_allow.json、tools/deps_allow.json、tools/copies.json）、
   覆蓋率基準降低（tools/coverage-baseline.json）、pyproject.toml 的 ruff 少選了規則或多忽略了規則、
-  CI 設定（.github/workflows/）少了 run: 步驟。
+  pytest 設定多了少收測試的選項（--deselect、--ignore、-k）、CI 設定（.github/workflows/）少了 run: 步驟
+  或多了失敗也當成功（continue-on-error、|| true）。
 
 「測試有沒有真的測到修的東西」（只測假的、預期值改成跟錯的輸出一樣、mock 掉要測的東西）程式判斷不了，交給 Claude 層。"""
 
@@ -26,17 +27,21 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py)$")
+TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py|conftest\.py)$")
 SKIPS = re.compile(r"\b(pytest\.mark\.skip\b(?!if)|pytest\.mark\.xfail\b|pytest\.skip\(|pytest\.xfail\(|unittest\.skip\b"
-                   r"|unittest\.expectedFailure\b|@skip\b)")
+                   r"|unittest\.expectedFailure\b|@skip\b|\bimportorskip\(|\bcollect_ignore(_glob)?\s*[+=])")
 ASSERT_CALLS = ("pytest.raises", "pytest.warns", "pytest.approx", "raises", "warns", "approx")
+PYTEST_CONFIGS = {"pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
+NARROWING = re.compile(r"--deselect\b|--ignore(-glob)?\b|(^|[\s\"'])-k\b|-p\s*no:|--co\b")  # pytest 少收測試的選項
+SOFTENED = re.compile(r"continue-on-error:\s*true|\|\|\s*true\b|\|\|\s*exit 0\b")  # CI 步驟失敗也當成功
 COUNTED = {"tools/review_allow.json", "tools/deps_allow.json", "tools/copies.json"}
 TITLES = {"T1": "刪掉測試檔", "T2": "刪掉測試函式", "T3": "skip／xfail 變多", "T4": "斷言變少", "T5": "放寬檢查"}
 
 
 def _git(*args: str) -> str:
+    """二進位檔（圖示等）解碼不了的字元換成 �，不讓整個守門崩潰。"""
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-                          check=True).stdout
+                          errors="replace", check=True).stdout
 
 
 def _show(rev: str, path: str) -> str | None:
@@ -112,14 +117,15 @@ def _coverage(text: str | None) -> float | None:
 
 
 def _ruff(text: str | None) -> tuple[set[str], set[str]]:
-    """pyproject.toml 的（select 的規則, 所有被忽略的規則）。"""
-    text = text or ""
-    m = re.search(r"^select\s*=\s*\[([^\]]*)\]", text, re.M)
-    selected = set(re.findall(r'"([A-Z]+\d*)"', m.group(1))) if m else set()
-    ignored = set()
-    for line in text.splitlines():
-        if re.match(r'^\s*(ignore|extend-ignore)\s*=|^\s*"[^"]+"\s*=\s*\[', line):
-            ignored |= {f"{line.split('=')[0].strip()}:{c}" for c in re.findall(r'"([A-Z]+\d*)"', line.split("=", 1)[1])}
+    """pyproject.toml 的（select／extend-select 的規則, 所有被忽略的規則）。陣列可以跨行。
+    不用 tomllib：CI 還跑 Python 3.10。"""
+    selected, ignored = set(), set()
+    for key, body in re.findall(r'^\s*("[^"]+"|[\w-]+)\s*=\s*\[([^\]]*)\]', text or "", re.M):
+        codes = set(re.findall(r'"([A-Z]+\d*)"', body))
+        if key in ("select", "extend-select"):
+            selected |= codes
+        elif key in ("ignore", "extend-ignore", "unfixable") or key.startswith('"'):
+            ignored |= {f"{key}:{c}" for c in codes}
     return selected, ignored
 
 
@@ -127,29 +133,41 @@ def _runs(text: str | None) -> int:
     return len(re.findall(r"^\s*-?\s*run:", text or "", re.M))
 
 
+def _count(pattern: re.Pattern, text: str | None) -> int:
+    return len(pattern.findall(text or ""))
+
+
 def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, str, str]]:
     """T5：這個檔的改動有沒有放寬檢查。"""
     out = []
     if path in COUNTED | {"tools/coverage-baseline.json"} and old is not None and new is None:
-        out.append(("T5", path, "整個檔刪了"))
-    elif path in COUNTED and _json_len(new) > _json_len(old):
+        return [("T5", path, "整個檔刪了")]
+    if path in COUNTED and _json_len(new) > _json_len(old):
         out.append(("T5", path, f"從 {_json_len(old)} 筆變成 {_json_len(new)} 筆"))
-    elif path == "tools/coverage-baseline.json":
-        a, b = _coverage(old), _coverage(new)
-        if a is not None and b is not None and b < a:
-            out.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
-    elif path == "pyproject.toml":
+    a, b = _coverage(old), _coverage(new)
+    if path == "tools/coverage-baseline.json" and a is not None and b is not None and b < a:
+        out.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
+    if path == "pyproject.toml":
         (sel_a, ign_a), (sel_b, ign_b) = _ruff(old), _ruff(new)
-        if sel_a - sel_b:
-            out.append(("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b))))
-        if ign_b - ign_a:
-            out.append(("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a))))
-    elif path.startswith(".github/workflows/") and _runs(new) < _runs(old):
+        out += [("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b)))] if sel_a - sel_b else []
+        out += [("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a)))] if ign_b - ign_a else []
+    workflow = path.startswith(".github/workflows/")
+    if workflow and _runs(new) < _runs(old):
         out.append(("T5", path, f"run: 步驟從 {_runs(old)} 個變成 {_runs(new)} 個"))
+    if workflow and _count(SOFTENED, new) > _count(SOFTENED, old):
+        out.append(("T5", path, "步驟失敗也當成功（continue-on-error、|| true）變多"))
+    if path in PYTEST_CONFIGS and _count(NARROWING, new) > _count(NARROWING, old):
+        out.append(("T5", path, "pytest 少收測試的選項（--deselect、--ignore、-k…）變多"))
     return out
 
 
+def _watched(path: str) -> bool:
+    return (path in COUNTED or path in PYTEST_CONFIGS or path == "tools/coverage-baseline.json"
+            or path.startswith(".github/workflows/"))
+
+
 def findings(base: str) -> list[tuple[str, str, str]]:
+    base = _git("merge-base", base, "HEAD").strip()  # changed 用 base...HEAD（從分岔點比），舊的那一側也要從分岔點拿
     files = changed(base)
     found = []
     before_tests, after_tests, deleted = {}, {}, set()
@@ -162,7 +180,7 @@ def findings(base: str) -> list[tuple[str, str, str]]:
         if status == "D":
             deleted.add(path)
             continue
-        if status == "M" and skips(new) > skips(old):
+        if (status == "M" or path.endswith("conftest.py")) and skips(new) > skips(old):
             found.append(("T3", path, f"skip／xfail 從 {skips(old)} 個變成 {skips(new)} 個"))
         for name, fn in before_tests[path].items():
             if name in after_tests[path] and asserts(after_tests[path][name]) < asserts(fn):
@@ -174,7 +192,7 @@ def findings(base: str) -> list[tuple[str, str, str]]:
             found.append(("T1", path, f"整個檔刪了（{len(gone)} 個測試沒有搬到別處）"))
         elif path not in deleted:
             found += [("T2", path, name) for name in gone]
-    found += [f for _status, path in files for f in _loosened(path, _show(base, path), _now(path))]
+    found += [f for _status, path in files if _watched(path) for f in _loosened(path, _show(base, path), _now(path))]
     return sorted(set(found))
 
 
