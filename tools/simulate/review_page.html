@@ -62,7 +62,7 @@ input[type=text]{font:inherit;width:100%;min-height:44px;border:1px solid var(--
   <header>
     <div>
       <h1>評測題審查</h1>
-      <p class="sub">每題是模擬使用者某一步：看他當時的畫面和最近做過的事，判斷「下一步」合不合理。合理按對，不合理按錯，差一點就按修改、用滑鼠選出對的動作。</p>
+      <p class="sub">每題是模擬使用者的某一步。每題判斷兩件事：下一步合不合理（對、錯、修改），以及只看他的動作和畫面，猜不猜得出他會這樣做。兩個都按了才算審好。</p>
     </div>
     <div class="tally" id="tally"></div>
   </header>
@@ -75,6 +75,8 @@ input[type=text]{font:inherit;width:100%;min-height:44px;border:1px solid var(--
 {
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COL = document.querySelector('meta[name=col]')?.content || 'reviews2';
+const done = r => r && r.verdict && r.guessable;
 let items = [], reviews = {}, cur = 0, db = null, fixing = null;
 const ACTS = [['press','按模組'],['enter','進入這一層'],['back','回上一層'],['create','新增模組'],['trash','丟到垃圾桶'],['call','按頁面上的東西'],['close','關掉視窗'],['answer','輸入文字'],['yes','按確定'],['no','按取消'],['cancel','取消'],['quit','用完離開']];
 const NEEDS_MOD = new Set(['press','enter','trash','edit_code']);
@@ -115,15 +117,19 @@ function screen(v, a){
 const methods = v => Array.isArray(v.methods) ? v.methods.map(m => String(m).split('(')[0].trim()) : [];
 const SCR = {panel:'面板', page:'頁面', ask:'問句', confirm:'確認', choose_folder:'選資料夾', choose_files:'選檔案'};
 const hist = h => { const m = /^\[(\w+)\] (.*)$/s.exec(h); if (!m) return esc(h); try { return `<b>${SCR[m[1]] || esc(m[1])}</b>：${say(JSON.parse(m[2]))}`; } catch { return esc(h); } };
+const ctx = it => `${it.who ? `<p class="k">這個人</p><p style="margin:0 0 10px">${esc(it.who)}</p>` : ''}${it.today ? `<p class="k">他今天要做的事</p><p style="margin:0 0 14px;font-weight:600">${esc(it.today)}</p>` : ''}`;
+const out = (it, i) => it.outcomes && it.outcomes[i] ? `<br><small>結果：${esc(String(it.outcomes[i]).slice(0, 120))}</small>` : '';
+const expl = it => { const e = it.explain; if (!e) return ''; const lv = {高:'var(--ok)', 中:'var(--fix)', 低:'var(--bad)'}[e.inferable] || 'var(--mute)';
+  return `<div style="background:var(--soft);border-radius:10px;padding:12px 14px;margin-bottom:16px"><p class="k">說明（給審題的人看）</p><p style="margin:0 0 8px">${esc(e.situation)}</p><p style="margin:0 0 8px"><b>為什麼這樣做：</b>${esc(e.why)}</p>${(e.alternatives || []).length ? `<p style="margin:0 0 8px"><b>其他也合理的做法：</b>${e.alternatives.map(esc).join('；')}</p>` : ''}<p style="margin:0"><b>只看動作猜得到的程度：</b><span style="color:${lv};font-weight:800">${esc(e.inferable)}</span>。${esc(e.inferable_why)}</p></div>`; };
 const logs = v => v.logs && v.logs.length ? `<div class="logs">畫面下方的訊息：${v.logs.map(esc).join('／')}</div>` : '';
 
 function tally(){
   const c = {ok:0, wrong:0, fix:0};
-  Object.values(reviews).forEach(r => c[r.verdict] = (c[r.verdict] || 0) + 1);
-  const done = c.ok + c.wrong + c.fix;
-  $('#tally').innerHTML = `<div><b>${done}／${items.length}</b><span>審好了</span></div><div><b style="color:var(--ok)">${c.ok}</b><span>對</span></div><div><b style="color:var(--bad)">${c.wrong}</b><span>錯</span></div><div><b style="color:var(--fix)">${c.fix}</b><span>修改</span></div>`;
+  Object.values(reviews).forEach(r => { if (done(r)) c[r.verdict] = (c[r.verdict] || 0) + 1; });
+  const nDone = c.ok + c.wrong + c.fix;
+  $('#tally').innerHTML = `<div><b>${nDone}／${items.length}</b><span>審好了</span></div><div><b style="color:var(--ok)">${c.ok}</b><span>對</span></div><div><b style="color:var(--bad)">${c.wrong}</b><span>錯</span></div><div><b style="color:var(--fix)">${c.fix}</b><span>修改</span></div>`;
   $('#strip').innerHTML = items.map((it, i) => {
-    const r = reviews[it.id]; const cls = r ? ({ok:'ok', wrong:'bad', fix:'fix'})[r.verdict] : '';
+    const r = reviews[it.id]; const cls = done(r) ? (r.guessable === 'no' ? 'bad' : ({ok:'ok', wrong:'bad', fix:'fix'})[r.verdict]) : '';
     return `<button class="${cls}${i === cur ? ' cur' : ''}" data-i="${i}" title="第 ${i + 1} 題"></button>`;
   }).join('');
 }
@@ -134,13 +140,16 @@ function renderSuggest(it, r){
   $('#main').innerHTML = `
   <section class="panel">
     <p class="k">第 ${cur + 1} 題 · 人物 ${esc(it.persona)}</p>
-    <p class="k">這段時間做過的事（只有動作，看不到他心裡怎麼想）</p>
-    <ol class="hist">${it.log.map(h => `<li>${hist(h)}</li>`).join('')}</ol>
+    ${ctx(it)}
+    <p class="k">這段時間做過的事。灰色小字是他當時心裡想的，只給你看，模型看不到</p>
+    <ol class="hist">${it.log.map((h, i) => `<li>${hist(h)}${out(it, i)}${it.thinks && it.thinks[i] ? `<br><small style="opacity:.75">想：${esc(it.thinks[i])}</small>` : ''}</li>`).join('')}</ol>
+    ${it.said ? `<p class="k">最後他說（模型看不到）</p><p class="think">「${esc(it.said)}」</p>` : ''}
     <p class="k">他現在有的模組</p>
     <div class="screen"><div class="mods">${it.modules.map(n => `<div class="mod"><b>${esc(n)}</b></div>`).join('')}</div></div>
   </section>
   <section class="panel decide">
-    <p class="k">推斷他缺的是</p>
+    ${expl(it)}
+    <p class="k">要模型學會推出的答案：他缺的是</p>
     <p class="think">${esc(it.need)}</p>
     <p class="k">建議新增的模組</p>
     <p class="act">「${esc(m.name)}」：${esc(m.purpose)}</p>
@@ -150,6 +159,11 @@ function renderSuggest(it, r){
       <button class="v-ok${r && r.verdict === 'ok' ? ' on' : ''}" data-v="ok">對</button>
       <button class="v-bad${r && r.verdict === 'wrong' ? ' on' : ''}" data-v="wrong">錯</button>
       <button class="v-fix${r && r.verdict === 'fix' ? ' on' : ''}" data-v="fix">修改</button>
+    </div>
+    <p class="k" style="margin-top:14px">只看左邊（不看灰色小字），猜得出他會這樣做嗎？</p>
+    <div class="verdict" style="grid-template-columns:1fr 1fr;margin-top:6px">
+      <button class="v-ok${r && r.guessable === 'yes' ? ' on' : ''}" data-g="yes">猜得出來</button>
+      <button class="v-bad${r && r.guessable === 'no' ? ' on' : ''}" data-g="no">猜不出來</button>
     </div>
     <div id="fixbox"></div>
     <div class="nav"><button data-go="-1">上一題</button><button data-go="todo">下一題未審</button><button data-go="1">下一題</button></div>
@@ -173,13 +187,15 @@ function render(){
   $('#main').innerHTML = `
   <section class="panel">
     <p class="k">第 ${cur + 1} 題 · 人物 ${esc(it.persona)}</p>
-    <p class="k">最近做過的事</p>
-    <ol class="hist">${it.history.length ? it.history.map(h => `<li>${hist(h)}</li>`).join('') : '<li>（剛打開 iPLoT）</li>'}</ol>
+    ${ctx(it)}
+    <p class="k">最近做過的事。灰色小字是他當時心裡想的，只給你看，模型看不到</p>
+    <ol class="hist">${it.history.length ? it.history.map((h, i) => `<li>${hist(h)}${out(it, i)}${it.thinks && it.thinks[i] ? `<br><small style="opacity:.75">想：${esc(it.thinks[i])}</small>` : ''}</li>`).join('') : '<li>（剛打開 iPLoT）</li>'}</ol>
     <p class="k">他現在看到的畫面</p>
     <div class="screen">${screen(it.view, a)}</div>
   </section>
   <section class="panel decide">
-    <p class="k">他心裡想</p>
+    ${expl(it)}
+    <p class="k">他心裡想（模型要學著寫出來）</p>
     <p class="think">${esc(it.think)}</p>
     <p class="k">所以下一步</p>
     <p class="act">${say(a)}</p>
@@ -189,6 +205,11 @@ function render(){
       <button class="v-ok${r && r.verdict === 'ok' ? ' on' : ''}" data-v="ok">對</button>
       <button class="v-bad${r && r.verdict === 'wrong' ? ' on' : ''}" data-v="wrong">錯</button>
       <button class="v-fix${r && r.verdict === 'fix' ? ' on' : ''}" data-v="fix">修改</button>
+    </div>
+    <p class="k" style="margin-top:14px">只看左邊（不看灰色小字），猜得出他會這樣做嗎？</p>
+    <div class="verdict" style="grid-template-columns:1fr 1fr;margin-top:6px">
+      <button class="v-ok${r && r.guessable === 'yes' ? ' on' : ''}" data-g="yes">猜得出來</button>
+      <button class="v-bad${r && r.guessable === 'no' ? ' on' : ''}" data-g="no">猜不出來</button>
     </div>
     <div id="fixbox"></div>
     <div class="nav"><button data-go="-1">上一題</button><button data-go="todo">下一題未審</button><button data-go="1">下一題</button></div>
@@ -226,20 +247,22 @@ function fixBox(){
   };
 }
 
-async function save(it, verdict, fix){
-  const rec = {id: it.id, verdict, t: new Date().toISOString()};
-  if (fix) rec.fix = fix;
+async function save(it, verdict, fix, guessable){
+  const rec = {...(reviews[it.id] || {}), id: it.id, t: new Date().toISOString()};
+  if (verdict) rec.verdict = verdict;
+  if (fix) rec.fix = fix; else if (verdict && verdict !== 'fix') delete rec.fix;
+  if (guessable) rec.guessable = guessable;
   reviews[it.id] = rec;
-  if (verdict !== 'fix' || fix) go('todo');
+  if (done(rec) && (rec.verdict !== 'fix' || rec.fix)) go('todo'); else render();
   if (!db) return;
-  try { await db.collection('reviews').doc(it.id).set(rec); }
+  try { await db.collection(COL).doc(it.id).set(rec); }
   catch (e) { const s = $('#status'); if (s) s.textContent = '沒存到：' + (e && e.message || e && e.code || '不明原因') + '。再按一次試試。'; }
 }
 
 function go(g){
   if (g === 'todo'){
-    const n = items.findIndex((it, i) => i > cur && !reviews[it.id]);
-    const m = n >= 0 ? n : items.findIndex(it => !reviews[it.id]);
+    const n = items.findIndex((it, i) => i > cur && !done(reviews[it.id]));
+    const m = n >= 0 ? n : items.findIndex(it => !done(reviews[it.id]));
     cur = m >= 0 ? m : Math.min(cur + 1, items.length - 1);
   } else cur = Math.max(0, Math.min(items.length - 1, cur + g));
   fixing = null; render(); window.scrollTo({top: 0});
@@ -253,6 +276,7 @@ document.addEventListener('click', e => {
     if (b.dataset.v === 'fix'){ fixing = it.id; render(); }
     else save(it, b.dataset.v);
   }
+  else if (b.dataset.g) save(items[cur], null, null, b.dataset.g);
   else if (b.dataset.go) go(b.dataset.go === 'todo' ? 'todo' : +b.dataset.go);
 });
 document.addEventListener('keydown', e => {
@@ -263,17 +287,17 @@ document.addEventListener('keydown', e => {
 async function start(){
   try { items = await (await fetch(document.querySelector('meta[name=items]')?.content || 'items.json')).json(); }
   catch { $('#main').innerHTML = '<div class="empty">題目檔讀不到。請跟 Claude 說一聲。</div>'; return; }
-  if (items[0] && items[0].task === 'suggest'){ document.title = '新模組建議審查'; $('h1').textContent = '新模組建議審查'; $('.sub').textContent = '每題是一段使用紀錄和從中推斷出的新模組建議。建議合理按對，不合理按錯，方向對但名字或用途要改就按修改。'; }
-  const first = items.findIndex(it => !reviews[it.id]); cur = first >= 0 ? first : 0;
+  if (items[0] && items[0].task === 'suggest'){ document.title = '新模組建議審查'; $('h1').textContent = '新模組建議審查'; $('.sub').textContent = '每題是一段使用紀錄和一份新模組建議。每題判斷兩件事：建議有沒有對上他想要的（對、錯、修改），以及只看動作（不看灰色小字）猜不猜得出他缺這個。兩個都按了才算審好。'; }
+  const first = items.findIndex(it => !done(reviews[it.id])); cur = first >= 0 ? first : 0;
   render();
   db = await window.claude?.use?.('db') ?? null;
   if (!db){ render(); return; }
   let first2 = true;
   const timer = setTimeout(() => { const s = $('#status'); if (s && first2) s.textContent = '存檔連線比較慢，結果還是會存。'; }, 10000);
-  db.collection('reviews').onSnapshot(snap => {
+  db.collection(COL).onSnapshot(snap => {
     clearTimeout(timer);
-    snap.docs.forEach(d => { const v = d.data(); if (v && v.verdict) reviews[d.id] = v; });
-    if (first2){ first2 = false; const n = items.findIndex(it => !reviews[it.id]); if (n >= 0) cur = n; }
+    snap.docs.forEach(d => { const v = d.data(); if (v) reviews[d.id] = v; });
+    if (first2){ first2 = false; const n = items.findIndex(it => !done(reviews[it.id])); if (n >= 0) cur = n; }
     if (!fixing) render(); else tally();
   }, err => { const s = $('#status'); if (s) s.textContent = '讀不到已存的結果：' + (err && err.code || ''); });
 }
