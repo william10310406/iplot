@@ -198,7 +198,7 @@ HARNESS = r"""
 const fs = require("fs");
 const make = (tag) => ({tag, style: {}, children: [], on: {}, textContent: "",
   append(...c) { this.children.push(...c); }, prepend(...c) { this.children.unshift(...c); },
-  addEventListener(t, f) { this.on[t] = f; }, attachShadow(o) { this.mode = o.mode; return (this.shadow = make("#shadow")); },
+  addEventListener(t, f) { this.on[t] = f; }, getBoundingClientRect() { return {height: 32}; }, attachShadow(o) { this.mode = o.mode; return (this.shadow = make("#shadow")); },
   set innerHTML(v) { throw new Error("innerHTML"); }});
 const run = (cells, meta, twice, display) => {
   const body = make("body"), calls = [];
@@ -214,13 +214,14 @@ const run = (cells, meta, twice, display) => {
   const buttons = bar ? walk(bar.shadow).filter((n) => n.on.click) : [];
   buttons.forEach((b) => b.on.click());
   const seps = bar ? walk(bar.shadow).filter((n) => n.tag === "i").length : 0;
-  return {count: body.children.length, mode: bar && bar.mode, style: bar && bar.style.cssText, seps,
+  return {count: body.children.length, mode: bar && bar.mode, style: bar && bar.style.cssText, seps, body: body.style,
           texts: buttons.map((b) => b.textContent), titles: buttons.map((b) => b.title), calls};
 };
 const cells = JSON.parse(process.argv[2]);
 console.log(JSON.stringify({plain: run(cells, false, false), off: run(cells, true, false), twice: run(cells, false, true),
   separators: run(cells, false, false).seps, without_panel_separators: run(cells.slice(1), false, false).seps,
-  empty: run([], false, false), flex: run(cells, false, false, "flex").style, block: run(cells, false, false, "block").style}));
+  empty: run([], false, false), flex: run(cells, false, false, "flex").style, block: run(cells, false, false, "block").style,
+  flex_body: run(cells, false, false, "flex").body, block_body: run(cells, false, false, "block").body}));
 """
 
 
@@ -241,6 +242,8 @@ def test_nav_js_draws_one_closed_shadow_bar_with_text_only_and_calls_the_index(h
     assert got["off"]["count"] == 0  # <meta name="iplot-nav" content="off">
     assert got["twice"]["count"] == 1  # 同一頁載入兩次也只有一排
     assert got["flex"].endswith("position: fixed; left: 0; right: 0") and "fixed" not in got["block"]  # 內容置中的頁面（1.0 清單小問題 4）
+    # 貼在頂端的那一排不占位子，body 要讓出它的高度，不然頁面最上面那排被蓋住（linebot行事曆，1.1.0 回報）
+    assert got["flex_body"] == {"boxSizing": "border-box", "paddingTop": "calc(0px + 32px)"} and got["block_body"] == {}
 
 
 def test_nav_js_has_no_globals_and_no_inner_html():
