@@ -104,14 +104,15 @@ class Recorder:
 
     def event(self, **kw) -> str:
         rec = self._base() | kw | {"source": "synthetic", "privacy": "shared",
-                                   "tags": {"persona": self.persona["id"], "run_id": self.run_id}}
+                                   "tags": {"persona": self.persona["id"], "run_id": self.run_id,
+                                            "task": self.persona.get("task")}}
         self.events.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self.events.flush()
         self.n_events += 1
         return rec["id"]
 
     def step(self, **kw) -> None:
-        rec = self._base() | {"persona": self.persona["id"]} | kw
+        rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task")} | kw
         self.trace.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
         self.trace.flush()
 
@@ -224,7 +225,8 @@ class SimView:
 
 def build_core(home: Path, view: SimView, rec: Recorder):
     os.environ["IPLOT_EVENT_SOURCE"] = "synthetic"
-    os.environ["IPLOT_EVENT_TAGS"] = json.dumps({"persona": rec.persona["id"], "run_id": rec.run_id}, ensure_ascii=False)
+    os.environ["IPLOT_EVENT_TAGS"] = json.dumps({"persona": rec.persona["id"], "run_id": rec.run_id,
+                                                "task": rec.persona.get("task")}, ensure_ascii=False)
     sys.path.insert(0, str(home / "modules" / "核心"))
     from core.core import Core, load_config  # noqa: PLC0415  要先把沙盒裡的核心放進 sys.path
 
@@ -355,6 +357,24 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
             "steps": steps - view.left, "usage": brain.usage(), "sandbox": str(sandbox)}
 
 
+def _with_task(persona: dict, i: int) -> dict:
+    """人物這一次「今天要做的事」：tasks 裡第 i 件（沒有 tasks 就用 today）。大腦只看到這一件。"""
+    tasks = persona.get("tasks") or [persona["today"]]
+    p = {k: v for k, v in persona.items() if k != "tasks"}
+    p["today"], p["task"] = tasks[i % len(tasks)], i % len(tasks)
+    return p
+
+
+def _merge(out: Path, parts: list[Path]) -> None:
+    """每個子程序寫自己的資料夾（平行時才不會互相插行），最後併成一份。"""
+    for name in ("events.jsonl", "trace.jsonl"):
+        with (out / name).open("a", encoding="utf-8") as dst:
+            for d in parts:
+                f = d / name
+                if f.exists():
+                    dst.write(f.read_text(encoding="utf-8"))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--personas", type=Path, default=HERE / "personas.json")
@@ -363,30 +383,44 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--brain", choices=["claude", "random"], default="claude")
     ap.add_argument("--model", default=os.environ.get("SIM_MODEL", "claude-haiku-5-5"))
+    ap.add_argument("--runs", type=int, default=1, help="每個人物跑幾次；第 r 次做 tasks 裡第 r 件事（輪流）")
+    ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
+    ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     personas = json.loads(args.personas.read_text(encoding="utf-8"))
     if args.one:  # 每個人物一個子程序：HOME、工作目錄、sys.modules 互不干擾
         from brain import make_brain  # noqa: PLC0415
-        persona = next(p for p in personas if p["id"] == args.one)
+        persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
         result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps)
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
         return
     wanted = [p for p in personas if not args.only or p["id"] in args.only]
-    summary = []
-    for p in wanted:
+    jobs = [(p, r) for r in range(args.runs) for p in wanted]
+    parts_root = args.out.resolve() / "parts"
+
+    def run(job):
+        p, r = job
+        part = parts_root / f"{p['id']}-{r}"
+        part.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(args.personas.resolve()), "--steps",
-               str(args.steps), "--out", str(args.out.resolve()), "--brain", args.brain, "--model", args.model,
-               "--one", p["id"]]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
-        line = (r.stdout.strip().splitlines() or ["{}"])[-1]
+               str(args.steps), "--out", str(part), "--brain", args.brain, "--model", args.model,
+               "--one", p["id"], "--task", str(r)]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
+        line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:
-            res = json.loads(line)
+            out = json.loads(line)
         except json.JSONDecodeError:
-            res = {"persona": p["id"], "status": "failed", "stderr": r.stderr[-1500:]}
-        summary.append(res)
-        print(json.dumps(res, ensure_ascii=False), flush=True)
+            out = {"persona": p["id"], "task": r, "status": "failed", "stderr": res.stderr[-1500:]}
+        print(json.dumps(out, ensure_ascii=False), flush=True)
+        return out, part
+
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        results = list(pool.map(run, jobs))
+    _merge(args.out, [part for _, part in results])
+    summary = [res for res, _ in results]
     (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
