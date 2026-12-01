@@ -248,5 +248,13 @@
   ],
   "same": true,
   "why": "「是不是模組」跟核心 core/scan.py 的 is_module 一樣（符號連結不算、iPLoT.py 不算）；模組不 import 核心（R2），所以各抄一份"
+ },
+ {
+  "places": [
+   "tools/contracts.py:_tree",
+   "tools/review.py:_parse"
+  ],
+  "same": true,
+  "why": "讀一個 .py 成 ast，讀不到或語法錯就回 None；tools/ 的每支檢查都要能單獨抄去 iplot-modules，所以各抄一份（D188）"
  }
 ]

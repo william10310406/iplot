@@ -1,0 +1,188 @@
+[
+ {
+  "rule": "Q1",
+  "file": "modules/回報與討論/redact.py",
+  "what": "redact: 110 行（上限 80）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q1",
+  "file": "modules/科學計算/hk_tk.py",
+  "what": "collect: 123 行（上限 80）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q1",
+  "file": "tools/publish.py",
+  "what": "main: 93 行（上限 80）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q2",
+  "file": "modules/工作坊/workshop.py",
+  "what": "_rollback: 6 層（上限 5）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q2",
+  "file": "modules/科學計算/hk_tk.py",
+  "what": "install: 6 層（上限 5）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q2",
+  "file": "modules/課程作業/框架/course.py",
+  "what": "_read: 6 層（上限 5）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q2",
+  "file": "tools/check_deps.py",
+  "what": "scan_module: 8 層（上限 5）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q3",
+  "file": "modules/互通/boot.py",
+  "what": "ensure_python: 9 個（上限 8）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q3",
+  "file": "modules/科學計算/hk_tk.py",
+  "what": "batch: 9 個（上限 8）",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "main.py",
+  "what": "log: except (OSError, ValueError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/作業系統/win.py",
+  "what": "webview_ready: except OSError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/共同訓練/iplot.py",
+  "what": "unsent: except OSError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/核心/ui/cli.py",
+  "what": "resolve: except ValueError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/核心/ui/start.py",
+  "what": "remember: except OSError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/核心/ui/start.py",
+  "what": "run: except (OSError, ValueError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/版本/vbranch.py",
+  "what": "lineage: except ValueError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/科學計算/hk_tk.py",
+  "what": "_decode_member: except UnicodeDecodeError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/行事曆/diary.py",
+  "what": "all_days: except ValueError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/行事曆/diary.py",
+  "what": "month_summary: except ValueError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/課程作業/iplot.py",
+  "what": "_name: except (SyntaxError, ValueError, OSError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/課程作業/框架/course.py",
+  "what": "_watch: except OSError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "modules/預熱池/iplot.py",
+  "what": "_stamp: except OSError 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/check_copies.py",
+  "what": "bodies: except (OSError, SyntaxError, ValueError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/check_deps.py",
+  "what": "_requires: except (OSError, SyntaxError, ValueError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "Q4",
+  "file": "tools/check_deps.py",
+  "what": "scan_module: except (SyntaxError, ValueError) 裡什麼都沒做",
+  "why": "上線時（D188）已經有的舊帳，改掉就刪"
+ },
+ {
+  "rule": "S1",
+  "file": "modules/核心/core/runner.py",
+  "what": "run_module: compile(…)",
+  "why": "核心的工作就是執行模組的程式碼（D167），這是唯一該 exec 的地方"
+ },
+ {
+  "rule": "S1",
+  "file": "modules/核心/core/runner.py",
+  "what": "run_module: exec(…)",
+  "why": "核心的工作就是執行模組的程式碼（D167），這是唯一該 exec 的地方"
+ },
+ {
+  "rule": "S1",
+  "file": "modules/核心/ui/start.py",
+  "what": "ready: importlib.import_module(name)",
+  "why": "開機時照名字載入面板（core、ui 自己的檔），名字來自核心內部，不是使用者輸入"
+ },
+ {
+  "rule": "S1",
+  "file": "modules/科學計算/hk_tk.py",
+  "what": "build: compile(…)",
+  "why": "科學計算執行使用者自己寫的作業程式，本來就要執行它"
+ },
+ {
+  "rule": "S1",
+  "file": "modules/科學計算/hk_tk.py",
+  "what": "build: exec(…)",
+  "why": "科學計算執行使用者自己寫的作業程式，本來就要執行它"
+ },
+ {
+  "rule": "S2",
+  "file": "modules/核心/core/pipe.py",
+  "what": "Pipe.recv: pickle.loads",
+  "why": "同一台電腦上 iPLoT 自己開的子程序之間的管線，對方是自己；第 3 階段換成 JSON 信封（分散式設計稿）時拿掉"
+ }
+]
