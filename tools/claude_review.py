@@ -122,8 +122,9 @@ def pack(chunks: list[tuple[str, str]], limit: int = MAX_CHARS) -> tuple[str, li
 
 def diff_chunks(base: str) -> list[tuple[str, str]]:
     """PR 的 diff，一個檔一份。"""
-    names = [n for n in _run("git", "diff", "--name-only", f"{base}...HEAD").splitlines() if n]
-    return [(n, _run("git", "diff", f"{base}...HEAD", "--", n)) for n in names]
+    # core.quotepath=off：中文路徑（modules/行事曆/…）照原樣給，不然 git 回跳脫過的名字，下一行的 diff 就是空的
+    names = [n for n in _run("git", "-c", "core.quotepath=off", "diff", "--name-only", f"{base}...HEAD").splitlines() if n]
+    return [(n, _run("git", "-c", "core.quotepath=off", "diff", f"{base}...HEAD", "--", n)) for n in names]
 
 
 def folder_chunks(folder: Path) -> list[tuple[str, str]]:
@@ -223,7 +224,7 @@ def main_pr() -> int:
         return 0
     labels = {label["name"] for label in pr.get("labels", [])}
     rules = rule_layer_markdown()
-    content, skipped = pack(diff_chunks(pr["base"]["sha"]))
+    content, skipped = pack(diff_chunks(pr["base"]["sha"]), MAX_CHARS - len(_map_text()))
     result, note = None, ""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         note = "沒有設定 `ANTHROPIC_API_KEY`（或這是 fork 來的 PR），Claude 審查這次跳過。"
@@ -240,7 +241,7 @@ def main_pr() -> int:
 
 def review_upload(folder: Path, rule_layer: str) -> tuple[dict | None, list[str]]:
     """工作坊收件用：審一個上傳的模組。沒金鑰、沒內容回 (None, [])；叫 Claude 失敗不擋收件，回一個說明失敗的結果。"""
-    content, skipped = pack(folder_chunks(folder))
+    content, skipped = pack(folder_chunks(folder), MAX_CHARS - len(_map_text()))
     if not os.environ.get("ANTHROPIC_API_KEY") or not content:
         return None, skipped
     try:

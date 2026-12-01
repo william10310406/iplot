@@ -115,3 +115,21 @@ def test_a_core_folder_does_not_hide_what_a_module_does(tmp_path):
     (tmp_path / "假核心" / "core" / "app.py").write_text("", encoding="utf-8")
     (tmp_path / "假核心" / "net.py").write_text("import urllib.request\n", encoding="utf-8")
     assert "會連網（urllib.request）" in module_map.render(tmp_path, tmp_path / "沒有.json")
+
+
+def test_the_review_bot_sees_diffs_under_chinese_paths(monkeypatch, tmp_path):
+    """git 預設把中文路徑跳脫，拿跳脫過的名字去要 diff 會是空的；審查機器人要看得到 modules/行事曆/ 這種檔。"""
+    import subprocess
+
+    spec = importlib.util.spec_from_file_location("claude_review_diff", ROOT / "tools" / "claude_review.py")
+    review = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(review)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "a"], cwd=tmp_path, check=True)
+    _module(tmp_path / "行事曆", '"""行事曆。"""\n')
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "b"], cwd=tmp_path, check=True)
+    monkeypatch.setattr(review, "ROOT", tmp_path)
+    [(name, diff)] = review.diff_chunks("HEAD~1")
+    assert name == "行事曆/iplot.py" and "行事曆。" in diff
