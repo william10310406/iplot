@@ -7,6 +7,7 @@
 - 只對 assistant 的回答算損失（題目本身不學）。
 - 每 --eval-every 步用整份 valid 算一次 val loss（MLX 版只抽 25 批，雜訊大），最好的那份存在 <out>/best。
 - 連續 --patience 次 val 沒進步就停。
+- 學校給的是 A100 的 MIG 切片（約 20GB）：預設一次 1 題、累積 8 題才更新一次（等效 batch 8）。步數算的是更新次數。
 """
 
 from __future__ import annotations
@@ -62,7 +63,8 @@ def args(argv=None):
     ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--epochs", type=float, default=2)
-    ap.add_argument("--bs", type=int, default=8)
+    ap.add_argument("--bs", type=int, default=1, help="一次放進 GPU 的題數；MIG 20GB 切片上 1.5B 用 1")
+    ap.add_argument("--accum", type=int, default=8, help="累積幾批才更新一次；等效 batch = bs × accum")
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--max-len", type=int, default=3072)
@@ -141,22 +143,26 @@ def train_loop(a, model, tok, train, valid, pad) -> tuple[int, Keeper]:
     from transformers import get_cosine_schedule_with_warmup  # noqa: PLC0415
 
     rng = random.Random(a.seed)
-    steps = math.ceil(len(train) / a.bs * a.epochs)
+    steps = math.ceil(len(train) / (a.bs * a.accum) * a.epochs)
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=a.lr, weight_decay=0.0)
     sched = get_cosine_schedule_with_warmup(opt, max(10, steps // 50), steps)
-    keep, step = Keeper(a, model, tok), 0
+    keep, step, micro, run = Keeper(a, model, tok), 0, 0, 0.0
     model.train()
     while step < steps:
         for ids, lab, att in batches(train, a.bs, pad, True, rng):
-            loss = model(input_ids=ids.cuda(), attention_mask=att.cuda(), labels=lab.cuda()).loss
+            loss = model(input_ids=ids.cuda(), attention_mask=att.cuda(), labels=lab.cuda()).loss / a.accum
             loss.backward()
+            run, micro = run + loss.item(), micro + 1
+            if micro % a.accum:
+                continue
+            loss, run = run, 0.0
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
             opt.zero_grad(set_to_none=True)
             step += 1
             if step % 20 == 0:
-                keep.write({"step": step, "train_loss": round(loss.item(), 4), "lr": sched.get_last_lr()[0]})
+                keep.write({"step": step, "train_loss": round(loss, 4), "lr": sched.get_last_lr()[0]})
             if (step % a.eval_every == 0 or step == steps) and keep.check(step, val_loss(model, valid, a.bs, pad)):
                 return step, keep
             if step >= steps:

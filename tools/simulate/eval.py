@@ -125,7 +125,7 @@ def load_hf(model: str, adapter: str | None):
     return m, tok
 
 
-def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 16) -> list[str]:
+def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 8) -> list[str]:
     """貪婪解碼、左邊補齊成批跑。"""
     import torch  # noqa: PLC0415
 
