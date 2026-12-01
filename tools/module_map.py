@@ -100,6 +100,17 @@ def _attr_call(node: ast.AST) -> str | None:
     return None
 
 
+def _role(node: ast.AST, name: str | None, kernel: bool) -> str | None:
+    """這個呼叫用到的角色：app.call("角色")、core.call("角色")、self.core.action("x")（交給 os.x）；
+    subprocess.call("ls") 這種不算。核心自己的程式（self._core.call…）都算。"""
+    text = _first_str(node) if name in (*ROLE_CALLS, "action") else None
+    who = node.func.value if text else None
+    end = who.id if isinstance(who, ast.Name) else who.attr if isinstance(who, ast.Attribute) else ""
+    if not text or not (kernel or end in ("app", "core")):  # app.call、core.call、self.core.action
+        return None
+    return ("os." if name == "action" else "") + clean(text, 80)
+
+
 def _imports(node: ast.AST) -> set[str]:
     if isinstance(node, ast.Import):
         return {a.name for a in node.names}
@@ -123,12 +134,12 @@ def _files(folder: Path, pattern: str, keep: set[Path] | None = None) -> list[Pa
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         found += [Path(here) / n for n in names if fnmatch.fnmatch(n, pattern)
                   and (keep is None or Path(here) / n in keep)]
-    return sorted(found)
+    return sorted(found, key=lambda p: p.relative_to(folder).as_posix())  # 照字串排：Windows 的 Path 比較不分大小寫
 
 
 def facts(folder: Path, keep: set[Path] | None = None) -> dict:
     """模組資料夾裡所有 .py（不含下一層模組）用到的東西。"""
-    found = {"roles": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
+    found = {"roles": set(), "own": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
     nested = {p.parent for p in _files(folder, "iplot.py", keep) if p.parent != folder}
     # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它）：用到的角色照算，畫面、存東西只看它的 iplot.py。
     # 認名字「核心」（工作坊保留、誰都不能上傳這個名字），不只認目錄結構：別的模組放一個 core/app.py 也藏不住自己做的事
@@ -138,12 +149,12 @@ def facts(folder: Path, keep: set[Path] | None = None) -> dict:
             continue
         for node in ast.walk(_tree(path) or ast.Module([], [])):
             name = _attr_call(node)
-            if name in ROLE_CALLS and _first_str(node):
-                found["roles"].add(clean(_first_str(node), 80))
-            elif name == "action" and _first_str(node):
-                found["roles"].add("os." + clean(_first_str(node), 80))
-            if kernel and path != folder / "iplot.py":
+            own = not kernel or path == folder / "iplot.py"  # 核心內部替別的模組轉手的，不算核心自己的畫面
+            role = _role(node, name, kernel)
+            found["roles"] |= {role} if role else set()
+            if not own:
                 continue
+            found["own"] |= {role} if role else set()
             if name and isinstance(node.func.value, ast.Name) and node.func.value.id == "app":
                 found["app"].add(name)
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "app":
@@ -152,6 +163,7 @@ def facts(folder: Path, keep: set[Path] | None = None) -> dict:
             found["imports"] |= _imports(node)
             found["strings"] |= _strings(node)
     found["roles"] |= {APP_ROLES[n] for n in found["app"] if n in APP_ROLES}
+    found["own"] |= {APP_ROLES[n] for n in found["app"] if n in APP_ROLES}
     return found
 
 
@@ -194,7 +206,7 @@ def tracked(modules: Path) -> set[Path] | None:
 
 def survey(modules: Path) -> list[dict]:
     keep = tracked(modules)
-    found = [p for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and not p.name.startswith(".")]
+    found = [p for p in sorted(modules.iterdir(), key=lambda p: p.name) if (p / "iplot.py").is_file() and not p.name.startswith(".")]
     left = [p.name for p in found if keep is not None and p / "iplot.py" not in keep]
     if left:
         print(f"這些模組不在 git 裡，沒放進地圖（新模組要放的話先 git add）：{'、'.join(left)}", file=sys.stderr)
@@ -223,7 +235,7 @@ def screen(m: dict, mean: dict[str, str], prov: dict[str, list[str]]) -> list[st
     f, app = m["facts"], m["facts"]["app"]
     out = [m["screen"]] if m["screen"] else []
     out += [f"提供 `{r}`：{mean.get(r) or '（沒寫意思）'}" for r in m["provides"]]
-    if "app.page" in f["roles"]:
+    if "app.page" in f["own"]:
         out.append(f"開頁面視窗（`app.page`）：視窗是「{_who(prov.get('app.page', []))}」開的，"
                    f"視窗最上面那一排是「{_who(prov.get('page.top', []))}」畫的（`page.top`），不是這個模組")
     if app & DIALOGS:

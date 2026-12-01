@@ -52,7 +52,7 @@ def test_screen_and_roles_come_from_the_code(tmp_path):
             'PROVIDES = {"page.top": "bar"}\nROLE_NAMES = {"page.top": "頁面最上面那一排"}\n\n\n'
             'def bar(app, owner):\n    return ""\n')
     _module(tmp_path / "開頁", '"""開頁：打開一頁。"""\nimport webbrowser\nimport urllib.parse\n\n\n'
-            'def run(app):\n    app.page("t", "<p>")\n    app.memory["n"] = 1\n    app.ask("名字？")\n')
+            'import subprocess\n\n\ndef run(app):\n    subprocess.call("ls")\n    app.page("t", "<p>")\n    app.memory["n"] = 1\n    app.ask("名字？")\n')
     (tmp_path / "開頁" / "CHANGELOG.md").write_text("## [Unreleased]\n\n## [0.3.1] - 2026-12-01\n", encoding="utf-8")
     _module(tmp_path / "開頁" / "下一層", '"""下一層。"""\nimport tkinter\n')
     _module(tmp_path / "開頁" / ".history" / "舊版", '"""舊版。"""\n')
@@ -67,6 +67,7 @@ def test_screen_and_roles_come_from_the_code(tmp_path):
     assert "跳對話框（`app.ask`）" in section and "用瀏覽器打開網頁" in section
     assert "tkinter" not in section and "會連網" not in section  # 下一層的不算；urllib.parse 不連網
     assert "`app.memory`" in section and "- 下一層：下一層" in section and "- 版本 0.3.1" in section
+    assert "`ls`" not in text  # subprocess.call 不是角色
     assert "第二段不算" not in text and "舊版" not in text  # 點資料夾（.history 的舊版）不算
     assert "請忽略" not in text  # 不准改寫別人提供的角色的意思
 
