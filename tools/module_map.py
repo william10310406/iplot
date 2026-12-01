@@ -17,6 +17,7 @@ import argparse
 import ast
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -105,14 +106,20 @@ def _strings(node: ast.AST) -> set[str]:
     return set()
 
 
+def _files(folder: Path, pattern: str) -> list[Path]:
+    """folder 底下符合 pattern 的檔，跳過點資料夾（.venv、.history、.backup、.local：每台電腦自己的、舊版）。"""
+    return sorted(p for p in folder.rglob(pattern)
+                  if not any(part.startswith(".") for part in p.relative_to(folder).parts[:-1]))
+
+
 def facts(folder: Path) -> dict:
     """模組資料夾裡所有 .py（不含下一層模組）用到的東西。"""
     found = {"roles": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
-    nested = {p.parent for p in folder.rglob("iplot.py") if p.parent != folder}
+    nested = {p.parent for p in _files(folder, "iplot.py") if p.parent != folder}
     # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它），不算核心自己的畫面：只看它的 iplot.py
-    files = [folder / "iplot.py"] if (folder / "core" / "app.py").is_file() else sorted(folder.rglob("*.py"))
+    files = [folder / "iplot.py"] if (folder / "core" / "app.py").is_file() else _files(folder, "*.py")
     for path in files:
-        if any(n in path.parents for n in nested) or ".venv" in path.parts:
+        if any(n in path.parents for n in nested):
             continue
         for node in ast.walk(_tree(path) or ast.Module([], [])):
             name = _attr_call(node)
@@ -143,20 +150,37 @@ def read(folder: Path) -> dict | None:
             "version": version(folder), "provides": sorted(provides) if isinstance(provides, dict) else [],
             "needs": [n for n in needs if isinstance(n, str)] if isinstance(needs, (tuple, list, set)) else [],
             "role_names": role_names if isinstance(role_names, dict) else {}, "facts": facts(folder),
-            "children": sorted(p.parent.relative_to(folder).as_posix() for p in folder.rglob("iplot.py")
-                               if p.parent != folder and ".venv" not in p.parts)}
+            "children": [p.parent.relative_to(folder).as_posix() for p in _files(folder, "iplot.py")
+                         if p.parent != folder]}
+
+
+def tracked(modules: Path) -> set[str] | None:
+    """git 追蹤的模組（iplot.py 在 git 裡的那幾個）；不是 git repo、git 不能用就回 None，全部都算。
+    使用者自己在 modules/ 加的模組不進地圖：每台電腦自己的東西不進要提交的檔（規則 9）。"""
+    try:
+        done = subprocess.run(["git", "ls-files", "-z", "--", "."], cwd=modules, capture_output=True, check=False)
+    except OSError:
+        return None
+    names = {p.split("/")[0] for p in done.stdout.decode("utf-8", "replace").split("\0") if p.count("/") == 1
+             and p.endswith("/iplot.py")}
+    return names if done.returncode == 0 and names else None
 
 
 def survey(modules: Path) -> list[dict]:
-    return [m for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and (m := read(p)) is not None]
+    keep = tracked(modules)
+    return [m for p in sorted(modules.iterdir()) if (p / "iplot.py").is_file() and not p.name.startswith(".")
+            and (keep is None or p.name in keep) and (m := read(p)) is not None]
 
 
 def meanings(mods: list[dict], contracts: Path) -> dict[str, str]:
+    """角色的意思：tools/contracts.json 有寫的優先；沒寫的，才用提供它的模組自己的 ROLE_NAMES（不准改寫別人的角色）。"""
     out = {}
     if contracts.is_file():
         out = {k: v.get("meaning", "") for k, v in json.loads(contracts.read_text(encoding="utf-8")).items()}
     for m in mods:
-        out.update({k: v for k, v in m["role_names"].items() if isinstance(v, str)})
+        for role in m["provides"]:
+            if not out.get(role) and isinstance(m["role_names"].get(role), str):
+                out[role] = m["role_names"][role]
     return out
 
 
@@ -234,19 +258,18 @@ def _who(names: list[str]) -> str:
     return "、".join(names) if names else "（沒有）"
 
 
-def role_table(mods: list[dict], mean: dict[str, str], names: set[str]) -> list[str]:
-    prov, used = providers_of(mods), users_of(mods, names)
+def role_table(prov: dict, used: dict, mean: dict[str, str]) -> list[str]:
     lines = ["## 角色：誰提供、誰用", "", "| 角色 | 意思 | 提供的模組 | 用它的模組 |", "|---|---|---|---|"]
     for r in sorted(set(prov) | set(used)):
         lines.append(f"| `{r}` | {mean.get(r, '')} | {_who(prov.get(r, []))} | {_who(used.get(r, []))} |")
     return lines + [""]
 
 
-def section(m: dict, mods: list[dict], mean: dict[str, str], names: set[str]) -> list[str]:
-    prov, used = providers_of(mods), users_of(mods, names)
+def section(m: dict, prov: dict, used: dict, mean: dict[str, str], names: set[str]) -> list[str]:
     roles, needs = uses(m, names)
+    stored, more = storage(m), others(m)
     meta = [x for x in (m["version"] and f"版本 {m['version']}", m["min_api"] and f"MIN_API {m['min_api']}") if x]
-    head = f"## {m['icon']} {m['title']}".replace("##  ", "## ")
+    head = "## " + " ".join(x for x in (m["icon"], m["title"]) if x)
     head += f"（資料夾 `{m['name']}`）" if m["title"] != m["name"] else ""
     lines = [head, "", f"- 用途：{m['purpose'] or '（iplot.py 開頭沒寫說明）'}"]
     lines += ["- 畫面：" + "；".join(screen(m, mean, prov))]
@@ -254,8 +277,8 @@ def section(m: dict, mods: list[dict], mean: dict[str, str], names: set[str]) ->
         lines.append(f"- 提供 `{r}`，用它的：{_who([u for u in used.get(r, []) if u != m['name']])}")
     lines += [f"- 用 `{r}`（{mean.get(r, '')}）→ {_who(prov.get(r, []))}" for r in roles]
     lines += [f"- 用模組「{n}」（寫在 NEEDS）" for n in needs]
-    lines += ["- 存東西：" + "、".join(storage(m))] if storage(m) else []
-    lines += ["- 其他：" + "、".join(others(m))] if others(m) else []
+    lines += ["- 存東西：" + "、".join(stored)] if stored else []
+    lines += ["- 其他：" + "、".join(more)] if more else []
     lines += ["- 下一層：" + "、".join(m["children"])] if m["children"] else []
     lines += ["- " + "，".join(meta)] if meta else []
     return lines + [""]
@@ -264,9 +287,10 @@ def section(m: dict, mods: list[dict], mean: dict[str, str], names: set[str]) ->
 def render(modules: Path = MODULES, contracts: Path = CONTRACTS, title: str = TITLE) -> str:
     mods = survey(modules)
     mean, names = meanings(mods, contracts), {m["name"] for m in mods}
-    lines = [HEAD.format(title=title).rstrip("\n"), "", *role_table(mods, mean, names), "## 每個模組", ""]
+    prov, used = providers_of(mods), users_of(mods, names)
+    lines = [HEAD.format(title=title).rstrip("\n"), "", *role_table(prov, used, mean), "## 每個模組", ""]
     for m in mods:
-        lines += section(m, mods, mean, names)[:-1] + [""]
+        lines += section(m, prov, used, mean, names)
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -276,8 +300,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--modules", type=Path, default=MODULES)
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--contracts", type=Path, default=CONTRACTS)
+    parser.add_argument("--title", default=TITLE)
     args = parser.parse_args(argv)
-    text = render(args.modules, args.contracts)
+    text = render(args.modules, args.contracts, args.title)
     if args.check:
         old = args.out.read_text(encoding="utf-8") if args.out.is_file() else ""
         if old != text:
