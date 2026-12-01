@@ -207,6 +207,8 @@ def comment(repo: str, number: int, text: str) -> None:
 
 
 def rule_layer_markdown() -> str:
+    if not (ROOT / "tools" / "review_allow.json").is_file():  # 工作坊（iplot-modules）：模組在收件時一個一個審，不全庫掃
+        return "## 審查機器人：規則層\n\n這個 repo 沒有基準，不做全庫掃描；上傳的模組在收件時審。\n"
     return subprocess.run([sys.executable, str(ROOT / "tools" / "review.py"), "--markdown"], cwd=ROOT,
                           capture_output=True, text=True, encoding="utf-8").stdout
 
