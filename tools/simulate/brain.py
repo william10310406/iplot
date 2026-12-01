@@ -2,6 +2,7 @@
 
 - ClaudeBrain：用 Claude 扮演人物（預設 claude-haiku-5-5，便宜、夠用）。人物設定放在 system 並快取，
   每一步只送「現在的畫面＋最近幾步」。回一個 JSON 動作，附一句人物心裡的話（think，之後可當訓練用的意圖文字）。
+- LocalBrain：同一套規則，改問本機的開源模型（API 額度快用完時用，見 loop.py）。
 - RandomBrain：不花錢的亂按，只用來測模擬器本身會不會壞；它產生的資料不拿去訓練。
 """
 
@@ -71,20 +72,11 @@ class ClaudeBrain:
         recent = "\n".join(self.history[-10:]) or "（剛打開 iPLoT）"
         prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{json.dumps(screen, ensure_ascii=False, default=str)}"
         action = None
+        refused = False
         for _ in range(2):
-            r = self.client.messages.create(
-                model=self.model, max_tokens=2000, system=self.system,
-                output_config={"effort": "low"},
-                messages=[{"role": "user", "content": prompt}])
-            u = r.usage
-            self.tokens["calls"] += 1
-            self.tokens["input"] += u.input_tokens
-            self.tokens["output"] += u.output_tokens
-            self.tokens["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
-            self.tokens["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
-            if r.stop_reason == "refusal":
+            text, refused = self._ask(prompt)
+            if refused:
                 break
-            text = "".join(b.text for b in r.content if b.type == "text")
             action = _parse(text)
             if action is not None:
                 break
@@ -92,14 +84,54 @@ class ClaudeBrain:
             self.bad_samples = (getattr(self, "bad_samples", []) + [text[:300]])[-5:]
             prompt += "\n\n（上一次回的不是帶 \"do\" 的 JSON。只回一個 JSON 物件，一定要有 \"do\"；想離開就 {\"do\":\"quit\"}。）"
         if action is None:  # 兩次都只回 think 沒 do：多半是想走了，保留那句 think
-            thought = _think_only(text) if r.stop_reason != "refusal" else None
+            thought = _think_only(text) if not refused else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
                             f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code', 'wish')}, ensure_ascii=False)}")
         return action
 
+    def _ask(self, prompt: str) -> tuple[str, bool]:
+        """問一次，回（文字, 是否拒答）。"""
+        r = self.client.messages.create(
+            model=self.model, max_tokens=2000, system=self.system,
+            output_config={"effort": "low"},
+            messages=[{"role": "user", "content": prompt}])
+        u = r.usage
+        self.tokens["calls"] += 1
+        self.tokens["input"] += u.input_tokens
+        self.tokens["output"] += u.output_tokens
+        self.tokens["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+        self.tokens["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+        return "".join(b.text for b in r.content if b.type == "text"), r.stop_reason == "refusal"
+
     def usage(self) -> dict:
         return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []))
+
+
+class LocalBrain(ClaudeBrain):
+    """API 額度用完時的替身：同一套規則與人物，改問本機（A100 上）的開源模型。
+    對方要提供 OpenAI 相容的 /v1/chat/completions（例如 vLLM：vllm serve Qwen/Qwen2.5-7B-Instruct-AWQ），
+    網址放 SIM_LOCAL_URL，預設 http://127.0.0.1:8000/v1。不花錢，產生的資料 manifest 上看得出模型名。"""
+
+    def __init__(self, model: str):
+        self.model = model
+        self.url = os.environ.get("SIM_LOCAL_URL", "http://127.0.0.1:8000/v1").rstrip("/") + "/chat/completions"
+        self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
+
+    def _ask(self, prompt: str) -> tuple[str, bool]:
+        import urllib.request  # noqa: PLC0415
+
+        system = "\n\n".join(b["text"] for b in self.system)
+        body = {"model": self.model, "max_tokens": 1200, "temperature": 0.8,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310  只連本機
+            out = json.loads(r.read())
+        u = out.get("usage") or {}
+        self.tokens["calls"] += 1
+        self.tokens["input"] += u.get("prompt_tokens", 0)
+        self.tokens["output"] += u.get("completion_tokens", 0)
+        return out["choices"][0]["message"].get("content") or "", False
 
 
 def _parse(text: str):
@@ -161,4 +193,8 @@ class RandomBrain:
 
 
 def make_brain(kind: str, model: str):
-    return ClaudeBrain(model) if kind == "claude" else RandomBrain(int(os.environ.get("SIM_SEED", "0")) or None)
+    if kind == "claude":
+        return ClaudeBrain(model)
+    if kind == "local":
+        return LocalBrain(model)
+    return RandomBrain(int(os.environ.get("SIM_SEED", "0")) or None)

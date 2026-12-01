@@ -489,7 +489,7 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", help="只跑這些人物 id")
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--brain", choices=["claude", "random"], default="claude")
+    ap.add_argument("--brain", choices=["claude", "local", "random"], default="claude")
     ap.add_argument("--model", default=os.environ.get("SIM_MODEL", "claude-haiku-5-5"))
     ap.add_argument("--runs", type=int, default=1, help="每個人物跑幾次；第 r 次做 tasks 裡第 r 件事（輪流）")
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
@@ -524,6 +524,8 @@ def main(argv=None):
         try:
             out = json.loads(line)
         except json.JSONDecodeError:
+            out = {}
+        if "persona" not in out:  # 子程序沒印出結果（當掉或被砍）：記成 failed，附上錯誤輸出
             out = {"persona": p["id"], "task": r, "status": "failed", "stderr": res.stderr[-1500:]}
         print(json.dumps(out, ensure_ascii=False), flush=True)
         return out, part

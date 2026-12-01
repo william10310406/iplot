@@ -39,7 +39,7 @@ def main():
     mods = collections.Counter(e["module"] for e in events if e["kind"] in ("press", "page"))
     report = {
         "人物數": len(summary),
-        "壞掉的 session": [s["persona"] for s in summary if s.get("status") != "done"],
+        "壞掉的 session": [s.get("persona", "?") for s in summary if s.get("status") != "done"],
         "決定步數": len(steps), "事件數": len(events),
         "token": dict(tok), "估計花費_美元": round(cost, 4),
         "每步花費_美元": round(cost / max(len(steps), 1), 6),
