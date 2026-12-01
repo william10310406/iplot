@@ -145,12 +145,6 @@
  },
  {
   "rule": "Q4",
-  "file": "tools/check_copies.py",
-  "what": "bodies: except (OSError, SyntaxError, ValueError) 裡什麼都沒做",
-  "why": "上線時（D188）已經有的舊帳，改掉就刪"
- },
- {
-  "rule": "Q4",
   "file": "tools/check_deps.py",
   "what": "_requires: except (OSError, SyntaxError, ValueError) 裡什麼都沒做",
   "why": "上線時（D188）已經有的舊帳，改掉就刪"

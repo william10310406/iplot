@@ -31,7 +31,8 @@ def bodies() -> dict[str, str]:
     for path in tracked():
         try:
             tree = ast.parse(path.read_text(encoding="utf-8-sig"))
-        except (OSError, SyntaxError, ValueError):
+        except (OSError, SyntaxError, ValueError) as e:
+            print(f"讀不到，這個檔的抄本沒查：{path.relative_to(ROOT).as_posix()}（{type(e).__name__}）", file=sys.stderr)
             continue
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
