@@ -1,0 +1,164 @@
+"""模擬使用者的「大腦」：看畫面，決定下一步。
+
+- ClaudeBrain：用 Claude 扮演人物（預設 claude-haiku-5-5，便宜、夠用）。人物設定放在 system 並快取，
+  每一步只送「現在的畫面＋最近幾步」。回一個 JSON 動作，附一句人物心裡的話（think，之後可當訓練用的意圖文字）。
+- RandomBrain：不花錢的亂按，只用來測模擬器本身會不會壞；它產生的資料不拿去訓練。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+
+RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS 上的小程式：面板上每個按鈕是一個「模組」（資料夾），
+按一下就執行；有子模組的可以進到下一層；每個人都能新增模組、改模組的原始碼（多半請 ChatGPT／Claude 幫忙寫）。
+
+規則：
+- 照你的人物設定行動：你的目的、習慣、電腦熟悉度、耐心。不要表現得像測試程式或機器人。
+- 真人會：先看一看再按、按錯、看不懂就亂試、遇到錯誤會困惑或放棄、做完一件事就離開。不要把每個按鈕都按一遍。
+- 你今天有一件要做的事（人物設定的 today），朝它前進。卡住時照耐心決定：耐心低的碰一次錯就可能走；
+  中的會換一兩種方法再試；高的會想辦法弄好（看說明、改輸入、去回報與討論問）。電腦不熟的人只按看得懂的東西。
+- 你只看得到畫面上的東西（模組名稱、訊息、頁面文字、頁面上能用的功能）。不要假裝知道看不到的事。
+- 每一步只回一個 JSON 物件，不要任何其他文字。一定要有 "think"：用你的口吻寫一句現在在想什麼（繁體中文，20 字內），
+  也一定要有 "do"。想結束就回 {"do":"quit","think":"..."}，不能只回 think。
+- 可有可無的 "wish"：你想做某件事、但畫面上找不到能做的功能時，用一句話寫你想要什麼（例："wish":"想幫模組改名"）。
+  只寫真的找不到的；找得到或沒有想要的就不要寫，不要硬編。
+
+依畫面種類能用的動作：
+panel（主面板）：
+  {"do":"press","module":"<name>"}   按下模組
+  {"do":"enter","module":"<name>"}   進到有子模組的那一層
+  {"do":"back"}                      回上一層
+  {"do":"create","name":"<新模組名>","code":"<可省略：iplot.py 的完整 Python 原始碼，要有 def run(app):>"}
+  {"do":"edit_code","module":"<name>","code":"<改好的完整 iplot.py>"}   自己改模組原始碼（偶爾才做）
+  {"do":"menu","module":"<name>"}    在模組上按右鍵，看選單裡有什麼（例如改名、移到垃圾桶、版本與分支…）
+  {"do":"trash","module":"<name>"}   把模組丟到垃圾桶
+  {"do":"quit"}                      這次用完了，離開
+ask（跳出問句）：{"do":"answer","text":"<你輸入的字>"} 或 {"do":"cancel"}
+confirm（確定/取消）：{"do":"yes"} 或 {"do":"no"}
+menu（右鍵選單）：{"do":"pick","item":"<選單上的字>"} 或 {"do":"cancel"}
+page（模組開的視窗）：{"do":"call","method":"<頁面功能名>","args":[...]} 點頁面上的東西；{"do":"close"} 關掉視窗
+choose_files：{"do":"pick","files":["<路徑>"]}；choose_folder：{"do":"pick","folder":"<路徑>"}；都可以 {"do":"cancel"}
+
+模組的 app 介面（寫 code 時用）：app.log(文字)、app.ask(問句)、app.confirm(問句)、app.open(路徑)、app.module.folder、
+app.memory（dict）、app.page(標題, html, api物件)。只能透過 app，不准 import core。
+要讓別的模組用你的功能：iplot.py 頂層寫 PROVIDES = {"角色名": "函式名"}，函式寫成 def 函式名(app, *args)；
+要用別人提供的功能：頂層寫 NEEDS = ("角色名",)，程式裡 app.call("角色名", 參數...)。角色名自己取，例如 "weather.today"。"""
+
+
+class ClaudeBrain:
+    def __init__(self, model: str):
+        import anthropic  # noqa: PLC0415  random 大腦不需要裝
+
+        # 明確用 SIM_ANTHROPIC_API_KEY 和官方網址：雲端環境的 ANTHROPIC_* 可能指向 Claude Code 自己的代理
+        key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY（或 ANTHROPIC_API_KEY）")
+        base = os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        self.client, self.model = anthropic.Anthropic(api_key=key, base_url=base), model
+        self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
+
+    def start(self, persona: dict) -> None:
+        self.persona, self.history = persona, []
+        self.system = [{"type": "text", "text": RULES},
+                       {"type": "text", "cache_control": {"type": "ephemeral"},
+                        "text": "你的人物設定：\n" + json.dumps({k: v for k, v in persona.items() if k != "files"},
+                                                                ensure_ascii=False, indent=1)}]
+
+    def decide(self, screen: dict) -> dict:
+        recent = "\n".join(self.history[-10:]) or "（剛打開 iPLoT）"
+        prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{json.dumps(screen, ensure_ascii=False, default=str)}"
+        action = None
+        for _ in range(2):
+            r = self.client.messages.create(
+                model=self.model, max_tokens=2000, system=self.system,
+                output_config={"effort": "low"},
+                messages=[{"role": "user", "content": prompt}])
+            u = r.usage
+            self.tokens["calls"] += 1
+            self.tokens["input"] += u.input_tokens
+            self.tokens["output"] += u.output_tokens
+            self.tokens["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+            self.tokens["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+            if r.stop_reason == "refusal":
+                break
+            text = "".join(b.text for b in r.content if b.type == "text")
+            action = _parse(text)
+            if action is not None:
+                break
+            self.tokens["bad_json"] += 1
+            self.bad_samples = (getattr(self, "bad_samples", []) + [text[:300]])[-5:]
+            prompt += "\n\n（上一次回的不是帶 \"do\" 的 JSON。只回一個 JSON 物件，一定要有 \"do\"；想離開就 {\"do\":\"quit\"}。）"
+        if action is None:  # 兩次都只回 think 沒 do：多半是想走了，保留那句 think
+            thought = _think_only(text) if r.stop_reason != "refusal" else None
+            action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
+        self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
+                            f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code', 'wish')}, ensure_ascii=False)}")
+        return action
+
+    def usage(self) -> dict:
+        return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []))
+
+
+def _parse(text: str):
+    """從回覆裡找出第一個帶 "do" 的 JSON 物件（容許 ```json 包起來、前後有字、字串裡有換行）。"""
+    dec = json.JSONDecoder(strict=False)
+    for m in re.finditer(r"\{", text):
+        try:
+            v, _ = dec.raw_decode(text, m.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(v, dict) and isinstance(v.get("do"), str):
+            return v
+    return None
+
+
+def _think_only(text: str):
+    m = re.search(r'"think"\s*:\s*"([^"]*)"', text)
+    return m.group(1) if m else None
+
+
+class RandomBrain:
+    """亂按（測試模擬器用）。"""
+
+    def __init__(self, seed=None):
+        self.rng = random.Random(seed)
+
+    def start(self, persona):
+        self.persona = persona
+
+    def decide(self, screen):
+        r, k = self.rng, screen["kind"]
+        if k == "panel":
+            mods = screen["modules"]
+            x = r.random()
+            if x < 0.05 or not mods:
+                return {"do": "quit", "think": "random"}
+            m = r.choice(mods)
+            if m["has_children"] and x < 0.25:
+                return {"do": "enter", "module": m["name"], "think": "random"}
+            if screen["where"] and x < 0.35:
+                return {"do": "back", "think": "random"}
+            if x < 0.4:
+                return {"do": "create", "name": f"試試{r.randint(1, 99)}", "think": "random",
+                        "code": "def run(app):\n    app.log('嗨')\n"}
+            return {"do": "press", "module": m["name"], "think": "random"}
+        if k == "ask":
+            return {"do": "answer", "text": r.choice(["好", "test", "2026-12-01", ""]), "think": "random"}
+        if k == "confirm":
+            return {"do": r.choice(["yes", "no"]), "think": "random"}
+        if k == "page":
+            if r.random() < 0.25 or not screen["methods"]:
+                return {"do": "close", "think": "random"}
+            name = r.choice(screen["methods"]).split("(")[0]
+            return {"do": "call", "method": name, "args": [], "think": "random"}
+        return {"do": "cancel", "think": "random"}
+
+    def usage(self):
+        return {"model": "random"}
+
+
+def make_brain(kind: str, model: str):
+    return ClaudeBrain(model) if kind == "claude" else RandomBrain(int(os.environ.get("SIM_SEED", "0")) or None)

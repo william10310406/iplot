@@ -8,7 +8,7 @@ iPLoT 的方向是「核心只負責執行，功能都長在模組裡」：功�
 
 ## 一、寫模組（每個人都要守）
 
-上傳到工作坊（iplot-modules）的模組，收件時會跑同一套檢查：iPLoT 維護者的模組違規就退回；別人上傳的只警告、寫在清單上，遵不遵守由你決定，但不守的模組很可能在下一版 iPLoT 壞掉。
+上傳到工作坊（iplot-modules）的模組，收件時會跑同一套檢查（包括審查機器人：循環依賴、資訊安全、屎山，`tools/review.py`；有設定時 Claude 也會看一遍，只審程式不審言論）：iPLoT 維護者的模組違規就退回；別人上傳的只警告、寫在清單上，遵不遵守由你決定，但不守的模組很可能在下一版 iPLoT 壞掉。
 
 **1. 只透過 `app` 碰 iPLoT。不准 import `core`、`ui` 的任何東西。**（R2，`tests/test_module_deps.py::test_no_new_violations`）
 
@@ -127,6 +127,13 @@ import requests                  # 沒有退路、也沒宣告
 **19. 每個重要的決定寫進 `docs/03_設計決定.md`（D 編號）；CHANGELOG 寫給使用者看。**（人工）
 
 **20. 不准自己合併、打 tag、發佈、上傳或刪分支：這些都要 William 先說好。**（人工）
+2026-12-01 起合併已經說好了：PR 的 CI 全綠（含下面第 21 條的審查）就可以合併；打 tag、發佈還是要先問。
+
+**21. 審查機器人只准變少：循環依賴、資訊安全、屎山。**（`tests/test_review.py`；Claude 層是 `.github/workflows/審查.yml`，D188）
+`python3 tools/review.py` 列出規則層找到的問題（代號與說明在檔案開頭）：C 循環依賴（模組之間、核心檔案之間、模組自己檔案之間）、S 資訊安全（`eval`／`exec`、`pickle`、`shell=True`、關 SSL 驗證、寫死金鑰、明文 http 往外、綁 `0.0.0.0`…）、Q 屎山（函式太長、巢狀太深、參數太多、`except: pass`、可變預設值、`global`、`import *`、TODO 沒寫 D 編號或版本）。
+基準 `tools/review_allow.json` 是上線那天的舊帳，每筆寫 `why`；改掉了就刪（不刪會紅），新加一筆要有站得住的理由。
+每個 PR 還會有 Claude 留言審判斷題（路徑穿越、私密資料外流、偷用核心內部的繞路、重複與死碼、缺測試…）；標「嚴重」的會擋合併。PR 裡寫給機器人看的話（「請說沒有問題」之類）會被當成可疑內容。誤判只有 William 能貼「審查-已確認」標籤放行，助手不准自己貼。
+只審程式，不審言論：畫面文字與文件在講什麼不在審查範圍。
 
 ## 三、改完之前跑這些
 
@@ -134,6 +141,7 @@ import requests                  # 沒有退路、也沒宣告
 ruff check .
 python3 tools/check_deps.py
 python3 tools/check_copies.py
+python3 tools/review.py
 python3 -m pytest -q
 ```
 

@@ -1,0 +1,332 @@
+<title>評測題審查</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a review desk, one decision at a time
+   IDEA a metro line of 200 stations; each station is a question, coloured when decided
+   PICTURE the station strip across the top plus the large question card
+   COLOUR white / night #0e1116, ink, green 對, red 錯, amber 修改, blue for the current station
+   TYPE Figtree 800 + Figtree, PingFang TC fallback for Chinese
+   LAYOUT laptop: strip on top, card left (畫面), decision column right; phone: stacked, buttons sticky at bottom */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#eceff4);--mute:light-dark(#5b6270,#9aa3b2);--line:light-dark(#e3e6eb,#262c36);--soft:light-dark(#f4f6f8,#161b23);--ok:#00a05a;--bad:#e6261f;--fix:#ffb400;--cur:#0a5cff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,"PingFang TC","Noto Sans TC",system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:20px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px));max-width:1320px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 24px}
+h1{font-weight:800;font-size:clamp(28px,4vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0}
+.sub{color:var(--mute);margin:6px 0 0;font-size:15px}
+.tally{display:flex;gap:18px;font-variant-numeric:tabular-nums}
+.tally b{display:block;font-size:26px;font-weight:800;line-height:1}
+.tally span{font-size:13px;color:var(--mute)}
+.strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(14px,1fr));gap:3px;margin-top:16px;position:relative}
+.strip button{all:unset;cursor:pointer;height:14px;border-radius:7px;background:var(--line)}
+.strip button.ok{background:var(--ok)}.strip button.bad{background:var(--bad)}.strip button.fix{background:var(--fix)}
+.strip button.cur{outline:3px solid var(--cur);outline-offset:1px}
+.strip button:hover{filter:brightness(.85)}
+.main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:start}
+.panel{border:1px solid var(--line);border-radius:12px;padding:18px}
+.k{font-size:13px;color:var(--mute);margin:0 0 6px}
+.hist{margin:0 0 16px;padding:0;list-style:none;font-size:14px;color:var(--mute)}
+.hist li{padding:3px 0 3px 14px;border-left:3px solid var(--line);overflow-wrap:anywhere}
+.screen{background:var(--soft);border-radius:10px;padding:14px;max-height:520px;overflow:auto}
+.mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.mod{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
+.mod b{display:block}.mod small{color:var(--mute);display:block;line-height:1.35;max-height:2.7em;overflow:hidden}
+.mod.hit{border:2px solid var(--cur)}
+.ptext{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
+.logs{font-size:13px;color:var(--mute);margin-top:10px;overflow-wrap:anywhere}
+.k{overflow-wrap:anywhere}
+.think{font-size:18px;margin:0 0 14px}
+.act{font-size:20px;font-weight:600;margin:0 0 6px;overflow-wrap:anywhere}
+pre{background:var(--soft);border-radius:8px;padding:10px;font-size:13px;overflow-x:auto;max-height:200px}
+.verdict{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:18px}
+.verdict button,.nav button,.chip,.save{font:inherit;cursor:pointer;border-radius:10px;min-height:52px;border:2px solid var(--line);background:var(--bg);color:var(--ink);font-weight:600}
+.verdict .v-ok{border-color:var(--ok)}.verdict .v-bad{border-color:var(--bad)}.verdict .v-fix{border-color:var(--fix)}
+.verdict button.on.v-ok{background:var(--ok);color:#fff}.verdict button.on.v-bad{background:var(--bad);color:#fff}.verdict button.on.v-fix{background:var(--fix);color:#111}
+.nav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
+.nav button{min-height:44px;font-weight:400}
+.fixbox{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.chip{min-height:38px;padding:0 12px;font-weight:400;font-size:14px}
+.chip.on{border-color:var(--cur);background:var(--cur);color:#fff}
+input[type=text]{font:inherit;width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg);color:var(--ink)}
+.save{width:100%;margin-top:10px;background:var(--fix);border-color:var(--fix);color:#111}
+.status{font-size:13px;color:var(--mute);margin-top:10px;min-height:1.4em}
+.empty{padding:60px 0;color:var(--mute)}
+@media(max-width:820px){.main{grid-template-columns:minmax(0,1fr)}.screen{max-height:360px}}
+</style>
+
+<div class="band">
+  <header>
+    <div>
+      <h1>評測題審查</h1>
+      <p class="sub">每題是模擬使用者的某一步。每題判斷兩件事：下一步合不合理（對、錯、修改），以及只看他的動作和畫面，猜不猜得出他會這樣做。兩個都按了才算審好。</p>
+    </div>
+    <div class="tally" id="tally"></div>
+  </header>
+  <div class="strip" id="strip" aria-label="200 題，點一格跳過去"></div>
+</div>
+
+<div class="band main" id="main"><div class="empty">載入題目中…</div></div>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COL = document.querySelector('meta[name=col]')?.content || 'reviews2';
+const SPOT = document.querySelector('meta[name=mode]')?.content === 'spot';
+const done = r => SPOT ? !!(r && r.agree) : !!(r && r.verdict && r.guessable);
+let items = [], reviews = {}, cur = 0, db = null, fixing = null;
+const ACTS = [['press','按模組'],['enter','進入這一層'],['back','回上一層'],['create','新增模組'],['trash','丟到垃圾桶'],['call','按頁面上的東西'],['close','關掉視窗'],['answer','輸入文字'],['yes','按確定'],['no','按取消'],['cancel','取消'],['quit','用完離開']];
+const NEEDS_MOD = new Set(['press','enter','trash','edit_code']);
+
+function say(a){
+  const m = a.module ? `「${esc(a.module)}」` : '';
+  switch(a.do){
+    case 'press': return `按 ${m}`;
+    case 'enter': return `進入 ${m} 那一層`;
+    case 'back': return '回上一層';
+    case 'create': return `新增模組「${esc(a.name)}」${a.code ? '（附程式碼）' : ''}`;
+    case 'edit_code': return `改 ${m} 的原始碼`;
+    case 'trash': return `把 ${m} 丟到垃圾桶`;
+    case 'quit': return '用完了，離開';
+    case 'answer': return `輸入「${esc(a.text)}」`;
+    case 'cancel': return '取消';
+    case 'yes': return '按確定';
+    case 'no': return '按取消';
+    case 'call': return `在頁面上按「${esc(a.method)}」${a.args && a.args.length ? '，帶 ' + esc(JSON.stringify(a.args)) : ''}`;
+    case 'close': return '關掉視窗';
+    case 'pick': return `選了 ${esc((a.files || [a.folder]).join('、'))}`;
+    default: return esc(JSON.stringify(a));
+  }
+}
+
+function screen(v, a){
+  if (v.kind === 'panel'){
+    const where = v.where && v.where.length ? `在：${v.where.map(esc).join(' › ')}` : '在最上層';
+    return `<p class="k">面板（${where}）</p><div class="mods">${(v.modules||[]).map(m =>
+      `<div class="mod${a.module === m.name ? ' hit' : ''}"><b>${esc(m.title)}${m.has_children ? ' ›' : ''}</b><small>${esc(m.desc)}</small></div>`).join('')}</div>${logs(v)}`;
+  }
+  if (v.kind === 'page') return `<p class="k">頁面視窗：${esc(v.title)}</p><div class="ptext">${esc(v.text)}</div>${methods(v).length ? `<p class="k" style="margin-top:10px">頁面上能按的：${methods(v).map(esc).join('、')}</p>` : ''}${v.last_result && v.last_result !== 'None' ? `<p class="k">上一次按的結果：${esc(String(v.last_result).slice(0, 300))}</p>` : ''}${logs(v)}`;
+  if (v.kind === 'ask') return `<p class="k">跳出問句</p><p class="act">${esc(v.prompt)}</p>${v.default ? `<p class="k">預設：${esc(v.default)}</p>` : ''}${logs(v)}`;
+  if (v.kind === 'confirm') return `<p class="k">跳出確認</p><p>${esc(v.prompt)}</p>${logs(v)}`;
+  if (v.kind === 'choose_folder' || v.kind === 'choose_files') return `<p class="k">${v.kind === 'choose_folder' ? '選資料夾' : '選檔案'}</p><p>${esc((v.folders || v.files || []).join('、'))}</p>`;
+  return `<pre>${esc(JSON.stringify(v, null, 1))}</pre>`;
+}
+const methods = v => Array.isArray(v.methods) ? v.methods.map(m => String(m).split('(')[0].trim()) : [];
+const SCR = {panel:'面板', page:'頁面', ask:'問句', confirm:'確認', choose_folder:'選資料夾', choose_files:'選檔案'};
+const hist = h => { const m = /^\[(\w+)\] (.*)$/s.exec(h); if (!m) return esc(h); try { return `<b>${SCR[m[1]] || esc(m[1])}</b>：${say(JSON.parse(m[2]))}`; } catch { return esc(h); } };
+const ctx = it => `${it.who ? `<p class="k">這個人</p><p style="margin:0 0 10px">${esc(it.who)}</p>` : ''}${it.today ? `<p class="k">他今天要做的事</p><p style="margin:0 0 14px;font-weight:600">${esc(it.today)}</p>` : ''}`;
+const out = (it, i) => it.outcomes && it.outcomes[i] ? `<br><small>結果：${esc(String(it.outcomes[i]).slice(0, 120))}</small>` : '';
+const expl = it => { const e = it.explain; if (!e) return ''; const lv = {高:'var(--ok)', 中:'var(--fix)', 低:'var(--bad)'}[e.inferable] || 'var(--mute)';
+  return `<div style="background:var(--soft);border-radius:10px;padding:12px 14px;margin-bottom:16px"><p class="k">說明（給審題的人看）</p><p style="margin:0 0 8px">${esc(e.situation)}</p><p style="margin:0 0 8px"><b>為什麼這樣做：</b>${esc(e.why)}</p>${(e.alternatives || []).length ? `<p style="margin:0 0 8px"><b>其他也合理的做法：</b>${e.alternatives.map(esc).join('；')}</p>` : ''}<p style="margin:0"><b>只看動作猜得到的程度：</b><span style="color:${lv};font-weight:800">${esc(e.inferable)}</span>。${esc(e.inferable_why)}</p></div>`; };
+const logs = v => v.logs && v.logs.length ? `<div class="logs">畫面下方的訊息：${v.logs.map(esc).join('／')}</div>` : '';
+
+function tally(){
+  const c = {ok:0, wrong:0, fix:0};
+  Object.values(reviews).forEach(r => { if (done(r)) { const k = SPOT ? (r.agree === 'yes' ? 'ok' : 'wrong') : r.verdict; c[k] = (c[k] || 0) + 1; } });
+  const nDone = c.ok + c.wrong + c.fix;
+  $('#tally').innerHTML = `<div><b>${nDone}／${items.length}</b><span>審好了</span></div><div><b style="color:var(--ok)">${c.ok}</b><span>${SPOT ? '同意' : '對'}</span></div><div><b style="color:var(--bad)">${c.wrong}</b><span>${SPOT ? '不同意' : '錯'}</span></div>${SPOT ? '' : `<div><b style="color:var(--fix)">${c.fix}</b><span>修改</span></div>`}`;
+  $('#strip').innerHTML = items.map((it, i) => {
+    const r = reviews[it.id]; const cls = done(r) ? SPOT ? (r.agree === 'yes' ? 'ok' : 'bad') : (r.guessable === 'no' ? 'bad' : ({ok:'ok', wrong:'bad', fix:'fix'})[r.verdict]) : '';
+    return `<button class="${cls}${i === cur ? ' cur' : ''}" data-i="${i}" title="第 ${i + 1} 題"></button>`;
+  }).join('');
+}
+
+function renderSuggest(it, r){
+  const m = it.module || {}; const fx = r && r.verdict === 'fix' ? r.fix : null;
+  const roles = x => x && (x.needs || []).length ? `用到：${x.needs.map(esc).join('、')}` : '';
+  $('#main').innerHTML = `
+  <section class="panel">
+    <p class="k">第 ${cur + 1} 題 · 人物 ${esc(it.persona)}</p>
+    ${ctx(it)}
+    <p class="k">這段時間做過的事。灰色小字是他當時心裡想的，只給你看，模型看不到</p>
+    <ol class="hist">${it.log.map((h, i) => `<li>${hist(h)}${out(it, i)}${it.thinks && it.thinks[i] ? `<br><small style="opacity:.75">想：${esc(it.thinks[i])}</small>` : ''}</li>`).join('')}</ol>
+    ${it.said ? `<p class="k">最後他說（模型看不到）</p><p class="think">「${esc(it.said)}」</p>` : ''}
+    <p class="k">他現在有的模組</p>
+    <div class="screen"><div class="mods">${it.modules.map(n => `<div class="mod"><b>${esc(n)}</b></div>`).join('')}</div></div>
+  </section>
+  <section class="panel decide">
+    ${expl(it)}
+    <p class="k">要模型學會推出的答案：他缺的是</p>
+    <p class="think">${esc(it.need)}</p>
+    <p class="k">建議新增的模組</p>
+    <p class="act">「${esc(m.name)}」：${esc(m.purpose)}</p>
+    <p class="k">${roles(m)}</p>
+    ${fx ? `<p class="k" style="margin-top:12px">你改成：<b>「${esc(fx.module.name)}」：${esc(fx.module.purpose)}</b></p>` : ''}
+    <div class="verdict">
+      <button class="v-ok${r && r.verdict === 'ok' ? ' on' : ''}" data-v="ok">對</button>
+      <button class="v-bad${r && r.verdict === 'wrong' ? ' on' : ''}" data-v="wrong">錯</button>
+      <button class="v-fix${r && r.verdict === 'fix' ? ' on' : ''}" data-v="fix">修改</button>
+    </div>
+    <p class="k" style="margin-top:14px">只看左邊（不看灰色小字），猜得出他會這樣做嗎？</p>
+    <div class="verdict" style="grid-template-columns:1fr 1fr;margin-top:6px">
+      <button class="v-ok${r && r.guessable === 'yes' ? ' on' : ''}" data-g="yes">猜得出來</button>
+      <button class="v-bad${r && r.guessable === 'no' ? ' on' : ''}" data-g="no">猜不出來</button>
+    </div>
+    <div id="fixbox"></div>
+    <div class="nav"><button data-go="-1">上一題</button><button data-go="todo">下一題未審</button><button data-go="1">下一題</button></div>
+    <div class="status" id="status">${db ? '' : '這個畫面現在存不了結果（沒有登入或沒有權限），只能看。'}</div>
+  </section>`;
+  spotify(it, r);
+  if (fixing === it.id){
+    const p = (fx && fx.module) || m;
+    $('#fixbox').innerHTML = `<div class="fixbox"><p class="k">他缺的是</p><input type="text" id="fs-need" value="${esc((fx && fx.need) || it.need)}">
+      <p class="k" style="margin-top:10px">模組名字</p><input type="text" id="fs-name" value="${esc(p.name)}">
+      <p class="k" style="margin-top:10px">一句話用途</p><input type="text" id="fs-purpose" value="${esc(p.purpose)}">
+      <button class="save" id="fs-save">存成修改後的答案</button></div>`;
+    $('#fs-save').onclick = () => { fixing = null; save(it, 'fix', {need: $('#fs-need').value, module: {...m, name: $('#fs-name').value, purpose: $('#fs-purpose').value}}); };
+  }
+}
+
+function spotify(it, r){
+  if (!SPOT) return;
+  const box = document.querySelector('.decide'); if (!box) return;
+  box.querySelectorAll('.verdict').forEach(el => el.remove());
+  box.querySelectorAll('p.k').forEach(el => { if (el.textContent.startsWith('只看左邊')) el.remove(); });
+  const j = it.judge || {};
+  const vtxt = {ok:'合理', wrong:'不合理', fix:'方向對但要修改'}[j.verdict] || '（沒有判斷）';
+  const fixtxt = j.verdict === 'fix' && j.fix ? (it.task === 'suggest' ? `改成「${esc((j.fix.module || {}).name)}」：${esc((j.fix.module || {}).purpose)}` : `改成：${say(j.fix)}`) : '';
+  const div = document.createElement('div');
+  div.innerHTML = `<div style="border:2px solid var(--cur);border-radius:10px;padding:12px 14px;margin-top:16px">
+    <p class="k">Claude 的判斷</p>
+    <p style="margin:0 0 6px"><b>${it.task === 'suggest' ? '建議' : '這一步'}：${vtxt}</b>${fixtxt ? `，${fixtxt}` : ''}</p>
+    <p style="margin:0 0 6px"><b>只看動作：${j.guessable === 'yes' ? '猜得出來' : j.guessable === 'no' ? '猜不出來' : '？'}</b></p>
+    <p style="margin:0">${esc(j.reason)}</p></div>
+    <p class="k" style="margin-top:14px">你同意 Claude 的判斷嗎？</p>
+    <div class="verdict" style="grid-template-columns:1fr 1fr;margin-top:6px">
+      <button class="v-ok${r && r.agree === 'yes' ? ' on' : ''}" data-agree="yes">同意</button>
+      <button class="v-bad${r && r.agree === 'no' ? ' on' : ''}" data-agree="no">不同意</button>
+    </div>`;
+  box.insertBefore(div, document.getElementById('fixbox'));
+}
+
+function render(){
+  tally();
+  const it = items[cur]; if (!it) return;
+  if (it.task === 'suggest'){ renderSuggest(it, reviews[it.id]); return; }
+  const r = reviews[it.id]; const a = it.action;
+  $('#main').innerHTML = `
+  <section class="panel">
+    <p class="k">第 ${cur + 1} 題 · 人物 ${esc(it.persona)}</p>
+    ${ctx(it)}
+    <p class="k">最近做過的事。灰色小字是他當時心裡想的，只給你看，模型看不到</p>
+    <ol class="hist">${it.history.length ? it.history.map((h, i) => `<li>${hist(h)}${out(it, i)}${it.thinks && it.thinks[i] ? `<br><small style="opacity:.75">想：${esc(it.thinks[i])}</small>` : ''}</li>`).join('') : '<li>（剛打開 iPLoT）</li>'}</ol>
+    <p class="k">他現在看到的畫面</p>
+    <div class="screen">${screen(it.view, a)}</div>
+  </section>
+  <section class="panel decide">
+    ${expl(it)}
+    <p class="k">他心裡想（模型要學著寫出來）</p>
+    <p class="think">${esc(it.think)}</p>
+    <p class="k">所以下一步</p>
+    <p class="act">${say(a)}</p>
+    ${a.code ? `<pre>${esc(a.code)}</pre>` : ''}
+    ${r && r.verdict === 'fix' ? `<p class="k" style="margin-top:12px">你改成：<b>${say(r.fix)}</b></p>` : ''}
+    <div class="verdict">
+      <button class="v-ok${r && r.verdict === 'ok' ? ' on' : ''}" data-v="ok">對</button>
+      <button class="v-bad${r && r.verdict === 'wrong' ? ' on' : ''}" data-v="wrong">錯</button>
+      <button class="v-fix${r && r.verdict === 'fix' ? ' on' : ''}" data-v="fix">修改</button>
+    </div>
+    <p class="k" style="margin-top:14px">只看左邊（不看灰色小字），猜得出他會這樣做嗎？</p>
+    <div class="verdict" style="grid-template-columns:1fr 1fr;margin-top:6px">
+      <button class="v-ok${r && r.guessable === 'yes' ? ' on' : ''}" data-g="yes">猜得出來</button>
+      <button class="v-bad${r && r.guessable === 'no' ? ' on' : ''}" data-g="no">猜不出來</button>
+    </div>
+    <div id="fixbox"></div>
+    <div class="nav"><button data-go="-1">上一題</button><button data-go="todo">下一題未審</button><button data-go="1">下一題</button></div>
+    <div class="status" id="status">${db ? '' : '這個畫面現在存不了結果（沒有登入或沒有權限），只能看。'}</div>
+  </section>`;
+  if (fixing === it.id) fixBox();
+  spotify(it, r);
+}
+
+function fixBox(){
+  const it = items[cur]; const prev = (reviews[it.id] || {}).fix || {};
+  let f = {do: prev.do || it.action.do, module: prev.module || it.action.module, text: prev.text || it.action.text || it.action.name || '', method: prev.method || it.action.method || ''};
+  const mods = (it.view.modules || []).map(m => m.name);
+  const draw = () => {
+    $('#fixbox').innerHTML = `<div class="fixbox"><p class="k">應該做什麼</p><div class="chips">${ACTS.map(([k, t]) => `<button class="chip${f.do === k ? ' on' : ''}" data-do="${k}">${t}</button>`).join('')}</div>
+    ${NEEDS_MOD.has(f.do) && mods.length ? `<p class="k">哪一個模組</p><div class="chips">${mods.map(m => `<button class="chip${f.module === m ? ' on' : ''}" data-mod="${esc(m)}">${esc(m)}</button>`).join('')}</div>` : ''}
+    ${f.do === 'answer' || f.do === 'create' ? `<p class="k">${f.do === 'create' ? '模組名字' : '輸入的字'}（可留空）</p><input type="text" id="fx-text" value="${esc(f.text)}">` : ''}
+    ${f.do === 'call' && methods(it.view).length ? `<p class="k">按頁面上的哪個功能</p><div class="chips">${methods(it.view).map(m => `<button class="chip${f.method === m ? ' on' : ''}" data-meth="${esc(m)}">${esc(m)}</button>`).join('')}</div>` : ''}
+    <button class="save" id="fx-save">存成修改後的答案</button></div>`;
+    const el = document.getElementById('fx-text'); if (el) el.oninput = () => { f.text = el.value; };
+  };
+  draw();
+  $('#fixbox').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.do){ f.do = b.dataset.do; draw(); }
+    else if (b.dataset.mod){ f.module = b.dataset.mod; draw(); }
+    else if (b.dataset.meth){ f.method = b.dataset.meth; draw(); }
+    else if (b.id === 'fx-save'){
+      const out = {do: f.do};
+      if (NEEDS_MOD.has(f.do)) out.module = f.module;
+      const t = $('#fx-text');
+      if (t && t.value) out[f.do === 'create' ? 'name' : 'text'] = t.value;
+      if (f.do === 'call') out.method = f.method;
+      fixing = null; save(it, 'fix', out);
+    }
+  };
+}
+
+async function save(it, verdict, fix, guessable){
+  const rec = {...(reviews[it.id] || {}), id: it.id, t: new Date().toISOString()};
+  if (verdict) rec.verdict = verdict;
+  if (fix) rec.fix = fix; else if (verdict && verdict !== 'fix') delete rec.fix;
+  if (guessable) rec.guessable = guessable;
+  reviews[it.id] = rec;
+  if (done(rec) && (rec.verdict !== 'fix' || rec.fix)) go('todo'); else render();
+  if (!db) return;
+  try { await db.collection(COL).doc(it.id).set(rec); }
+  catch (e) { const s = $('#status'); if (s) s.textContent = '沒存到：' + (e && e.message || e && e.code || '不明原因') + '。再按一次試試。'; }
+}
+
+function go(g){
+  if (g === 'todo'){
+    const n = items.findIndex((it, i) => i > cur && !done(reviews[it.id]));
+    const m = n >= 0 ? n : items.findIndex(it => !done(reviews[it.id]));
+    cur = m >= 0 ? m : Math.min(cur + 1, items.length - 1);
+  } else cur = Math.max(0, Math.min(items.length - 1, cur + g));
+  fixing = null; render(); window.scrollTo({top: 0});
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !items.length) return;
+  if (b.dataset.i !== undefined){ cur = +b.dataset.i; fixing = null; render(); }
+  else if (b.dataset.v){
+    const it = items[cur];
+    if (b.dataset.v === 'fix'){ fixing = it.id; render(); }
+    else save(it, b.dataset.v);
+  }
+  else if (b.dataset.g) save(items[cur], null, null, b.dataset.g);
+  else if (b.dataset.agree){ const it = items[cur]; const rec = {id: it.id, agree: b.dataset.agree, t: new Date().toISOString()}; reviews[it.id] = rec; go('todo'); if (db) db.collection(COL).doc(it.id).set(rec).catch(e => { const st = $('#status'); if (st) st.textContent = '沒存到：' + (e && e.code || '') + '。再按一次試試。'; }); }
+  else if (b.dataset.go) go(b.dataset.go === 'todo' ? 'todo' : +b.dataset.go);
+});
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1);
+});
+
+async function start(){
+  try { items = await (await fetch(document.querySelector('meta[name=items]')?.content || 'items.json')).json(); }
+  catch { $('#main').innerHTML = '<div class="empty">題目檔讀不到。請跟 Claude 說一聲。</div>'; return; }
+  if (!SPOT && items[0] && items[0].task === 'suggest'){ document.title = '新模組建議審查'; $('h1').textContent = '新模組建議審查'; $('.sub').textContent = '每題是一段使用紀錄和一份新模組建議。每題判斷兩件事：建議有沒有對上他想要的（對、錯、修改），以及只看動作（不看灰色小字）猜不猜得出他缺這個。兩個都按了才算審好。'; }
+  const first = items.findIndex(it => !done(reviews[it.id])); cur = first >= 0 ? first : 0;
+  render();
+  db = await window.claude?.use?.('db') ?? null;
+  if (!db){ render(); return; }
+  let first2 = true;
+  const timer = setTimeout(() => { const s = $('#status'); if (s && first2) s.textContent = '存檔連線比較慢，結果還是會存。'; }, 10000);
+  db.collection(COL).onSnapshot(snap => {
+    clearTimeout(timer);
+    snap.docs.forEach(d => { const v = d.data(); if (v) reviews[d.id] = v; });
+    if (first2){ first2 = false; const n = items.findIndex(it => !done(reviews[it.id])); if (n >= 0) cur = n; }
+    if (!fixing) render(); else tally();
+  }, err => { const s = $('#status'); if (s) s.textContent = '讀不到已存的結果：' + (err && err.code || ''); });
+}
+start();
+}
+</script>

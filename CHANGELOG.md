@@ -6,6 +6,9 @@
 
 Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說明，問要不要自動安裝。
 
+### 給寫模組的人
+- 審查機器人：每個 PR 與上傳到工作坊的模組都會被檢查循環依賴、資訊安全與難維護的寫法（屎山），Claude 另外留言審規則抓不到的部分；只審程式，不審文字內容。別人上傳的模組只警告、不擋（AGENTS.md 第 21 條，D188）。
+
 ### 變更
 - `iPLoT.bat` 改寫。舊的只看「`where py` 找得到就 `py -3`，不然 `python`」：在沒裝過 Python 的 Windows 11 上，`python` 會跑到 WindowsApps 裡的 Microsoft Store 捷徑，什麼都沒印就結束，視窗閃一下就關。
 - 新的依序試 `py -3`、PATH 上的 `python`（WindowsApps 裡的一律跳過）、`%LOCALAPPDATA%\Programs\Python\Python3*\python.exe`（取版本最高的）。標準是「能執行，並印出版本 ≥ 3.10」。
