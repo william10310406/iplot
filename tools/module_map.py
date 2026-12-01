@@ -130,11 +130,10 @@ def facts(folder: Path, keep: set[Path] | None = None) -> dict:
     """模組資料夾裡所有 .py（不含下一層模組）用到的東西。"""
     found = {"roles": set(), "app": set(), "imports": set(), "strings": set(), "popen": False}
     nested = {p.parent for p in _files(folder, "iplot.py", keep) if p.parent != folder}
-    # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它），不算核心自己的畫面：只看它的 iplot.py。
+    # 核心的 core/、ui/ 是替每個模組做事的（app.page、app.edit 都經過它）：用到的角色照算，畫面、存東西只看它的 iplot.py。
     # 認名字「核心」（工作坊保留、誰都不能上傳這個名字），不只認目錄結構：別的模組放一個 core/app.py 也藏不住自己做的事
     kernel = folder.name == "核心" and (folder / "core" / "app.py").is_file()
-    files = [folder / "iplot.py"] if kernel else _files(folder, "*.py", keep)
-    for path in files:
+    for path in _files(folder, "*.py", keep):
         if any(n in path.parents for n in nested):
             continue
         for node in ast.walk(_tree(path) or ast.Module([], [])):
@@ -143,6 +142,8 @@ def facts(folder: Path, keep: set[Path] | None = None) -> dict:
                 found["roles"].add(clean(_first_str(node), 80))
             elif name == "action" and _first_str(node):
                 found["roles"].add("os." + clean(_first_str(node), 80))
+            if kernel and path != folder / "iplot.py":
+                continue
             if name and isinstance(node.func.value, ast.Name) and node.func.value.id == "app":
                 found["app"].add(name)
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "app":
@@ -157,6 +158,7 @@ def facts(folder: Path, keep: set[Path] | None = None) -> dict:
 def read(folder: Path, keep: set[Path] | None = None) -> dict | None:
     tree = _tree(folder / "iplot.py")
     if tree is None:
+        print(f"讀不懂 {folder.name}/iplot.py（語法錯誤或打不開），沒放進地圖", file=sys.stderr)
         return None
     provides = _literal(tree, "PROVIDES")
     needs = _literal(tree, "NEEDS")

@@ -20,7 +20,9 @@ def test_the_map_is_up_to_date():
 def test_every_bundled_module_says_what_it_is_for():
     hashes = ROOT / "modules" / "核心" / "core" / "bundled_hashes.json"
     bundled = {k for k in json.loads(hashes.read_text(encoding="utf-8")) if not k.startswith(".")}
-    missing = [m["name"] for m in module_map.survey(module_map.MODULES) if m["name"] in bundled and not m["purpose"]]
+    mods = module_map.survey(module_map.MODULES)
+    assert bundled <= {m["name"] for m in mods}, "有隨附模組沒上地圖（iplot.py 讀不懂？）"
+    missing = [m["name"] for m in mods if m["name"] in bundled and not m["purpose"]]
     assert missing == [], f"這些隨附模組的 iplot.py 開頭沒寫說明（地圖的「用途」就是它）：{missing}"
 
 
