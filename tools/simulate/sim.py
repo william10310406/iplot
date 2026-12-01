@@ -138,7 +138,8 @@ class SimView:
         self.left -= 1
         t0 = time.time()
         action = self.brain.decide(screen)
-        self.rec.step(screen=screen["kind"], title=screen.get("title"), think=action.get("think"),
+        # view：人物這一步看到的完整畫面。訓練「看到這個畫面 → 下一步做什麼」要用（to_train.py）
+        self.rec.step(screen=screen["kind"], title=screen.get("title"), view=screen, think=action.get("think"),
                       action={k: v for k, v in action.items() if k != "think"},
                       brain_ms=int((time.time() - t0) * 1000), after_event=self.last_event)
         if action.get("do") == "quit":
