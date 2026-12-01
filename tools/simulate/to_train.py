@@ -67,6 +67,15 @@ def usable(r: dict) -> str | None:
     return None
 
 
+def outcome(before: dict | None, after: dict) -> str:
+    """從下一個畫面看出上一步的結果：頁面回的東西，或面板下方多出來的訊息。"""
+    if after.get("kind") == "page" and after.get("last_result") not in (None, "None", ""):
+        return str(after["last_result"])[:80]
+    old = list((before or {}).get("logs") or [])
+    new = [x for x in (after.get("logs") or []) if x not in old]
+    return str(new[-1])[:80] if new else ""
+
+
 def build(steps: list[dict], labels: dict | None = None, task: str = "both") -> tuple[list[dict], dict]:
     by_run: dict[str, list[dict]] = {}
     for r in steps:
@@ -75,7 +84,13 @@ def build(steps: list[dict], labels: dict | None = None, task: str = "both") -> 
     for run, rs in by_run.items():
         rs.sort(key=lambda r: r["t"])
         history: list[str] = []
+        prev_view = None
         for r in rs:
+            if history and r.get("view"):  # 上一步做完發生什麼（成功的訊息、頁面回的錯），補在那一步後面
+                got = outcome(prev_view, r["view"])
+                if got:
+                    history[-1] += f" → {got}"
+            prev_view = r.get("view") or prev_view
             why = usable(r)
             if why is None:
                 view = json.dumps(r["view"], ensure_ascii=False, default=str)[:MAX_VIEW_CHARS]
