@@ -11,7 +11,7 @@ CI 全綠只代表現有的測試都過；把測試刪掉、跳過、放寬，CI
 - T3 一個測試檔裡的 skip／xfail 變多（pytest.mark.skip、pytest.mark.xfail、pytest.skip(…)、pytest.xfail(…)、
   unittest.skip…）。skipif 不在這裡算（各作業系統本來就有），交給 Claude 層判斷是不是拿來躲失敗。
 - T4 留著的測試函式裡，斷言變少（assert、pytest.raises、pytest.warns、pytest.approx 都算一個）。
-- T5 放寬檢查：基準或白名單多了筆數（tools/review_allow.json、tools/deps_allow.json、tools/copies.json）、
+- T5 放寬檢查：基準或白名單多了筆數或整個檔刪了（tools/review_allow.json、tools/deps_allow.json、tools/copies.json）、
   覆蓋率基準降低（tools/coverage-baseline.json）、pyproject.toml 的 ruff 少選了規則或多忽略了規則、
   CI 設定（.github/workflows/）少了 run: 步驟。
 
@@ -56,11 +56,8 @@ def _now(path: str) -> str | None:
 
 def changed(base: str) -> list[tuple[str, str]]:
     """（狀態, 路徑）：A 新增、M 改、D 刪；改名拆成 D 舊 ＋ A 新，T2 再用本體比對認出來。"""
-    out = []
-    for line in _git("diff", "--name-status", "--no-renames", f"{base}...HEAD").splitlines():
-        status, _, path = line.partition("\t")
-        out.append((status[:1], path))
-    return out
+    parts = _git("diff", "--name-status", "--no-renames", "-z", f"{base}...HEAD").split("\0")
+    return [(status[:1], path) for status, path in zip(parts[0::2], parts[1::2], strict=False) if status]  # -z：中文路徑不加引號
 
 
 def tests_in(text: str | None) -> dict[str, ast.FunctionDef]:
@@ -130,6 +127,28 @@ def _runs(text: str | None) -> int:
     return len(re.findall(r"^\s*-?\s*run:", text or "", re.M))
 
 
+def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, str, str]]:
+    """T5：這個檔的改動有沒有放寬檢查。"""
+    out = []
+    if path in COUNTED | {"tools/coverage-baseline.json"} and old is not None and new is None:
+        out.append(("T5", path, "整個檔刪了"))
+    elif path in COUNTED and _json_len(new) > _json_len(old):
+        out.append(("T5", path, f"從 {_json_len(old)} 筆變成 {_json_len(new)} 筆"))
+    elif path == "tools/coverage-baseline.json":
+        a, b = _coverage(old), _coverage(new)
+        if a is not None and b is not None and b < a:
+            out.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
+    elif path == "pyproject.toml":
+        (sel_a, ign_a), (sel_b, ign_b) = _ruff(old), _ruff(new)
+        if sel_a - sel_b:
+            out.append(("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b))))
+        if ign_b - ign_a:
+            out.append(("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a))))
+    elif path.startswith(".github/workflows/") and _runs(new) < _runs(old):
+        out.append(("T5", path, f"run: 步驟從 {_runs(old)} 個變成 {_runs(new)} 個"))
+    return out
+
+
 def findings(base: str) -> list[tuple[str, str, str]]:
     files = changed(base)
     found = []
@@ -155,22 +174,7 @@ def findings(base: str) -> list[tuple[str, str, str]]:
             found.append(("T1", path, f"整個檔刪了（{len(gone)} 個測試沒有搬到別處）"))
         elif path not in deleted:
             found += [("T2", path, name) for name in gone]
-    for _status, path in files:
-        old, new = _show(base, path), _now(path)
-        if path in COUNTED and _json_len(new) > _json_len(old):
-            found.append(("T5", path, f"從 {_json_len(old)} 筆變成 {_json_len(new)} 筆"))
-        elif path == "tools/coverage-baseline.json":
-            a, b = _coverage(old), _coverage(new)
-            if a is not None and b is not None and b < a:
-                found.append(("T5", path, f"覆蓋率基準從 {a} 降到 {b}"))
-        elif path == "pyproject.toml":
-            (sel_a, ign_a), (sel_b, ign_b) = _ruff(old), _ruff(new)
-            if sel_a - sel_b:
-                found.append(("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b))))
-            if ign_b - ign_a:
-                found.append(("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a))))
-        elif path.startswith(".github/workflows/") and _runs(new) < _runs(old):
-            found.append(("T5", path, f"run: 步驟從 {_runs(old)} 個變成 {_runs(new)} 個"))
+    found += [f for _status, path in files for f in _loosened(path, _show(base, path), _now(path))]
     return sorted(set(found))
 
 

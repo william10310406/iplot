@@ -118,7 +118,7 @@ def pack(chunks: list[tuple[str, str]], limit: int = MAX_CHARS) -> tuple[str, li
 
 def diff_chunks(base: str) -> list[tuple[str, str]]:
     """PR 的 diff，一個檔一份。"""
-    names = [n for n in _run("git", "diff", "--name-only", f"{base}...HEAD").splitlines() if n]
+    names = [n for n in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0") if n]  # -z：中文路徑不加引號
     return [(n, _run("git", "diff", f"{base}...HEAD", "--", n)) for n in names]
 
 
@@ -206,11 +206,24 @@ def comment(repo: str, number: int, text: str) -> None:
     _github("POST", f"/repos/{repo}/issues/{number}/comments", {"body": text})
 
 
-def rule_layer_markdown() -> str:
-    if not (ROOT / "tools" / "review_allow.json").is_file():  # 工作坊（iplot-modules）：模組在收件時一個一個審，不全庫掃
-        return "## 審查機器人：規則層\n\n這個 repo 沒有基準，不做全庫掃描；上傳的模組在收件時審。\n"
-    return subprocess.run([sys.executable, str(ROOT / "tools" / "review.py"), "--markdown"], cwd=ROOT,
-                          capture_output=True, text=True, encoding="utf-8").stdout
+def rule_layer_markdown(base: str) -> str:
+    """iPLoT：全庫掃，跟基準比。工作坊（workflow 設 IPLOT_REVIEW_SCOPE=modules）：沒有基準，只審這個 PR 動到的模組。"""
+    if os.environ.get("IPLOT_REVIEW_SCOPE") != "modules":
+        return subprocess.run([sys.executable, str(ROOT / "tools" / "review.py"), "--markdown"], cwd=ROOT,
+                              capture_output=True, text=True, encoding="utf-8").stdout
+    import review  # 同一個 tools/ 資料夾
+
+    names = sorted({p.split("/")[1] for p in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0")
+                    if p.startswith("modules/") and p.count("/") >= 2})
+    found = [f for n in names if (ROOT / "modules" / n).is_dir()
+             for f in review.review_folder(ROOT / "modules" / n, ROOT / "modules")]
+    lines = ["## 審查機器人：規則層", ""]
+    if not found:
+        return "\n".join(lines + [f"這個 PR 動到的模組（{len(names)} 個）沒有找到問題。"]) + "\n"
+    lines += [f"這個 PR 動到的模組有 {len(found)} 個問題（工作坊沒有基準，每一個都要改，或請 William 確認）：", "",
+              "| 規則 | 檔案 | 哪裡 |", "|---|---|---|"]
+    lines += [f"| {r} {review.TITLES[r]} | `{f}` | {w.replace('|', '¦')} |" for r, f, w in found]
+    return "\n".join(lines) + "\n"
 
 
 def main_pr() -> int:
@@ -223,7 +236,7 @@ def main_pr() -> int:
     import review_tests  # 同一個 tools/ 資料夾
 
     guarded = review_tests.findings(pr["base"]["sha"])
-    rules = rule_layer_markdown() + "\n" + review_tests.markdown(guarded)
+    rules = rule_layer_markdown(pr["base"]["sha"]) + "\n" + review_tests.markdown(guarded)
     content, skipped = pack(diff_chunks(pr["base"]["sha"]))
     result, note = None, ""
     if not os.environ.get("ANTHROPIC_API_KEY"):

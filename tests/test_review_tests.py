@@ -109,3 +109,20 @@ def test_markdown_says_who_can_override():
     text = rt.markdown([("T2", "tests/test_a.py", "test_x")])
     assert "審查-已確認" in text and "William" in text and "`tests/test_a.py`" in text
     assert "沒有刪測試" in rt.markdown([])
+
+
+def test_chinese_paths_are_checked(repo):
+    """git 預設把中文路徑加引號輸出（core.quotePath）；工作坊的模組和 workflow 幾乎都是中文路徑，要照樣審得到。"""
+    write(repo, {"modules/行事曆/tests/test_cal.py": GOOD, ".github/workflows/測試.yml": "steps:\n  - run: a\n  - run: b\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "chinese")
+    git(repo, "tag", "-f", "base")
+    found = after(repo, {"modules/行事曆/tests/test_cal.py": GOOD.split("\n\n\ndef test_sub")[0] + "\n",
+                         ".github/workflows/測試.yml": "steps:\n  - run: a\n"})
+    assert found == {("T2", "test_sub"), ("T5", "run: 步驟從 2 個變成 1 個")}
+
+
+def test_t5_deleting_a_baseline_is_loosening(repo):
+    found = after(repo, delete=["tools/review_allow.json", "tools/coverage-baseline.json"])
+    assert found == {("T5", "整個檔刪了")}
+    assert len(rt.findings("base")) == 2
