@@ -228,15 +228,23 @@ def main_pr() -> int:
     return 0
 
 
+def review_upload(folder: Path, rule_layer: str) -> tuple[dict | None, list[str]]:
+    """工作坊收件用：審一個上傳的模組。沒金鑰、沒內容回 (None, [])；叫 Claude 失敗不擋收件，回一個說明失敗的結果。"""
+    content, skipped = pack(folder_chunks(folder))
+    if not os.environ.get("ANTHROPIC_API_KEY") or not content:
+        return None, skipped
+    try:
+        return ask_claude(f"上傳到工作坊的模組「{folder.name}」的全部檔案", content, rule_layer), skipped
+    except Exception as e:  # noqa: BLE001  網路、額度、SDK 的任何錯都不該讓收件失敗；寫進結果讓人看到
+        return {"summary": f"Claude 審查失敗，這次沒有結果：{type(e).__name__}: {e}", "findings": []}, skipped
+
+
 def main_folder(folder: Path) -> int:
     from review import markdown, review_folder  # 同一個 tools/ 資料夾
 
     found = review_folder(folder)
     rules = markdown(found, set(found), [])
-    content, skipped = pack(folder_chunks(folder))
-    result = None
-    if os.environ.get("ANTHROPIC_API_KEY") and content:
-        result = ask_claude(f"上傳到工作坊的模組「{folder.name}」的全部檔案", content, rules)
+    result, skipped = review_upload(folder, rules)
     print(render(result, rules, skipped, "" if result else "沒有設定 `ANTHROPIC_API_KEY`，Claude 審查這次跳過。"), end="")
     return 1 if blocking(result) or found else 0
 
