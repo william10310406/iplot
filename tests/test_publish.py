@@ -559,3 +559,33 @@ def test_real_gitattributes_keeps_the_ignored_paths_out_of_the_core_zip(publish,
     for kept in ["docs/02_重構設計.md", "docs/03_設計決定.md", "docs/05_使用紀錄.md", "modules/整理桌面/iplot.py",
                  "main.py", "CHANGELOG.md"]:
         assert kept in names, kept
+
+
+def test_index_html_lists_every_older_core_left_in_out(publish, repo):
+    """D179：--out 裡留著的舊版核心包，每一版都列出來（新的在前），附指令集版本與 sha256；這一版自己不重複列。"""
+    import hashlib
+    import zipfile
+
+    out = repo / "交付" / "發佈"
+    out.mkdir(parents=True)
+    for version, api in (("0.8.0", 5), ("1.0.0", 7), ("1.10.0", 9)):
+        with zipfile.ZipFile(out / f"iPLoT-v{version}.zip", "w") as z:
+            z.writestr("core/app.py", f"class App:\n    api_version: int = {api}\n")
+    (out / "iPLoT-v壞掉.zip").write_bytes(b"x")
+    assert publish.main(["--version", "9.9.9", "--base-url", "https://example.invalid/x", "--modules", "整理桌面"],
+                        root=repo) == 0
+    page = (out / "index.html").read_text(encoding="utf-8")
+    tags = parsed(page)
+    text = "".join(tags.text)
+    links = [a["href"] for tag, a in tags.opened if tag == "a"]
+    assert "舊版的 iPLoT" in text and links.count("https://example.invalid/x/iPLoT-v9.9.9.zip") == 1
+    old = [link for link in links if link.startswith("https://example.invalid/x/iPLoT-v") and "9.9.9" not in link]
+    assert old == ["https://example.invalid/x/iPLoT-v1.10.0.zip", "https://example.invalid/x/iPLoT-v1.0.0.zip"]  # 1.0 以前不列
+    assert "指令集第 9 版" in text and "指令集第 7 版" in text and "壞掉" not in text and "0.8.0" not in text
+    assert hashlib.sha256((out / "iPLoT-v1.0.0.zip").read_bytes()).hexdigest() in text
+
+
+def test_index_html_has_no_older_section_when_there_is_none(publish, repo):
+    assert publish.main(["--version", "9.9.9", "--base-url", "https://example.invalid/x", "--modules", "整理桌面"],
+                        root=repo) == 0
+    assert "舊版的 iPLoT" not in (repo / "交付" / "發佈" / "index.html").read_text(encoding="utf-8")

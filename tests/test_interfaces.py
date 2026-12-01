@@ -46,7 +46,7 @@ def test_version_and_api_version():
     (Core.each, [("self", EMPTY), ("role", EMPTY), ("args", EMPTY)]),
     (Core.run_role, [("self", EMPTY), ("info", EMPTY), ("role", EMPTY), ("args", ())]),
     (load_config, [("path", EMPTY)]),
-    (scan.module_info, [("folder", EMPTY), ("root", EMPTY), ("level", EMPTY)]),
+    (scan.module_info, [("folder", EMPTY), ("root", EMPTY), ("level", EMPTY), ("entries", None)]),
     (scan.find_modules, [("roots", EMPTY)]),
     (scan.find_children, [("folder", EMPTY), ("root", EMPTY)]),
     (scan.roots_from_config, [("home", EMPTY), ("roots", EMPTY)]),
