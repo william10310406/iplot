@@ -19,6 +19,7 @@ T: dict[str, str] = {
     "module_exit": "模組以 exit({code}) 結束",
     "worker_died": "模組的程序意外結束（代碼 {code}）。細節在 logs/worker.log；再按一次試試，還是這樣請按「回報這個問題」",
     "worker_failed": "開不了跑模組的程序：{message}。請重新啟動 iPLoT 再試",
+    "events_failed": "使用紀錄寫不進 iPLoT 資料夾的 .local/events/：{message}。模組照常能用，這次開著期間的紀錄不會留下",
     "memory_not_json": "「{name}」的 app.memory 裡有不是文字、數字、清單、字典的東西，這次沒有存，回到上一次存的。請只放這幾種",
     "memory_failed": "「{name}」的 app.memory 存不進它的 .local/memory.json：{message}。這次的變動在 iPLoT 關掉後會不見",
     "not_passable": "{title} 的回傳值傳不回 iPLoT（{kind} 不能在程序之間傳）。請改成回傳文字、數字、清單或字典",

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import history, memory, runner, scan
+from . import events, history, memory, runner, scan
 from .app import App
 from .create import AlreadyExists, BadName, new_module
 from .errors import describe, from_exception, reason
@@ -76,6 +76,7 @@ class Core:
         self.home, self.config, self.view, self.safe = home, config, view, safe
         self.separate, self.remote = separate, remote
         self.memories = memory.Memories(memory.read, fresh=True)  # app.memory：各模組 .local/memory.json（D180）
+        self.events: list[dict] = []  # 工作程序裡記的事件，結束時交回主程序寫（D181）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -105,9 +106,9 @@ class Core:
         return tuple(scan.find_children(info.folder, info.root))
 
     def press(self, info: ModuleInfo, handler: str = "run", args: tuple = (),
-              quiet: bool = False) -> Result:
+              quiet: bool = False, role: str | None = None) -> Result:
         """執行模組：先存快照再交給 runner，結果寫進訊息區；執行中收到的重掃延到結束才做。
-        quiet 只省掉「完成」那一行，快照、輸出、錯誤照舊。
+        quiet 只省掉「完成」那一行，快照、輸出、錯誤照舊。role：因為哪個角色被叫的（記進事件，D181）。
         模組資料夾裡有空檔案 .unconfirmed（裝它進來的模組放的，例如工作坊）時先問一次：取消就不執行，確定就拿掉標記（D59）。核心不管是誰放的。"""
         if info.min_api > App.api_version:  # 要的指令集比這個核心新：不跑，說要更新（D161）
             message = T["needs_api"].format(title=info.title, need=info.min_api, have=App.api_version)
@@ -120,6 +121,7 @@ class Core:
             return Result(False, None, 0.0, "")
         with contextlib.suppress(OSError):  # 拿不掉（唯讀）：照常執行，只是下次還會再問
             marker.unlink(missing_ok=True)
+        caller = self.running[-1] if self.running and not self.separate else None  # 主程序裡好幾個同時在跑：猜不準就不記
         self.running.append(info)
         try:
             try:
@@ -133,6 +135,7 @@ class Core:
                 result = runner.run_module(info, App(self, info), handler, args)
                 if self.remote is None:  # 工作程序裡不寫：變了的交回主程序寫
                     self.keep(*self.memories.changed())
+            self.note([events.record(info, handler, role, caller, args, result)])
             for line in result.output.splitlines():
                 self.view.log(line)
             if result.error:
@@ -155,6 +158,18 @@ class Core:
                 memory.write(folder, text)
             except OSError as exc:
                 self.view.log(T["memory_failed"].format(name=Path(folder).name, message=self._why(exc)))
+
+    def note(self, found: list) -> None:
+        """記事件（D181）：工作程序裡先留著、結束時交回；主程序寫進 .local/events/。寫不了只說一次，不擋模組。"""
+        if self.remote is not None:
+            return self.events.extend(found)
+        try:
+            events.write(self.home, found)
+        except OSError as exc:
+            if not getattr(self, "_quiet_events", False):
+                self._quiet_events = True
+                self.view.log(T["events_failed"].format(message=self._why(exc)))
+        return None
 
     def start(self, info: ModuleInfo) -> None:
         """開始跑 info，不等它（D161）：工作程序裡交給主程序；主程序裡另開一條執行緒按下去。"""
@@ -235,7 +250,7 @@ class Core:
 
     def run_role(self, info: ModuleInfo, role: str, args: tuple = ()) -> Any:
         """執行 info 為 role 宣告的那個函式，跟按下一樣走 press（快照、錯誤、排隊照舊）。"""
-        return self.press(info, dict(info.provides)[role], args, quiet=True).value
+        return self.press(info, dict(info.provides)[role], args, quiet=True, role=role).value
 
     def action(self, name: str, *args: Any) -> Any:
         """碰作業系統的事（open、edit、reveal、terminal、trash、requirements、webview_ready）：交給提供 os.<name> 的模組；
