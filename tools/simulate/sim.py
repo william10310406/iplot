@@ -524,6 +524,8 @@ def main(argv=None):
         try:
             out = json.loads(line)
         except json.JSONDecodeError:
+            out = {}
+        if "persona" not in out:  # 子程序沒印出結果（當掉或被砍）：記成 failed，附上錯誤輸出
             out = {"persona": p["id"], "task": r, "status": "failed", "stderr": res.stderr[-1500:]}
         print(json.dumps(out, ensure_ascii=False), flush=True)
         return out, part
