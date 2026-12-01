@@ -34,7 +34,7 @@ NETWORK = ("urllib.request", "http.client", "socket", "requests", "ssl", "smtpli
 TITLE = "# 模組地圖"
 HEAD = """{title}
 
-這份是 `tools/module_map.py` 從模組的程式自動產生的，不要手改；模組改了就重跑一次（CI 會擋過時的）。
+這份是 iPLoT 的 `tools/module_map.py` 從模組的程式自動產生的，不要手改；模組改了就重新產生。
 修 bug、審查、模擬、寫新模組之前先看這份：畫面上的一塊東西不一定是你打開的那個模組畫的，
 例如頁面視窗是「提供 app.page 的模組」開的，視窗最上面那一排是「提供 page.top 的模組」畫的。
 
