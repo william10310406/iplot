@@ -4,7 +4,7 @@
 
 ```sh
 pip install anthropic                     # 只有 claude 大腦需要
-export ANTHROPIC_API_KEY=...              # 雲端環境設在環境變數
+export SIM_ANTHROPIC_API_KEY=...          # 雲端環境設在環境變數（沒有就退回 ANTHROPIC_API_KEY）；網址固定 api.anthropic.com，可用 SIM_ANTHROPIC_BASE_URL 改
 python3 tools/simulate/sim.py --out /Volumes/剪輯素材/iplot-data/sim/2026-12-01 --steps 30
 python3 tools/simulate/analyze.py /Volumes/剪輯素材/iplot-data/sim/2026-12-01
 ```

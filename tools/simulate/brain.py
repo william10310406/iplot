@@ -19,7 +19,8 @@ RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS �
 - 照你的人物設定行動：你的目的、習慣、電腦熟悉度、耐心。不要表現得像測試程式或機器人。
 - 真人會：先看一看再按、按錯、看不懂就亂試、遇到錯誤會困惑或放棄、做完一件事就離開。不要把每個按鈕都按一遍。
 - 你只看得到畫面上的東西（模組名稱、訊息、頁面文字、頁面上能用的功能）。不要假裝知道看不到的事。
-- 每一步只回一個 JSON 物件，不要任何其他文字。一定要有 "think"：用你的口吻寫一句現在在想什麼（繁體中文，20 字內）。
+- 每一步只回一個 JSON 物件，不要任何其他文字。一定要有 "think"：用你的口吻寫一句現在在想什麼（繁體中文，20 字內），
+  也一定要有 "do"。想結束就回 {"do":"quit","think":"..."}，不能只回 think。
 
 依畫面種類能用的動作：
 panel（主面板）：
@@ -43,7 +44,12 @@ class ClaudeBrain:
     def __init__(self, model: str):
         import anthropic  # noqa: PLC0415  random 大腦不需要裝
 
-        self.client, self.model = anthropic.Anthropic(), model
+        # 明確用 SIM_ANTHROPIC_API_KEY 和官方網址：雲端環境的 ANTHROPIC_* 可能指向 Claude Code 自己的代理
+        key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+        if not key:
+            raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY（或 ANTHROPIC_API_KEY）")
+        base = os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        self.client, self.model = anthropic.Anthropic(api_key=key, base_url=base), model
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:
@@ -75,25 +81,35 @@ class ClaudeBrain:
             if action is not None:
                 break
             self.tokens["bad_json"] += 1
-            prompt += "\n\n（上一次回的不是 JSON。只回一個 JSON 物件。）"
-        action = action or {"do": "quit", "think": "（看不懂，先離開）"}
+            self.bad_samples = (getattr(self, "bad_samples", []) + [text[:300]])[-5:]
+            prompt += "\n\n（上一次回的不是帶 \"do\" 的 JSON。只回一個 JSON 物件，一定要有 \"do\"；想離開就 {\"do\":\"quit\"}。）"
+        if action is None:  # 兩次都只回 think 沒 do：多半是想走了，保留那句 think
+            thought = _think_only(text) if r.stop_reason != "refusal" else None
+            action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
                             f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code')}, ensure_ascii=False)}")
         return action
 
     def usage(self) -> dict:
-        return dict(self.tokens, model=self.model)
+        return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []))
 
 
 def _parse(text: str):
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        return None
-    try:
-        v = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return None
-    return v if isinstance(v, dict) and "do" in v else None
+    """從回覆裡找出第一個帶 "do" 的 JSON 物件（容許 ```json 包起來、前後有字、字串裡有換行）。"""
+    dec = json.JSONDecoder(strict=False)
+    for m in re.finditer(r"\{", text):
+        try:
+            v, _ = dec.raw_decode(text, m.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(v, dict) and "do" in v:
+            return v
+    return None
+
+
+def _think_only(text: str):
+    m = re.search(r'"think"\s*:\s*"([^"]*)"', text)
+    return m.group(1) if m else None
 
 
 class RandomBrain:
