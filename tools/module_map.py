@@ -15,7 +15,9 @@
 
 import argparse
 import ast
+import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -107,9 +109,12 @@ def _strings(node: ast.AST) -> set[str]:
 
 
 def _files(folder: Path, pattern: str) -> list[Path]:
-    """folder 底下符合 pattern 的檔，跳過點資料夾（.venv、.history、.backup、.local：每台電腦自己的、舊版）。"""
-    return sorted(p for p in folder.rglob(pattern)
-                  if not any(part.startswith(".") for part in p.relative_to(folder).parts[:-1]))
+    """folder 底下符合 pattern 的檔。點資料夾（.venv、.history、.backup、.local：每台電腦自己的、舊版）整個不走進去。"""
+    found = []
+    for here, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        found += [Path(here) / n for n in names if fnmatch.fnmatch(n, pattern)]
+    return sorted(found)
 
 
 def facts(folder: Path) -> dict:
