@@ -45,7 +45,8 @@
   "kind": "value",
   "meaning": "右鍵選單裡的項目",
   "providers": [
-   "整理"
+   "整理",
+   "版本"
   ],
   "users": [
    "主控面板"
