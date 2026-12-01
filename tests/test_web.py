@@ -480,6 +480,26 @@ def test_a_provider_returning_junk_adds_nothing_and_breaks_nothing(panel, bridge
     assert window.calls("menu")[-1] == [str(folder), ["好"]]
 
 
+def test_right_click_lets_the_user_pick_who_provides_a_shared_role(panel, bridge, window, home):
+    """D182：A、B 都提供 greet、現在用 A：在 B 上按右鍵多一項「讓『B』負責「greet」」，按了之後換 B，只用滑鼠。"""
+    greet = 'PROVIDES = {"greet": "hello", "menu.module": "none"}\n\ndef hello(app):\n    return app.module.name\n' \
+            'def none(app, info):\n    return []\n'
+    a, b = (make_module(home / "modules", n, greet).resolve() for n in "AB")
+    rescan(panel)
+    bridge.menu(str(a))
+    panel.wait()
+    assert window.calls("menu")[-1] == [str(a), []]  # 已經在用 A；右鍵選單本來就問每一個，不給選
+    bridge.menu(str(b))
+    panel.wait()
+    assert window.calls("menu")[-1] == [str(b), ["讓『B』負責「greet」"]]
+    bridge.menu_pick(0)
+    panel.wait()
+    assert panel.core.call("greet") == "B"
+    bridge.menu(str(a))
+    panel.wait()
+    assert window.calls("menu")[-1] == [str(a), ["讓『A』負責「greet」"]]
+
+
 def test_picking_rename_asks_for_the_name_and_renames_the_folder(panel, bridge, window, home):
     with_tidy(home)
     folder = make_module(home / "modules", "A").resolve()

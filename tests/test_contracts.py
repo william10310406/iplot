@@ -122,4 +122,4 @@ def test_the_panel_is_told_once_when_call_finds_two_providers(home):
     core = Core(home, DEFAULT_CONFIG, view)
     assert [v for _, v in core.each("x.y")] == [1, 2] and view.logs == []
     assert core.call("x.y") == 1 and core.call("x.y") == 1
-    assert view.logs == ["『aaa』和『bbb』都說自己提供「x.y」：會用『aaa』，其他的不會被用到。不要的那個請移走或改名。"]
+    assert view.logs == ["『aaa』和『bbb』都說自己提供「x.y」：會用『aaa』，其他的不會被用到。要換：在想用的那個模組上按右鍵，選「讓『…』負責「x.y」」。"]

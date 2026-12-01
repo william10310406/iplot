@@ -61,7 +61,36 @@ def test_call_runs_the_first_provider_and_each_runs_all(home, view):
     core = started(home, view)
     assert core.call("greet", "你") == "A 跟 你 打招呼"
     assert [(m.name, v) for m, v in core.each("greet", "我")] == [("A", "A 跟 我 打招呼"), ("B", "B 跟 我 打招呼")]
-    assert view.logs == ["『A』和『B』都說自己提供「greet」：會用『A』，其他的不會被用到。不要的那個請移走或改名。"]  # 走 press 的 quiet：不記「完成」；只說一次用哪一個（D181）
+    assert view.logs == ["『A』和『B』都說自己提供「greet」：會用『A』，其他的不會被用到。要換：在想用的那個模組上按右鍵，選「讓『…』負責「greet」」。"]  # 走 press 的 quiet：不記「完成」；只說一次用哪一個（D181）
+
+
+def test_the_users_pick_comes_first_is_remembered_and_stops_the_notice(home, view):
+    """D182：使用者在面板選了「讓 B 負責」，call、each 都先用 B，下次開也記得；選過就不再說「會用 A」。"""
+    make_module(home / "modules", "A", GREET)
+    b = make_module(home / "modules", "B", GREET)
+    core = started(home, view)
+    core.prefer("greet", next(m for m in core.providers("greet") if m.name == "B"))
+    assert json.loads((home / ".local" / "roles.json").read_text(encoding="utf-8")) == {"greet": str(b.resolve())}
+    again = started(home, view)
+    assert again.call("greet", "你") == "B 跟 你 打招呼" and [m.name for m, _ in again.each("greet", "我")] == ["B", "A"]
+    assert view.logs == []
+
+
+def test_a_pick_that_is_gone_or_a_broken_file_falls_back_to_scan_order(home, view):
+    make_module(home / "modules", "A", GREET)
+    make_module(home / "modules", "B", GREET)
+    (home / ".local").mkdir()
+    for junk in ('{"greet": "/不在了"}', "壞掉", "[1, 2]"):
+        (home / ".local" / "roles.json").write_text(junk, encoding="utf-8")
+        assert [m.name for m in started(home, view).providers("greet")] == ["A", "B"]
+
+
+def test_a_pick_that_cannot_be_saved_is_said(home, view):
+    make_module(home / "modules", "A", GREET)
+    core = started(home, view)
+    (home / ".local").write_text("擋住資料夾", encoding="utf-8")
+    core.prefer("greet", core.providers("greet")[0])
+    assert view.logs[-1].startswith("記不住你選的模組（")
 
 
 def test_call_with_no_provider_is_none_and_says_nothing(home, view):

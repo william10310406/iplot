@@ -170,9 +170,26 @@ class Core:
 
     def providers(self, role: str) -> list[ModuleInfo]:
         """最上層宣告了 PROVIDES 而且裡面有 role 的模組，依掃描順序（D159）。role 是什麼意思核心不管，
-        由提供的模組和使用的模組自己約定。從外面裝進來的（有 .origin，誰放的核心不管）要使用者允許過才算。"""
+        由提供的模組和使用的模組自己約定。從外面裝進來的（有 .origin，誰放的核心不管）要使用者允許過才算。
+        找到好幾個時，使用者選過的（prefer）排第一，其他照掃描順序（D182）。"""
+        pick = self._chosen().get(role)
         found = [m for g in self.top() for m in g.modules if role in dict(m.provides)]
-        return [m for m in found if self._allowed(m)]
+        return sorted((m for m in found if self._allowed(m)), key=lambda m: str(m.folder) != pick)
+
+    def _chosen(self) -> dict:
+        """使用者選過的「角色 → 用哪個模組（資料夾）」，存在 .local/roles.json；沒有或壞了就當沒選過。"""
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            return dict(json.loads((self.home / ".local" / "roles.json").read_text(encoding="utf-8")))
+        return {}
+
+    def prefer(self, role: str, info: ModuleInfo) -> None:
+        """使用者選了 role 用 info（面板的右鍵選單，D182）：記下來，之後 call、call_here、each 都先用它。"""
+        chosen, path = {**self._chosen(), role: str(info.folder)}, self.home / ".local" / "roles.json"
+        try:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps(chosen, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError as exc:
+            self.view.log(T["prefer_failed"].format(message=self._why(exc)))
 
     def _allowed(self, info: ModuleInfo) -> bool:
         """自己寫的、隨附的直接算；有 .origin 的，.roles-ok 記著的宣告跟現在一樣才算，否則問一次。
@@ -200,10 +217,10 @@ class Core:
         return self.run_role(found[0], role, args) if found else None
 
     def _first(self, role: str) -> list[ModuleInfo]:
-        """call、call_here 只用第一個提供者：有好幾個的時候在訊息區說用哪一個，同一組只說一次（D181；以前靜默）。
+        """call、call_here 只用第一個提供者：有好幾個、使用者又沒選過的時候，在訊息區說用哪一個，同一組只說一次（D181；以前靜默）。
         each 本來就交給每一個，不說。"""
         found = self.providers(role)
-        if len(found) > 1 and (key := (role, tuple(m.folder for m in found))) not in self._told:
+        if len(found) > 1 and str(found[0].folder) != self._chosen().get(role) and (key := (role, tuple(m.folder for m in found))) not in self._told:
             self._told.add(key)
             others = "、".join(m.title for m in found[1:])
             self.view.log(T["shared_role"].format(role=role, used=found[0].title, others=others))

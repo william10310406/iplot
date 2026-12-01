@@ -180,7 +180,8 @@ class Bridge:
     def menu_pick(self, index: int) -> None:
         """按了模組提供的第 index 項：交給提供它的模組，參數是那一格的模組。"""
         if type(index) is int and 0 <= index < len(items := self._panel.menu_items):
-            self._panel.submit(lambda: self._panel.press(self._panel.core, *items[index], quiet=True))
+            item = items[index]  # 「讓它負責」是一個函式（D182），其他是交給提供者的（提供者, 函式名, 參數）
+            self._panel.submit(item if callable(item) else lambda: self._panel.press(self._panel.core, *item, quiet=True))
 
     def action(self, name: str, id: str) -> None:
         """右鍵選單的 edit／reveal／terminal，交給「作業系統」模組做。"""
@@ -232,7 +233,7 @@ class WebPanel:
         self._ids = itertools.count(1)
         self._waiting: dict[int, tuple[threading.Event, list]] = {}  # 等回答的對話框
         self._closed = False
-        self.menu_items: list[tuple[ModuleInfo, str, tuple]] = []  # 右鍵選單上模組提供的項目：（提供者, 函式名, (那一格,)）
+        self.menu_items: list = []  # 右鍵選單上多的項目：模組提供的（提供者, 函式名, (那一格,)），或「讓它負責」的函式
         self._busy, self._pages = [], []  # 還在跑的模組、頁面開著的模組（標題），按下的順序
         self._warned: set[Path] = set()
         self.recent, self.offer, self.name = Recent(), Offer(), "網頁"  # 最近的訊息；要回報嗎的節流（D150）；app.panel（D164）
@@ -319,7 +320,20 @@ class WebPanel:
     def menu(self, core: Core, info: ModuleInfo) -> None:
         """右鍵選單上模組提供的項目（見 Bridge.menu）。"""
         self.menu_items, labels = panel_menu.items(core, info)
+        for role in self.contested(core, info):
+            self.menu_items.append(lambda role=role: core.prefer(role, info))
+            labels.append(T["menu_prefer"].format(title=info.title, role=role))
         self._js("menu", str(info.folder), labels)
+
+    @staticmethod
+    def contested(core: Core, info: ModuleInfo) -> list[str]:
+        """info 提供、別的模組也提供、現在用的又不是 info 的角色（D182）：右鍵選單讓使用者選「讓它負責」，只用滑鼠。
+        右鍵選單（menu.module）本來就問每一個，不算；核心太舊沒有 prefer 就不給選。"""
+        if not hasattr(core, "prefer"):
+            return []
+        found = {role: core.providers(role) for role, _ in info.provides if role != panel_menu.ROLE}
+        return [r for r, ms in found.items() if len(ms) > 1 and ms[0].folder != info.folder
+                and any(m.folder == info.folder for m in ms)]
 
     def submit(self, job: Callable[[], object]) -> None:
         """排一件工作給工作執行緒，立刻回傳。"""
