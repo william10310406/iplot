@@ -144,6 +144,7 @@ def apply_reviews(examples: list[dict], reviews: dict[str, dict]) -> tuple[list[
                        **{k: v for k, v in rv["fix"].items() if k != "think"}}
             e = {**e, "messages": e["messages"][:2] + [{"role": "assistant",
                                                         "content": json.dumps(new, ensure_ascii=False)}]}
+        e = {**e, "reviewer": rv.get("reviewer", "human")}  # 誰審的：人，或 Claude（judge_items.py，William 抽查過才採用）
         kept.append(e)
         if rv.get("guessable") != "no":  # 人說只看動作猜不出來：留著訓練，但不當評測題（不公平）
             test_ids.add(e["id"])
@@ -196,7 +197,8 @@ def split(examples: list[dict], reviewed: set[str], max_synth: float, real_weigh
             "max_synthetic": max_synth, "bootstrap_only_synthetic": not real_train,
             "test_from": {"real": sum(e["source"] != "synthetic" for e in test),
                           "reviewed_synthetic": sum(e["source"] == "synthetic" for e in test)},
-            "valid_runs": sorted(valid_runs)}
+            "valid_runs": sorted(valid_runs),
+            "test_reviewers": {r: sum(e.get("reviewer") == r for e in test) for r in sorted({e.get("reviewer") for e in test if e.get("reviewer")})}}
     return {"train": train, "valid": valid, "test": test}, info
 
 

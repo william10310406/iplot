@@ -76,7 +76,8 @@ input[type=text]{font:inherit;width:100%;min-height:44px;border:1px solid var(--
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COL = document.querySelector('meta[name=col]')?.content || 'reviews2';
-const done = r => r && r.verdict && r.guessable;
+const SPOT = document.querySelector('meta[name=mode]')?.content === 'spot';
+const done = r => SPOT ? !!(r && r.agree) : !!(r && r.verdict && r.guessable);
 let items = [], reviews = {}, cur = 0, db = null, fixing = null;
 const ACTS = [['press','按模組'],['enter','進入這一層'],['back','回上一層'],['create','新增模組'],['trash','丟到垃圾桶'],['call','按頁面上的東西'],['close','關掉視窗'],['answer','輸入文字'],['yes','按確定'],['no','按取消'],['cancel','取消'],['quit','用完離開']];
 const NEEDS_MOD = new Set(['press','enter','trash','edit_code']);
@@ -125,11 +126,11 @@ const logs = v => v.logs && v.logs.length ? `<div class="logs">畫面下方的�
 
 function tally(){
   const c = {ok:0, wrong:0, fix:0};
-  Object.values(reviews).forEach(r => { if (done(r)) c[r.verdict] = (c[r.verdict] || 0) + 1; });
+  Object.values(reviews).forEach(r => { if (done(r)) { const k = SPOT ? (r.agree === 'yes' ? 'ok' : 'wrong') : r.verdict; c[k] = (c[k] || 0) + 1; } });
   const nDone = c.ok + c.wrong + c.fix;
-  $('#tally').innerHTML = `<div><b>${nDone}／${items.length}</b><span>審好了</span></div><div><b style="color:var(--ok)">${c.ok}</b><span>對</span></div><div><b style="color:var(--bad)">${c.wrong}</b><span>錯</span></div><div><b style="color:var(--fix)">${c.fix}</b><span>修改</span></div>`;
+  $('#tally').innerHTML = `<div><b>${nDone}／${items.length}</b><span>審好了</span></div><div><b style="color:var(--ok)">${c.ok}</b><span>${SPOT ? '同意' : '對'}</span></div><div><b style="color:var(--bad)">${c.wrong}</b><span>${SPOT ? '不同意' : '錯'}</span></div>${SPOT ? '' : `<div><b style="color:var(--fix)">${c.fix}</b><span>修改</span></div>`}`;
   $('#strip').innerHTML = items.map((it, i) => {
-    const r = reviews[it.id]; const cls = done(r) ? (r.guessable === 'no' ? 'bad' : ({ok:'ok', wrong:'bad', fix:'fix'})[r.verdict]) : '';
+    const r = reviews[it.id]; const cls = done(r) ? SPOT ? (r.agree === 'yes' ? 'ok' : 'bad') : (r.guessable === 'no' ? 'bad' : ({ok:'ok', wrong:'bad', fix:'fix'})[r.verdict]) : '';
     return `<button class="${cls}${i === cur ? ' cur' : ''}" data-i="${i}" title="第 ${i + 1} 題"></button>`;
   }).join('');
 }
@@ -169,6 +170,7 @@ function renderSuggest(it, r){
     <div class="nav"><button data-go="-1">上一題</button><button data-go="todo">下一題未審</button><button data-go="1">下一題</button></div>
     <div class="status" id="status">${db ? '' : '這個畫面現在存不了結果（沒有登入或沒有權限），只能看。'}</div>
   </section>`;
+  spotify(it, r);
   if (fixing === it.id){
     const p = (fx && fx.module) || m;
     $('#fixbox').innerHTML = `<div class="fixbox"><p class="k">他缺的是</p><input type="text" id="fs-need" value="${esc((fx && fx.need) || it.need)}">
@@ -177,6 +179,28 @@ function renderSuggest(it, r){
       <button class="save" id="fs-save">存成修改後的答案</button></div>`;
     $('#fs-save').onclick = () => { fixing = null; save(it, 'fix', {need: $('#fs-need').value, module: {...m, name: $('#fs-name').value, purpose: $('#fs-purpose').value}}); };
   }
+}
+
+function spotify(it, r){
+  if (!SPOT) return;
+  const box = document.querySelector('.decide'); if (!box) return;
+  box.querySelectorAll('.verdict').forEach(el => el.remove());
+  box.querySelectorAll('p.k').forEach(el => { if (el.textContent.startsWith('只看左邊')) el.remove(); });
+  const j = it.judge || {};
+  const vtxt = {ok:'合理', wrong:'不合理', fix:'方向對但要修改'}[j.verdict] || '（沒有判斷）';
+  const fixtxt = j.verdict === 'fix' && j.fix ? (it.task === 'suggest' ? `改成「${esc((j.fix.module || {}).name)}」：${esc((j.fix.module || {}).purpose)}` : `改成：${say(j.fix)}`) : '';
+  const div = document.createElement('div');
+  div.innerHTML = `<div style="border:2px solid var(--cur);border-radius:10px;padding:12px 14px;margin-top:16px">
+    <p class="k">Claude 的判斷</p>
+    <p style="margin:0 0 6px"><b>${it.task === 'suggest' ? '建議' : '這一步'}：${vtxt}</b>${fixtxt ? `，${fixtxt}` : ''}</p>
+    <p style="margin:0 0 6px"><b>只看動作：${j.guessable === 'yes' ? '猜得出來' : j.guessable === 'no' ? '猜不出來' : '？'}</b></p>
+    <p style="margin:0">${esc(j.reason)}</p></div>
+    <p class="k" style="margin-top:14px">你同意 Claude 的判斷嗎？</p>
+    <div class="verdict" style="grid-template-columns:1fr 1fr;margin-top:6px">
+      <button class="v-ok${r && r.agree === 'yes' ? ' on' : ''}" data-agree="yes">同意</button>
+      <button class="v-bad${r && r.agree === 'no' ? ' on' : ''}" data-agree="no">不同意</button>
+    </div>`;
+  box.insertBefore(div, document.getElementById('fixbox'));
 }
 
 function render(){
@@ -216,6 +240,7 @@ function render(){
     <div class="status" id="status">${db ? '' : '這個畫面現在存不了結果（沒有登入或沒有權限），只能看。'}</div>
   </section>`;
   if (fixing === it.id) fixBox();
+  spotify(it, r);
 }
 
 function fixBox(){
@@ -277,6 +302,7 @@ document.addEventListener('click', e => {
     else save(it, b.dataset.v);
   }
   else if (b.dataset.g) save(items[cur], null, null, b.dataset.g);
+  else if (b.dataset.agree){ const it = items[cur]; const rec = {id: it.id, agree: b.dataset.agree, t: new Date().toISOString()}; reviews[it.id] = rec; go('todo'); if (db) db.collection(COL).doc(it.id).set(rec).catch(e => { const st = $('#status'); if (st) st.textContent = '沒存到：' + (e && e.code || '') + '。再按一次試試。'; }); }
   else if (b.dataset.go) go(b.dataset.go === 'todo' ? 'todo' : +b.dataset.go);
 });
 document.addEventListener('keydown', e => {
@@ -287,7 +313,7 @@ document.addEventListener('keydown', e => {
 async function start(){
   try { items = await (await fetch(document.querySelector('meta[name=items]')?.content || 'items.json')).json(); }
   catch { $('#main').innerHTML = '<div class="empty">題目檔讀不到。請跟 Claude 說一聲。</div>'; return; }
-  if (items[0] && items[0].task === 'suggest'){ document.title = '新模組建議審查'; $('h1').textContent = '新模組建議審查'; $('.sub').textContent = '每題是一段使用紀錄和一份新模組建議。每題判斷兩件事：建議有沒有對上他想要的（對、錯、修改），以及只看動作（不看灰色小字）猜不猜得出他缺這個。兩個都按了才算審好。'; }
+  if (!SPOT && items[0] && items[0].task === 'suggest'){ document.title = '新模組建議審查'; $('h1').textContent = '新模組建議審查'; $('.sub').textContent = '每題是一段使用紀錄和一份新模組建議。每題判斷兩件事：建議有沒有對上他想要的（對、錯、修改），以及只看動作（不看灰色小字）猜不猜得出他缺這個。兩個都按了才算審好。'; }
   const first = items.findIndex(it => !done(reviews[it.id])); cur = first >= 0 ? first : 0;
   render();
   db = await window.claude?.use?.('db') ?? null;
