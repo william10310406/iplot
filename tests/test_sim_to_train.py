@@ -68,3 +68,20 @@ def test_fallback_and_random_steps_are_dropped(tmp_path):
     (d / "trace.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     examples, dropped = tt.build(tt.load_steps([d]))
     assert [e["id"] for e in examples] == ["a2"] and sum(dropped.values()) == 2
+
+
+def test_review_verdicts(tmp_path):
+    d = _trace(tmp_path, [("a", 4, "real"), ("c", 10, None), ("d", 10, None)])
+    rev = tmp_path / "rev.jsonl"
+    rev.write_text("\n".join(json.dumps(r) for r in [
+        {"id": "c1", "verdict": "ok"},
+        {"id": "c2", "verdict": "wrong"},
+        {"id": "c3", "verdict": "fix", "fix": {"do": "enter", "module": "行事曆"}}]), encoding="utf-8")
+    out = tmp_path / "o"
+    tt.main([str(d), "--out", str(out), "--reviewed", str(rev)])
+    m = _manifest(out)
+    every = m["ids"]["train"] + m["ids"]["valid"] + m["ids"]["test"]
+    assert {"c1", "c3"} <= set(m["ids"]["test"]) and "c2" not in every
+    tests = [json.loads(x) for x in (out / "test.jsonl").read_text(encoding="utf-8").splitlines()]
+    fixed = [json.loads(t["messages"][2]["content"]) for t in tests]
+    assert {"think": "想打開", "do": "enter", "module": "行事曆"} in fixed

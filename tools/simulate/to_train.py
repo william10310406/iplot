@@ -51,6 +51,8 @@ def usable(r: dict) -> str | None:
     """這一步能不能當訓練題；不能就回原因。"""
     if "view" not in r or "action" not in r:
         return "沒有畫面或動作（舊版 trace、crash、blocked）"
+    if not isinstance(r["action"].get("do"), str):
+        return "動作格式不對"
     if r["action"].get("fallback"):
         return "大腦回的不是動作（解析失敗後的替代）"
     if r.get("think") in (None, "", "random"):
@@ -97,6 +99,37 @@ def build(steps: list[dict]) -> tuple[list[dict], dict]:
         seen.add(h)
         uniq.append(e)
     return uniq, dropped
+
+
+def apply_reviews(examples: list[dict], reviews: dict[str, dict]) -> tuple[list[dict], set[str]]:
+    """人審的結果：ok 原樣當評測題；fix 換成人改過的動作再當評測題；wrong 整題丟掉（訓練也不用）。"""
+    kept, test_ids = [], set()
+    for e in examples:
+        rv = reviews.get(e["id"])
+        if rv is None:
+            kept.append(e)
+            continue
+        if rv.get("verdict") == "wrong":
+            continue
+        if rv.get("verdict") == "fix" and isinstance(rv.get("fix"), dict):
+            old = json.loads(e["messages"][2]["content"])
+            new = {"think": rv["fix"].get("think") or old.get("think"),
+                   **{k: v for k, v in rv["fix"].items() if k != "think"}}
+            e = {**e, "messages": e["messages"][:2] + [{"role": "assistant",
+                                                        "content": json.dumps(new, ensure_ascii=False)}]}
+        kept.append(e)
+        test_ids.add(e["id"])
+    return kept, test_ids
+
+
+def load_reviews(path: Path | None) -> dict[str, dict]:
+    """--reviewed 可以是一行一個 id 的文字檔（全部當 ok），或審題頁匯出的 JSONL（id、verdict、fix）。"""
+    if path is None:
+        return {}
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".jsonl":
+        return {r["id"]: r for r in map(json.loads, filter(str.strip, text.splitlines()))}
+    return {i: {"verdict": "ok"} for i in text.split()}
 
 
 def split(examples: list[dict], reviewed: set[str], max_synth: float, real_weight: int, valid_frac: float,
@@ -146,12 +179,12 @@ def main(argv=None):
     ap.add_argument("--max-synthetic", type=float, default=0.9)
     ap.add_argument("--real-weight", type=int, default=3)
     ap.add_argument("--valid-frac", type=float, default=0.1)
-    ap.add_argument("--reviewed", type=Path, help="人工審過、可以當評測題的 trace id，一行一個")
+    ap.add_argument("--reviewed", type=Path, help="人工審過的題：一行一個 id 的 .txt，或審題頁匯出的 .jsonl（id、verdict ok/fix/wrong、fix）")
     ap.add_argument("--bootstrap", action="store_true", help="沒有真人資料也照做（冷啟動）")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
-    reviewed = set(a.reviewed.read_text(encoding="utf-8").split()) if a.reviewed else set()
     examples, dropped = build(load_steps(a.dirs))
+    examples, reviewed = apply_reviews(examples, load_reviews(a.reviewed))
     parts, info = split(examples, reviewed, a.max_synthetic, a.real_weight, a.valid_frac, a.bootstrap, a.seed)
     a.out.mkdir(parents=True, exist_ok=True)
     for name, rows in parts.items():
