@@ -102,10 +102,10 @@ class Recorder:
         return {"v": 1, "t": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="milliseconds"),
                 "id": secrets.token_hex(6), "run": getattr(self, "core_run", self.run_id)}
 
-    def event(self, **kw) -> str:
+    def event(self, tags=None, **kw) -> str:
         rec = self._base() | kw | {"source": "synthetic", "privacy": "shared",
                                    "tags": {"persona": self.persona["id"], "run_id": self.run_id,
-                                            "task": self.persona.get("task")}}
+                                            "task": self.persona.get("task")} | (tags or {})}
         self.events.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self.events.flush()
         self.n_events += 1
@@ -224,6 +224,51 @@ class SimView:
         self.logs.append("（模擬）重新啟動")
 
 
+PERSONAL = re.compile(r"^(?P<base>[0-9][0-9.]*)(?:\+本機\.(?P<n>\d+))?$")
+
+
+def _next_personal(parent):
+    """個人版本：公開版+本機.N（工作坊比較只看 + 前面）。沒有版本的模組從 0.0.0 起算。"""
+    m = PERSONAL.match(parent or "")
+    base, n = (m.group("base"), int(m.group("n") or 0)) if m else ("0.0.0", 0)
+    return f"{base}+本機.{n + 1}"
+
+
+def personal_version(folder: Path, rec: Recorder, view: SimView, a: dict, kind: str) -> None:
+    """人物新增或改了模組原始碼：升一個個人版本。
+
+    - 舊的 iplot.py 存進 .history/（跟核心 history.py 同樣的檔名格式）
+    - CHANGELOG.md 最上面加一節（版本號＋人物當時想的那句話）
+    - .local/lineage.jsonl 記一筆族譜：版本、父版本、觸發這次修改的事件 id
+    - 事件紀錄多一筆 kind "edit"，tags 帶 parent 與 trigger，可以直接建版本樹的邊
+    """
+    parent = _ver(folder) if kind == "edit" else None
+    new = _next_personal(parent)
+    file = folder / "iplot.py"
+    if kind == "edit" and file.exists():
+        hist = folder / ".history"
+        hist.mkdir(exist_ok=True)
+        stamp = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        snap, i = hist / f"{stamp}.py", 0
+        while snap.exists():
+            i += 1
+            snap = hist / f"{stamp}_{i}.py"
+        snap.write_bytes(file.read_bytes())
+    log = folder / "CHANGELOG.md"
+    old = log.read_text(encoding="utf-8") if log.exists() else "# 變更紀錄\n"
+    head, _, rest = old.partition("\n")
+    note = (a.get("think") or ("新增" if kind == "create" else "改了程式")).replace("\n", " ")
+    log.write_text(f"{head}\n\n## [{new}]\n\n- {note}\n{rest}", encoding="utf-8")
+    trigger = view.last_event
+    (folder / ".local").mkdir(exist_ok=True)
+    with (folder / ".local" / "lineage.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"version": new, "parent": parent, "trigger": trigger, "kind": kind,
+                            "persona": rec.persona["id"], "run_id": rec.run_id}, ensure_ascii=False) + "\n")
+    view.last_event = rec.event(module=folder.name, ver=new, kind="edit", handler=kind, role=None, caller=None,
+                                args=[], result=None, ms=0, ok=True, error=None,
+                                tags={"parent": parent, "trigger": trigger, "version": new})
+
+
 def build_core(home: Path, view: SimView, rec: Recorder):
     os.environ["IPLOT_EVENT_SOURCE"] = "synthetic"
     os.environ["IPLOT_EVENT_TAGS"] = json.dumps({"persona": rec.persona["id"], "run_id": rec.run_id,
@@ -328,9 +373,12 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
                 folder = core.create(parent, str(a["name"]))
                 if folder and a.get("code"):
                     (folder / "iplot.py").write_text(str(a["code"]), encoding="utf-8")
+                    personal_version(folder, rec, view, a, kind="create")
                     core.rescan()
             elif do == "edit_code" and target and a.get("code"):
+                personal_version(target.folder, rec, view, a, kind="edit")  # 先存舊版、記族譜，再蓋過去
                 target.file.write_text(str(a["code"]), encoding="utf-8")  # 人自己改原始碼（iPLoT 的本意）
+                view.logs.append(f"（已存檔：{target.name} 的 iplot.py）")  # 真人在編輯器按儲存時看得到
                 core.rescan()
             elif do == "trash" and target:
                 core.action("trash", target.folder)

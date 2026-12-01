@@ -41,7 +41,9 @@ page（模組開的視窗）：{"do":"call","method":"<頁面功能名>","args":
 choose_files：{"do":"pick","files":["<路徑>"]}；choose_folder：{"do":"pick","folder":"<路徑>"}；都可以 {"do":"cancel"}
 
 模組的 app 介面（寫 code 時用）：app.log(文字)、app.ask(問句)、app.confirm(問句)、app.open(路徑)、app.module.folder、
-app.memory（dict）、app.page(標題, html, api物件)。只能透過 app，不准 import core。"""
+app.memory（dict）、app.page(標題, html, api物件)。只能透過 app，不准 import core。
+要讓別的模組用你的功能：iplot.py 頂層寫 PROVIDES = {"角色名": "函式名"}，函式寫成 def 函式名(app, *args)；
+要用別人提供的功能：頂層寫 NEEDS = ("角色名",)，程式裡 app.call("角色名", 參數...)。角色名自己取，例如 "weather.today"。"""
 
 
 class ClaudeBrain:
