@@ -34,3 +34,14 @@ python3 tools/simulate/analyze.py /Volumes/剪輯素材/iplot-data/sim/2026-12-0
 
 - 每筆標 `synthetic`；訓練時真人資料權重較高，合成資料有比例上限。
 - 評測題只用真人資料或人工審過的題目，不用模擬資料。
+
+## 轉成訓練資料（MLX-LM）
+
+```sh
+python3 tools/simulate/to_train.py <sim 輸出資料夾>... --out /Volumes/剪輯素材/iplot-data/train/<日期> --bootstrap
+```
+
+- 每一步變成一題：「最近 8 步 + 現在的畫面」→「think + 下一步動作」（JSON）。不給學生看人物卡。
+- `--max-synthetic 0.9`、`--real-weight 3`：合成題最多占九成，真人題重複三次。沒有真人資料要加 `--bootstrap`。
+- `test.jsonl` 只放真人題與 `--reviewed` 名單裡人工審過的題；`valid.jsonl` 是整段拿出來的合成 run。
+- 產出 `train/valid/test.jsonl`（`{"messages": [...]}`，MLX-LM 直接吃）和 `manifest.json`（比例、丟掉的原因、每份用了哪些 id）。
