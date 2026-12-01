@@ -45,3 +45,9 @@ python3 tools/simulate/to_train.py <sim 輸出資料夾>... --out /Volumes/剪�
 - `--max-synthetic 0.9`、`--real-weight 3`：合成題最多占九成，真人題重複三次。沒有真人資料要加 `--bootstrap`。
 - `test.jsonl` 只放真人題與 `--reviewed` 名單裡人工審過的題；`valid.jsonl` 是整段拿出來的合成 run。
 - 產出 `train/valid/test.jsonl`（`{"messages": [...]}`，MLX-LM 直接吃）和 `manifest.json`（比例、丟掉的原因、每份用了哪些 id）。
+
+## 評測題與打分數
+
+- `review_pick.py <sim 資料夾>... --n 200 --out items.json`：挑評測候選題（避開模擬器造成的假問題，人物與動作分散）。
+- `review_page.html`：審題頁（對／錯／修改，只用滑鼠），結果存在頁面的資料庫，匯出成 JSONL 給 `to_train.py --reviewed`。
+- `eval.py <訓練資料夾> [--pred 答案檔 | --mlx-model … --adapter …]`：在 test 上量合法 JSON、動作對、動作與目標都對，並跟「永遠回最常見動作」的笨辦法比。
