@@ -94,6 +94,7 @@ def run(app):
 - `app.page` 開著的時候，面板上按別的模組馬上就跑，不用等頁面關掉。以前要貼的 `_separate`（「互通」的 `separate.py`）不用再貼。
 - 模組改工作目錄、`sys.argv`、`input`、`sys.path`、`sys.modules` 只影響自己的程序。
 - `app.memory` 在程序之間傳的是 JSON 文字，寫檔只在主程序（D181）。兩個程序同時改同一個模組的 memory，後結束的那一個為準。
+- 每按一次、每次角色被叫，核心在 iPLoT 資料夾的 `.local/events/` 記一筆事件（哪個模組、哪一版、誰叫的、傳入與回傳的型別和長度、成不成功、花多久），不記內容，模組不用做任何事（D182）。
 - 模組的回傳值也要能 pickle，傳不回來就當作出錯，錯誤會說是哪個型別。
 - 程序自己結束了（例如 `os._exit`、C 程式庫當掉）變成一個錯誤，面板照常。
 - 寫到 stdout、stderr 的東西照樣進訊息區；C 程式庫直接寫的進 `logs/worker.log`。
@@ -205,7 +206,7 @@ def run(app):
 | `core.create(parent, name)` | 在 `parent` 新增一個模組並打開編輯器 |
 | `core.action(name, *args)` | 交給提供 `os.<name>` 的模組（打開、在 Finder 顯示、終端機……） |
 | `core.providers(role)`、`core.call(role, …)`、`core.each(role, …)`、`core.call_here(role, …)` | 依角色找模組、交給它（`call_here` 在面板這個程序裡直接跑） |
-| `core.prefer(role, info)` | 使用者選了 `role` 由 `info` 負責（D183）：記在 `.local/roles.json`，之後 `providers` 把它排第一。核心舊到沒有就不給選（`hasattr` 判斷） |
+| `core.prefer(role, info)` | 使用者選了 `role` 由 `info` 負責（D184）：記在 `.local/roles.json`，之後 `providers` 把它排第一。核心舊到沒有就不給選（`hasattr` 判斷） |
 | `core.describe(error)` | 錯誤的白話一句 |
 | `core.report_internal(type, exc, tb)` | 面板自己沒接住的例外：寫進記錄檔、進面板 |
 

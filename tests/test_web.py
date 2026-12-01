@@ -481,7 +481,7 @@ def test_a_provider_returning_junk_adds_nothing_and_breaks_nothing(panel, bridge
 
 
 def test_right_click_lets_the_user_pick_who_provides_a_shared_role(panel, bridge, window, home):
-    """D183：A、B 都提供 greet、現在用 A：在 B 上按右鍵多一項「讓『B』負責「greet」」，按了之後換 B，只用滑鼠。"""
+    """D184：A、B 都提供 greet、現在用 A：在 B 上按右鍵多一項「讓『B』負責「greet」」，按了之後換 B，只用滑鼠。"""
     greet = 'PROVIDES = {"greet": "hello", "menu.module": "none"}\n\ndef hello(app):\n    return app.module.name\n' \
             'def none(app, info):\n    return []\n'
     a, b = (make_module(home / "modules", n, greet).resolve() for n in "AB")

@@ -20,12 +20,16 @@
   "why": "app.memory 原本關掉就沒了、程序之間是 pickle：撐不住「每個模組是一個會成長的神經元」，也違反已同意的「跨程序只准 JSON」；記憶本來就是核心交給模組的（app.memory 是 1.0 就有的接口），存檔只能放在同一處",
   "replace_with": "不回收：之後的事件紀錄、版本族譜都建在這上面（plans 記憶檢查設計稿）", "remove_by": "不回收",
   "raises": {"modules/核心/core": 984}},
- {"id": "D182", "where": ["modules/核心/core/core.py Core._first（call、call_here 用）、_told"],
+ {"id": "D182", "where": ["modules/核心/core/events.py（新檔：每按一次、每次角色被叫記一筆事件到 .local/events/，只記形狀）", "modules/核心/core/core.py Core.note 與 press 的 caller、role", "modules/核心/core/worker.py 工作程序把事件交回主程序寫"],
+  "why": "William 要「每個模組是一個神經元、邊用邊訓練、大家一起讓模型變聰明」：誰叫了誰、成不成功是訓練的原料，只有核心看得到每一次呼叫；只記不判斷，怎麼用是模組的事",
+  "replace_with": "不回收：上傳、訓練、版本族譜都讀這份紀錄（記憶檢查設計稿）", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1039}},
+ {"id": "D183", "where": ["modules/核心/core/core.py Core._first（call、call_here 用）、_told"],
   "why": "同一個角色有兩個以上的模組提供時，核心靜默用掃描順序第一個，另一個無聲失效（2026-12-01 命名空間盤點）；誰被用是執行的事，只有核心看得到全部，說一句要放在核心",
   "replace_with": "不回收：之後若改成讓使用者選用哪一個，選擇也放在這裡", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 992}},
- {"id": "D183", "where": ["modules/核心/core/core.py Core.prefer、_chosen，providers 把使用者選的排第一", "modules/主控面板/panel_web.py 右鍵選單的「讓『…』負責「角色」」（WebPanel.contested、menu、Bridge.menu_pick）", "modules/主控面板/panel_text.py menu_prefer"],
-  "why": "同一個角色有兩個以上的模組提供時，D182 只說用哪一個；使用者要能自己換、換了要記住（.local/roles.json），只用滑鼠就能選。誰被用是執行的事，記住的選擇要放在排順序的那一處（providers），面板只畫選項",
-  "replace_with": "不回收：這是 D182 預留的位置", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1004, "modules/主控面板/panel_web.py": 317, "modules/主控面板/panel_text.py": 31}}
+  "raises": {"modules/核心/core": 1047}},
+ {"id": "D184", "where": ["modules/核心/core/core.py Core.prefer、_chosen，providers 把使用者選的排第一", "modules/主控面板/panel_web.py 右鍵選單的「讓『…』負責「角色」」（WebPanel.contested、menu、Bridge.menu_pick）", "modules/主控面板/panel_text.py menu_prefer"],
+  "why": "同一個角色有兩個以上的模組提供時，D183 只說用哪一個；使用者要能自己換、換了要記住（.local/roles.json），只用滑鼠就能選。誰被用是執行的事，記住的選擇要放在排順序的那一處（providers），面板只畫選項",
+  "replace_with": "不回收：這是 D183 預留的位置", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1059, "modules/主控面板/panel_web.py": 317, "modules/主控面板/panel_text.py": 31}}
 ]

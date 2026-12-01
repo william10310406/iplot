@@ -180,7 +180,7 @@ class Bridge:
     def menu_pick(self, index: int) -> None:
         """按了模組提供的第 index 項：交給提供它的模組，參數是那一格的模組。"""
         if type(index) is int and 0 <= index < len(items := self._panel.menu_items):
-            item = items[index]  # 「讓它負責」是一個函式（D183），其他是交給提供者的（提供者, 函式名, 參數）
+            item = items[index]  # 「讓它負責」是一個函式（D184），其他是交給提供者的（提供者, 函式名, 參數）
             self._panel.submit(item if callable(item) else lambda: self._panel.press(self._panel.core, *item, quiet=True))
 
     def action(self, name: str, id: str) -> None:
@@ -327,7 +327,7 @@ class WebPanel:
 
     @staticmethod
     def contested(core: Core, info: ModuleInfo) -> list[str]:
-        """info 提供、別的模組也提供、現在用的又不是 info 的角色（D183）：右鍵選單讓使用者選「讓它負責」，只用滑鼠。
+        """info 提供、別的模組也提供、現在用的又不是 info 的角色（D184）：右鍵選單讓使用者選「讓它負責」，只用滑鼠。
         右鍵選單（menu.module）本來就問每一個，不算；核心太舊沒有 prefer 就不給選。"""
         if not hasattr(core, "prefer"):
             return []
