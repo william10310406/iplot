@@ -23,6 +23,7 @@ ROOT = Path(os.environ.get("IPLOT_REVIEW_ROOT") or Path(__file__).resolve().pare
 MODEL = "claude-opus-5-5"
 MARK = "<!-- iplot-review -->"
 OVERRIDE = "審查-已確認"
+MAX_CLAIM_CHARS = 4000  # PR 說明只是拿來對照「說修了什麼」，長篇的後面多半是貼的紀錄
 MAX_CHARS = 600_000  # 大約 20 萬 token：再大就分不清重點，也太貴；超過的檔明講沒審
 SEVERITIES = ("嚴重", "建議", "小事")
 CATEGORIES = ("資訊安全", "循環依賴", "屎山", "架構規則", "正確性", "測試")
@@ -215,9 +216,8 @@ def rule_layer_markdown(base: str) -> str:
     import review  # 同一個 tools/ 資料夾
 
     names = sorted({p.split("/")[1] for p in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0")
-                    if p.startswith("modules/") and p.count("/") >= 2})
-    found = [f for n in names if (ROOT / "modules" / n).is_dir()
-             for f in review.review_folder(ROOT / "modules" / n, ROOT / "modules")]
+                    if p.startswith("modules/") and p.count("/") >= 2 and (ROOT / "modules" / p.split("/")[1]).is_dir()})
+    found = [f for n in names for f in review.review_folder(ROOT / "modules" / n, ROOT / "modules")]
     lines = ["## 審查機器人：規則層", ""]
     if not found:
         return "\n".join(lines + [f"這個 PR 動到的模組（{len(names)} 個）沒有找到問題。"]) + "\n"
@@ -246,7 +246,7 @@ def main_pr() -> int:
     elif not content:
         note = "這個 PR 沒有可以審的程式變動。"
     else:
-        claim = f"{pr['title']}\n{(pr.get('body') or '')[:4000]}"
+        claim = f"{pr['title']}\n{(pr.get('body') or '')[:MAX_CLAIM_CHARS]}"
         result = ask_claude(f"PR #{pr['number']} 的 diff", content, rules, claim)
     comment(repo, pr["number"], render(result, rules, skipped, note))
     if (blocking(result) or guarded) and OVERRIDE not in labels:
