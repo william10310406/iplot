@@ -72,7 +72,7 @@ def main(argv=None):
     ap.add_argument("--4bit", dest="q4", action="store_true")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--k", type=int, default=10)
-    ap.add_argument("--bs", type=int, default=16)
+    ap.add_argument("--bs", type=int, default=2, help="一次算幾個候選；MIG 20GB 切片上 16 會爆記憶體")
     a = ap.parse_args(argv)
 
     from eval import load_hf  # noqa: PLC0415
