@@ -38,7 +38,7 @@ def context(items: list[dict], dirs: list[Path]) -> None:
         if r is None:
             continue
         t = r.get("task")
-        it["task"] = tasks[t] if isinstance(t, int) and t < len(tasks) else p.get("today", "")
+        it["today"] = tasks[t] if isinstance(t, int) and t < len(tasks) else p.get("today", "")
         rs = by_run[(r.get("persona"), r.get("run"))]
         i = rs.index(r)
         acted = [x for x in rs[:i + 1] if x.get("action")]
@@ -61,7 +61,7 @@ def prompt(it: dict) -> str:
     return f"""你在幫一位審題的人看懂一筆模擬使用者的紀錄。審題的人要判斷：這一步合不合理，以及只看動作和畫面（看不到心裡話）猜不猜得出來。
 
 人物：{it.get('who')}
-今天要做的事：{it.get('task')}
+今天要做的事：{it.get("today")}
 他在 iPLoT 裡依序做的事（含他當時心裡想的，以及每步的結果）：
 {steps}
 
