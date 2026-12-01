@@ -1,4 +1,4 @@
-"""每按一次、每次角色被叫，記一筆事件到 iPLoT 資料夾的 .local/events/YYYY-MM-DD.jsonl（D181）。
+"""每按一次、每次角色被叫，記一筆事件到 iPLoT 資料夾的 .local/events/YYYY-MM-DD.jsonl（D182）。
 這是神經元之間「誰叫了誰」的原料，之後拿來訓練大家共用的小模型；核心只記、不判斷，怎麼用是模組的事。
 只記形狀不記內容：傳入值、回傳值只留型別名與大小，不留文字、路徑。寫檔只在主程序，工作程序的交回來寫。
 IPLOT_EVENT_SOURCE（預設 user）、IPLOT_EVENT_TAGS（JSON 物件）原樣蓋在每一筆上：模擬使用者的程序用它標 synthetic。"""

@@ -38,7 +38,7 @@ def test_version_and_api_version():
     (Core.top, [("self", EMPTY)]),  # api 8：取代 all_modules（D177）
     (Core.children_of, [("info", EMPTY)]),
     (Core.roots, [("self", EMPTY)]),
-    (Core.press, [("self", EMPTY), ("info", EMPTY), ("handler", "run"), ("args", ()), ("quiet", False), ("role", None)]),  # 1.0.2 起：被叫的角色記進事件（D181）
+    (Core.press, [("self", EMPTY), ("info", EMPTY), ("handler", "run"), ("args", ()), ("quiet", False), ("role", None)]),  # 1.0.2 起：被叫的角色記進事件（D182）
     (Core.run_by_name, [("self", EMPTY), ("name", EMPTY), ("near", None)]),
     (Core.action, [("self", EMPTY), ("name", EMPTY), ("args", EMPTY)]),
     (Core.providers, [("self", EMPTY), ("role", EMPTY)]),  # 0.8.0 起：角色（D159）

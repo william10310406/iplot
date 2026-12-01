@@ -1,4 +1,4 @@
-"""app.memory 存在模組自己的 .local/memory.json，iPLoT 重開還在；只收 JSON（D180）。"""
+"""app.memory 存在模組自己的 .local/memory.json，iPLoT 重開還在；只收 JSON（D181）。"""
 
 import json
 
