@@ -206,6 +206,7 @@ def run(app):
 | `core.create(parent, name)` | 在 `parent` 新增一個模組並打開編輯器 |
 | `core.action(name, *args)` | 交給提供 `os.<name>` 的模組（打開、在 Finder 顯示、終端機……） |
 | `core.providers(role)`、`core.call(role, …)`、`core.each(role, …)`、`core.call_here(role, …)` | 依角色找模組、交給它（`call_here` 在面板這個程序裡直接跑） |
+| `core.prefer(role, info)` | 使用者選了 `role` 由 `info` 負責（D186）：記在 `.local/roles.json`，之後 `providers` 把它排第一。核心舊到沒有就不給選（`hasattr` 判斷） |
 | `core.describe(error)` | 錯誤的白話一句 |
 | `core.report_internal(type, exc, tb)` | 面板自己沒接住的例外：寫進記錄檔、進面板 |
 | `core.spawner = 函式` | 換掉核心開工作程序的方式：放一個收 `subprocess.Popen` 同樣參數、回 `Popen` 的函式。主控面板放的是提供 `worker.spawn` 的模組（隨附的「預熱池」）給的；沒放就照常現開（D184） |

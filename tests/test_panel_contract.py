@@ -11,7 +11,7 @@ from core.core import Core
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = ("主控面板", "互通")  # 提供 main、run.outside 的模組
 PANEL_API = {"panel_api", "view", "config", "top", "children_of", "rescan", "press", "create", "action",
-             "providers", "call", "each", "call_here", "describe", "report_internal", "spawner"}
+             "providers", "call", "each", "call_here", "describe", "report_internal", "spawner", "prefer"}
 
 
 def _is_core(node: ast.expr) -> bool:

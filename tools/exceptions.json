@@ -27,5 +27,13 @@
  {"id": "D184", "where": ["modules/主控面板/iplot.py start 開面板前問一次 worker.spawn，把預熱池給的函式交給核心（129 → 131）"],
   "why": "預熱池（先開好等著的工作程序）做成獨立的模組，核心一行不加、一般模組一行不動；它要活在主程序裡，主程序裡由模組接手的只有提供 main 的面板，接上它的兩行只能放這裡",
   "replace_with": "不回收：這兩行就是預熱池唯一的接點；不要預熱池就刪掉那個模組，這兩行什麼都不做", "remove_by": "不回收",
-  "raises": {"modules/主控面板/iplot.py": 131}}
+  "raises": {"modules/主控面板/iplot.py": 131}},
+ {"id": "D185", "where": ["modules/核心/core/core.py Core._first（call、call_here 用）、_told"],
+  "why": "同一個角色有兩個以上的模組提供時，核心靜默用掃描順序第一個，另一個無聲失效（2026-12-01 命名空間盤點）；誰被用是執行的事，只有核心看得到全部，說一句要放在核心",
+  "replace_with": "不回收：之後若改成讓使用者選用哪一個，選擇也放在這裡", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1047}},
+ {"id": "D186", "where": ["modules/核心/core/core.py Core.prefer、_chosen，providers 把使用者選的排第一", "modules/主控面板/panel_web.py 右鍵選單的「讓『…』負責「角色」」（WebPanel.contested、menu、Bridge.menu_pick）", "modules/主控面板/panel_text.py menu_prefer"],
+  "why": "同一個角色有兩個以上的模組提供時，D185 只說用哪一個；使用者要能自己換、換了要記住（.local/roles.json），只用滑鼠就能選。誰被用是執行的事，記住的選擇要放在排順序的那一處（providers），面板只畫選項",
+  "replace_with": "不回收：這是 D185 預留的位置", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1059, "modules/主控面板/panel_web.py": 317, "modules/主控面板/panel_text.py": 31}}
 ]
