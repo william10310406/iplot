@@ -24,7 +24,7 @@ from .types import ErrorInfo, ModuleInfo, Result
 # 工作程序的入口：argv[1] 是 core 所在的資料夾。拿掉 -c 放進來的 ''，工作目錄裡的同名檔才不會蓋掉標準庫
 ENTRY = "import sys; sys.path[:] = [sys.argv[1]] + [p for p in sys.path if p]; from core import worker; worker.main()"
 # 工作程序可以要主程序做的事：面板的對話框與訊息區、重掃、開始跑另一個模組（不等它）
-# memory：要某個模組存著的 memory（JSON 文字，D178、D181：用到才拿，主程序讀它的 .local/memory.json）
+# memory：要某個模組存著的 memory（JSON 文字，D178、D184：用到才拿，主程序讀它的 .local/memory.json）
 SERVED = ("log", "report", "ask", "confirm", "choose_files", "choose_folder", "rescan", "start", "paging", "restart", "memory")
 
 
@@ -39,8 +39,9 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     except OSError:
         err = None  # 記錄檔寫不了：錯誤輸出留在終端機
     try:
-        proc = subprocess.Popen([sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)],
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home)
+        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開
+        proc = (getattr(core, "spawner", None) or subprocess.Popen)([sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)],
+                                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home)
     except OSError as exc:
         message = T["worker_failed"].format(message=core._why(exc))
         return Result(False, ErrorInfo("WorkerFailed", message, None, None, "", "core", None), 0.0, "")

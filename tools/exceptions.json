@@ -23,5 +23,9 @@
  {"id": "D182", "where": ["modules/核心/core/events.py（新檔：每按一次、每次角色被叫記一筆事件到 .local/events/，只記形狀）", "modules/核心/core/core.py Core.note 與 press 的 caller、role", "modules/核心/core/worker.py 工作程序把事件交回主程序寫"],
   "why": "William 要「每個模組是一個神經元、邊用邊訓練、大家一起讓模型變聰明」：誰叫了誰、成不成功是訓練的原料，只有核心看得到每一次呼叫；只記不判斷，怎麼用是模組的事",
   "replace_with": "不回收：上傳、訓練、版本族譜都讀這份紀錄（記憶檢查設計稿）", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1039}}
+  "raises": {"modules/核心/core": 1039}},
+ {"id": "D184", "where": ["modules/主控面板/iplot.py start 開面板前問一次 worker.spawn，把預熱池給的函式交給核心（129 → 131）"],
+  "why": "預熱池（先開好等著的工作程序）做成獨立的模組，核心一行不加、一般模組一行不動；它要活在主程序裡，主程序裡由模組接手的只有提供 main 的面板，接上它的兩行只能放這裡",
+  "replace_with": "不回收：這兩行就是預熱池唯一的接點；不要預熱池就刪掉那個模組，這兩行什麼都不做", "remove_by": "不回收",
+  "raises": {"modules/主控面板/iplot.py": 131}}
 ]
