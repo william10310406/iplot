@@ -5,7 +5,7 @@
 做法都在旁邊的 workshop.py，清單那一頁是 page.html。清單最上面那一行與每一列的上傳者，都是清單給的。按了才會連網。
 清單裡有維護者上傳、比自己新的工作坊，就先把自己換掉再開（selfupdate.py，D158）：工作坊是修其他模組的那一個，它一定要能開。
 
-這個檔只用 iPLoT 0.5 起就有的 app.home、app.config.workshop_url、app.log、app.page、app.rescan；
+這個檔只用 iPLoT 0.5 起就有的 app.home、app.config.workshop_url、app.api_version、app.log、app.page、app.rescan；
 後來才有的東西（「互通」的另開視窗）先試，不行就照舊在這裡開（tests/test_workshop_every_core.py 在每一版核心上跑過）。"""
 import importlib.util
 import os
@@ -40,11 +40,12 @@ def run(app):
                        "或清單暫時壞了；確認之後再雙擊一次「工作坊」。")
     except workshop.NETWORK as exc:
         return app.log(f"工作坊的清單抓不下來：{workshop.plain(exc)}。也請確認 config.py 的 WORKSHOP_URL 沒有寫錯，再雙擊一次「工作坊」。")
-    if _updated_self(app, entries):  # 已經換成新版、而且新版已經開過清單了
+    api = getattr(app, "api_version", 0)  # 這台 iPLoT 的指令集版本：清單照它篩（D179）
+    if _updated_self(app, workshop.fitting(entries, api)):  # 已經換成新版、而且新版已經開過清單了
         return
     modules_dir = Path(app.home) / "modules"
     template = (Path(__file__).parent / "page.html").read_text(encoding="utf-8")
-    app.page("工作坊", workshop.render(entries, modules_dir, template, notice), workshop.Api(app, entries, modules_dir))
+    app.page("工作坊", workshop.render(entries, modules_dir, template, notice, api), workshop.Api(app, entries, modules_dir))
     app.rescan()  # 頁面關掉之後：新裝的模組出現在面板上
 
 

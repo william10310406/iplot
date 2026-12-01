@@ -101,7 +101,7 @@ def test_r11_throwing_away_a_childs_errors(tree):
 
 
 def test_r12_own_files_named_like_the_stdlib_or_the_kernel(tree):
-    """模組資料夾在 sys.path 最前面：自己的 calendar.py 蓋掉標準庫，自己的 core.py 反而拿到 iPLoT 的核心（D179）。"""
+    """模組資料夾在 sys.path 最前面：自己的 calendar.py 蓋掉標準庫，自己的 core.py 反而拿到 iPLoT 的核心（D180）。"""
     (tree / "甲" / "json").mkdir()
     (tree / "甲" / "json" / "__init__.py").write_text("", encoding="utf-8")
     (tree / "甲" / "子").mkdir()
