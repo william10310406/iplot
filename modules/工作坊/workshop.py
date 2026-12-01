@@ -3,7 +3,10 @@
 
 規矩（D70）：只寫進自己裝的那個 modules/<名稱>/ 與暫存資料夾；覆蓋前，舊資料夾整個存進它自己的 .history/；
 從這裡裝進來的模組帶著空檔案 .unconfirmed，第一次執行前 iPLoT 會先問一次。
-新的清單在 uploads 這個鍵（D107），沒有才讀 modules；頂層的 notice 是清單最上面那一行。"""
+新的清單在 uploads 這個鍵（D107），沒有才讀 modules；頂層的 notice 是清單最上面那一行。
+照核心版本篩（D179，學 Minecraft 的「這個模組支援哪些版本」）：每一筆可以有 min_api（模組頂層的 MIN_API）與 versions
+（舊版，每一版一樣有 version、zip_url、sha256、min_api）。這台 iPLoT 的 api_version 不夠的那幾版不給裝，改給裝得了的最新一版；
+沒寫 min_api 的當成每一版 iPLoT 都能裝（舊的模組不因為沒寫就被擋掉）。"""
 import contextlib
 import errno
 import hashlib
@@ -15,6 +18,7 @@ import re
 import shutil
 import socket
 import ssl
+import tempfile
 import threading
 import unicodedata
 import urllib.error
@@ -22,6 +26,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from datetime import datetime
+from pathlib import Path
 
 ORIGIN, UNCONFIRMED = ".origin", ".unconfirmed"
 # 各台電腦自己的東西：不進包、包裡夾帶了也不裝（跟 tools/publish.py 的 SKIP 要一樣）。
@@ -29,7 +34,7 @@ ORIGIN, UNCONFIRMED = ".origin", ".unconfirmed"
 SKIP = {".history", ".origin", ".unconfirmed", "__pycache__", ".ds_store"}
 NETWORK = (OSError, http.client.HTTPException)  # 連不上、逾時、連到一半斷掉、伺服器沒回話
 LABELS = {"absent": "未安裝", "installed": "已安裝", "update": "可更新", "modified": "已修改", "unknown": "版本未知",
-          "bundled": "隨附模組"}
+          "bundled": "隨附模組", "too_new": "要較新的 iPLoT"}
 BUTTONS = {"absent": "安裝", "update": "換成新版", "modified": "覆蓋", "unknown": "覆蓋"}  # 已安裝、隨附模組的沒有按鈕
 # iPLoT 自己要用的隨附模組：工作坊不覆蓋（覆蓋之後帶著 .unconfirmed，右鍵動作每次先問、啟動時要安裝介面卻沒辦法回答）
 BUNDLED = ("作業系統", "更新", "工作坊")
@@ -39,6 +44,9 @@ MAINTAINERS = ("william10310406",)
 RISK_NOTE = "這是其他人寫的程式，沒有經過審查，能讀寫你電腦上的所有檔案。只安裝你信任的人做的模組。"
 CONFIRM = "需要確認"  # 已修改、版本未知的要先確認才覆蓋：page.html 看到這個回答就不會當成裝好了
 NEEDED = ("name", "version", "zip_url", "sha256")  # 索引的每一筆至少要有這幾項
+PICKED = "換成這一版"  # 在版本選單挑了別的版本時，那一列的按鈕
+TOO_NEW_NOTE = "這個模組要較新的 iPLoT（指令集第 {need} 版，這台是第 {have} 版）。按「更新」換成新版的 iPLoT 之後，再回來裝。"
+OLDER_NOTE = "最新的 {latest} 版要較新的 iPLoT（指令集第 {need} 版，這台是第 {have} 版），這裡先給你裝得了的 {offer} 版。"
 MISMATCH = "無法安裝：下載的檔案跟清單對不上。清單可能剛更新過，關掉工作坊再開一次；再不行就是檔案有問題"
 
 
@@ -109,6 +117,48 @@ def read_index(url, timeout=15):
     return read_listing(url, timeout)[0]
 
 
+def needs(entry):
+    """這一筆要的指令集版本（min_api）；沒寫、或不是整數，就是 0：每一版 iPLoT 都能裝。"""
+    value = entry.get("min_api")
+    return value if type(value) is int else 0
+
+
+def _parts(version):
+    """版本號的數字：「1.2.0」→ (1, 2, 0)。「+」後面的不算（留給之後每個人自己長出來的版本，例如 1.2.0+本機.3，
+    記得它從哪一個公開版本分出來）；不是數字丟 ValueError。"""
+    return tuple(int(p) for p in str(version).partition("+")[0].split("."))
+
+
+def _version_key(version):
+    try:
+        return (1, _parts(version))
+    except ValueError:
+        return (0, ())
+
+
+def choices(entry, api):
+    """這台 iPLoT（api 是它的 api_version；None 表示不篩）裝得了的每一版，新的在前。第一筆是最新那一版本身，
+    其他的是 versions 裡的舊版：名稱、上傳者、說明照最新那一筆，版本、網址、sha256、min_api、notes 用那一版的。
+    versions 裡格式不對的那一版略過，不讓整份清單讀不了。"""
+    found, seen = [entry], {str(entry["version"])}
+    versions = entry.get("versions")
+    for old in versions if isinstance(versions, list) else []:
+        if not (isinstance(old, dict) and all(k in old for k in NEEDED[1:])
+                and all(isinstance(old[k], str) for k in ("zip_url", "sha256"))) or str(old["version"]) in seen:
+            continue
+        seen.add(str(old["version"]))
+        base = {k: v for k, v in entry.items() if k not in ("versions", "notes", "min_api")}
+        found.append({**base, **{k: old[k] for k in ("zip_url", "sha256", "min_api", "notes") if k in old},
+                      "version": str(old["version"])})
+    found[1:] = sorted(found[1:], key=lambda e: _version_key(e["version"]), reverse=True)
+    return [e for e in found if api is None or needs(e) <= api]
+
+
+def fitting(entries, api):
+    """清單換成這台 iPLoT 裝得了的那一版（每個模組各自最新的那一版）；一版都裝不了的拿掉。工作坊換自己時用。"""
+    return [offer[0] for offer in (choices(e, api) for e in entries) if offer]
+
+
 def read_origin(folder):
     """讀模組資料夾裡的 .origin（一行一個「key: value」）。沒有這個檔回 None；
     讀不懂、或少了 url／version／sha256／digest／files 任何一項，回空的 dict（當作壞掉）。"""
@@ -160,7 +210,7 @@ def _module_dirs(folder, rels):
 
 def _newer(current, latest):
     try:
-        return tuple(int(p) for p in str(latest).split(".")) > tuple(int(p) for p in str(current).split("."))
+        return _parts(latest) > _parts(current)
     except ValueError:
         return False
 
@@ -352,10 +402,11 @@ def install(entry, modules_dir, confirmed=False):
         raise ValueError("清單裡的模組名稱不是單純的資料夾名")
     if _bundled(name, modules_dir) or state(entry, modules_dir) == "bundled":
         raise ValueError(f"「{name}」是跟著 iPLoT 一起來的隨附模組，工作坊不覆蓋它")
-    folder, tmp = modules_dir / name, modules_dir / ".workshop-tmp"
+    folder = modules_dir / name
     if folder.is_symlink():
         raise ValueError(f"「{name}」是一個符號連結，不裝進去")
-    shutil.rmtree(tmp, ignore_errors=True)
+    # 每次一個自己的暫存資料夾：每按一次是一個程序（D161），兩個工作坊視窗同時裝東西時不會互相刪掉對方的暫存檔
+    tmp = Path(tempfile.mkdtemp(dir=modules_dir, prefix=".workshop-tmp-"))
     try:
         package = download(entry["zip_url"], tmp / "package.zip", entry["sha256"])
         with zipfile.ZipFile(package) as z:
@@ -416,23 +467,42 @@ def by_maintainer(author):
     return isinstance(author, str) and author.casefold() in MAINTAINERS
 
 
-def render(entries, modules_dir, template, notice=""):
+def render(entries, modules_dir, template, notice="", api=None):
     """把清單變成 page.html 裡的一列列（放進 template 的 {rows}），清單最上面那一行放進 {notice}。
+    api 是這台 iPLoT 的 api_version：每一列給裝得了的最新一版，一版都裝不了就說要較新的 iPLoT（D179）；None 表示不篩。
     清單是從網路來的，裡面的字一律當文字，不當 HTML；notice、author、warning 不是字串、或只有空白，就當沒有。"""
     text = notice if isinstance(notice, str) else ""
     box = f'<p class="notice">{html.escape(text)}</p>' if text.strip() else ""
     template = template.replace("{notice}", box, 1)  # 只換第一個；要在換 {rows} 之前，免得說明文字裡的字被換掉
     rows = []
     for entry in entries:
-        now = state(entry, modules_dir)
+        offers = choices(entry, api)
+        offer = offers[0] if offers else entry
+        now = state(offer, modules_dir)
         name = html.escape(str(entry["name"]), quote=True)
         mine = by_maintainer(entry.get("author"))
         risk = "" if mine else f' data-risk="{html.escape(RISK_NOTE, quote=True)}"'  # 按之前先問一次，page.html 照這句顯示
         ask = int(now in ("modified", "unknown") or not mine)
-        button = (f'<button type="button" data-name="{name}" data-ask="{ask}"{risk}>'
-                  f"{BUTTONS[now]}</button>") if now in BUTTONS else ""
+        fit = ""  # 跟核心版本有關的那一句（D179）
+        if not offers and now != "bundled":
+            fit = TOO_NEW_NOTE.format(need=needs(entry), have=api)
+            label, button = LABELS["too_new" if now == "absent" else now], ""
+        else:
+            if offer is not entry:
+                fit = OLDER_NOTE.format(latest=entry["version"], need=needs(entry), have=api, offer=offer["version"])
+            label = LABELS[now]
+            button = (f'<button type="button" data-name="{name}" data-ask="{ask}"{risk}>'
+                      f"{BUTTONS[now]}</button>") if now in BUTTONS else ""
+            if len(offers) > 1 and now != "bundled":  # 版本選單：預設是裝得了的最新一版，也可以挑舊的（D179）
+                if not button:  # 已經是這一版：挑了別的版本才出現按鈕，換掉現在的要先問一次
+                    button = (f'<button type="button" data-name="{name}" data-ask="1"{risk} hidden>'
+                              f"{PICKED}</button>")
+                items = "".join(f'<option value="{html.escape(o["version"], quote=True)}">{html.escape(o["version"])}</option>'
+                                for o in offers)
+                button = f'<select class="pick" aria-label="版本">{items}</select> ' + button
+        fit = f'<div class="fit">{html.escape(fit)}</div>' if fit else ""
         note = f'<div class="note">{BUNDLED_NOTE}</div>' if now == "bundled" else ""
-        notes = entry.get("notes") or ""  # 這一版改了什麼（D78）；舊的索引沒有這一項
+        notes = offer.get("notes") or ""  # 這一版改了什麼（D78）；舊的索引沒有這一項
         notes = f'<div class="notes">這一版：{html.escape(str(notes))}</div>' if notes else ""
         line = uploader(entry.get("author")) + ("（維護者）" if mine else "")
         author = f'<div class="author">{html.escape(line)}</div>' if line else ""
@@ -441,9 +511,9 @@ def render(entries, modules_dir, template, notice=""):
         rows.append(
             f'<tr><td class="icon">{html.escape(str(entry.get("icon") or ""))}</td>'
             f'<td><b>{name}</b>{author}<div class="desc">{html.escape(str(entry.get("description") or ""))}</div>'
-            f'{notes}{warning}{note}</td>'
-            f'<td class="ver">{html.escape(str(entry["version"]))}</td>'
-            f'<td class="state">{LABELS[now]}</td><td class="act">{button}</td></tr>')
+            f'{notes}{warning}{fit}{note}</td>'
+            f'<td class="ver">{html.escape(str(offer["version"]))}</td>'
+            f'<td class="state">{label}</td><td class="act">{button}</td></tr>')
     head, mark, tail = template.rpartition("{rows}")  # 只換最後一個：前面的說明文字裡提到它也沒關係
     return head + "\n".join(rows) + tail if mark else template
 
@@ -453,14 +523,21 @@ class Api:
 
     def __init__(self, app, entries, modules_dir):
         self._app, self._entries, self._modules_dir = app, entries, modules_dir
+        self._api = getattr(app, "api_version", 0)  # 0.5 起的核心都有；這台裝不了的版本不裝（D179）
         self._lock = threading.Lock()  # 清單頁可以連按兩列；安裝一次只做一個（它們共用暫存資料夾）
 
-    def install(self, name, confirmed=False):
+    def install(self, name, confirmed=False, version=None):
         """安裝、更新或覆蓋 name，回新的狀態（中文）。已修改、版本未知的，還有更新會蓋掉模組自己存的檔的（D77），
-        要 confirmed 才做，否則回 CONFIRM、什麼都不動。出錯回一句「無法安裝：…」，不丟例外。"""
+        要 confirmed 才做，否則回 CONFIRM、什麼都不動。出錯回一句「無法安裝：…」，不丟例外。
+        version 是在版本選單挑的那一版；沒給就是這台 iPLoT 裝得了的最新一版（D179）。"""
         entry = next((e for e in self._entries if e["name"] == name), None)
         if entry is None:
             return f"無法安裝：清單裡沒有「{name}」"
+        offers = choices(entry, self._api)
+        entry = offers[0] if offers and version is None else next((e for e in offers if e["version"] == str(version)), None)
+        if entry is None:
+            which = "" if version is None else f"的 {version} 版"
+            return f"無法安裝：「{name}」{which}要較新的 iPLoT。按「更新」換成新版的 iPLoT 之後再試一次"
         try:
             with self._lock:
                 if state(entry, self._modules_dir) in ("modified", "unknown") and not confirmed:
