@@ -1,0 +1,188 @@
+"""在 GPU（例如學校的 A100）上用 PyTorch＋LoRA 訓練共同模型，資料格式跟 MLX 版一樣（to_train.py 的輸出）。
+
+    pip install torch transformers peft accelerate
+    python3 tools/simulate/train_torch.py <訓練資料夾> --model Qwen/Qwen2.5-1.5B-Instruct --out <輸出資料夾>
+    python3 tools/simulate/eval.py <訓練資料夾> --hf-model Qwen/Qwen2.5-1.5B-Instruct --adapter <輸出資料夾>/best
+
+- 只對 assistant 的回答算損失（題目本身不學）。
+- 每 --eval-every 步用整份 valid 算一次 val loss（MLX 版只抽 25 批，雜訊大），最好的那份存在 <out>/best。
+- 連續 --patience 次 val 沒進步就停。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+
+def load(path: Path) -> list[list[dict]]:
+    return [json.loads(x)["messages"] for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+def encode(tok, msgs: list[dict], max_len: int):
+    prompt = tok.apply_chat_template(msgs[:-1], add_generation_prompt=True, tokenize=False)
+    full = prompt + msgs[-1]["content"] + tok.eos_token
+    p_ids = tok(prompt, add_special_tokens=False)["input_ids"]
+    ids = tok(full, add_special_tokens=False)["input_ids"]
+    if len(ids) > max_len:  # 太長：從題目的前面砍（保留畫面與答案）
+        cut = len(ids) - max_len
+        if cut >= len(p_ids):
+            return None
+        ids, p_ids = ids[cut:], p_ids[cut:]
+    labels = [-100] * len(p_ids) + ids[len(p_ids):]
+    return ids, labels
+
+
+def batches(data, bs, pad_id, shuffle, rng):
+    idx = list(range(len(data)))
+    if shuffle:
+        rng.shuffle(idx)
+    import torch  # noqa: PLC0415
+
+    for i in range(0, len(idx), bs):
+        chunk = [data[j] for j in idx[i:i + bs]]
+        n = max(len(x[0]) for x in chunk)
+        ids = torch.full((len(chunk), n), pad_id)
+        lab = torch.full((len(chunk), n), -100)
+        att = torch.zeros((len(chunk), n), dtype=torch.long)
+        for k, (a, b) in enumerate(chunk):
+            ids[k, :len(a)] = torch.tensor(a)
+            lab[k, :len(b)] = torch.tensor(b)
+            att[k, :len(a)] = 1
+        yield ids, lab, att
+
+
+def args(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("data", type=Path)
+    ap.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--epochs", type=float, default=2)
+    ap.add_argument("--bs", type=int, default=8)
+    ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--rank", type=int, default=16)
+    ap.add_argument("--max-len", type=int, default=3072)
+    ap.add_argument("--eval-every", type=int, default=200)
+    ap.add_argument("--patience", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=0)
+    return ap.parse_args(argv)
+
+
+def setup(a):
+    """載入模型、套上 LoRA。"""
+    import torch  # noqa: PLC0415
+    from peft import LoraConfig, get_peft_model  # noqa: PLC0415
+    from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
+
+    torch.manual_seed(a.seed)
+    tok = AutoTokenizer.from_pretrained(a.model)
+    model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="cuda")
+    model.gradient_checkpointing_enable()
+    model.enable_input_require_grads()
+    model = get_peft_model(model, LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
+                                             target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                                                             "gate_proj", "up_proj", "down_proj"]))
+    model.print_trainable_parameters()
+    return tok, model
+
+
+def val_loss(model, valid, bs, pad):
+    """整份 valid 的平均 token 損失。"""
+    import torch  # noqa: PLC0415
+
+    model.eval()
+    tot, n = 0.0, 0
+    with torch.no_grad():
+        for ids, lab, att in batches(valid, bs, pad, False, None):
+            out = model(input_ids=ids.cuda(), attention_mask=att.cuda(), labels=lab.cuda())
+            k = int((lab[:, 1:] != -100).sum())
+            tot, n = tot + out.loss.item() * k, n + k
+    model.train()
+    return tot / max(n, 1)
+
+
+class Keeper:
+    """記錄、存最好的那份、決定要不要提早停。"""
+
+    def __init__(self, a, model, tok):
+        self.a, self.model, self.tok = a, model, tok
+        a.out.mkdir(parents=True, exist_ok=True)
+        self.log = (a.out / "log.jsonl").open("a", encoding="utf-8")
+        self.best, self.bad, self.t0 = float("inf"), 0, time.time()
+
+    def write(self, rec):
+        rec["sec"] = round(time.time() - self.t0)
+        print(json.dumps(rec), flush=True)
+        self.log.write(json.dumps(rec) + "\n")
+        self.log.flush()
+
+    def check(self, step, v) -> bool:
+        """回傳 True 表示該停了。"""
+        self.write({"step": step, "val_loss": round(v, 4)})
+        if v < self.best:
+            self.best, self.bad = v, 0
+            self.model.save_pretrained(self.a.out / "best")
+            self.tok.save_pretrained(self.a.out / "best")
+            (self.a.out / "best" / "step.txt").write_text(str(step))
+            return False
+        self.bad += 1
+        if self.bad >= self.a.patience:
+            print(f"val 連續 {self.bad} 次沒進步，停在第 {step} 步；最好的是 {self.best:.4f}", flush=True)
+            return True
+        return False
+
+
+def train_loop(a, model, tok, train, valid, pad) -> tuple[int, Keeper]:
+    import torch  # noqa: PLC0415
+    from transformers import get_cosine_schedule_with_warmup  # noqa: PLC0415
+
+    rng = random.Random(a.seed)
+    steps = math.ceil(len(train) / a.bs * a.epochs)
+    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=a.lr, weight_decay=0.0)
+    sched = get_cosine_schedule_with_warmup(opt, max(10, steps // 50), steps)
+    keep, step = Keeper(a, model, tok), 0
+    model.train()
+    while step < steps:
+        for ids, lab, att in batches(train, a.bs, pad, True, rng):
+            loss = model(input_ids=ids.cuda(), attention_mask=att.cuda(), labels=lab.cuda()).loss
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
+            step += 1
+            if step % 20 == 0:
+                keep.write({"step": step, "train_loss": round(loss.item(), 4), "lr": sched.get_last_lr()[0]})
+            if (step % a.eval_every == 0 or step == steps) and keep.check(step, val_loss(model, valid, a.bs, pad)):
+                return step, keep
+            if step >= steps:
+                break
+    return step, keep
+
+
+def main(argv=None):
+    a = args(argv)
+    tok, model = setup(a)
+    pad = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
+
+    def prep(name):
+        rows = [encode(tok, m, a.max_len) for m in load(a.data / f"{name}.jsonl")]
+        kept = [r for r in rows if r]
+        print(f"{name}: {len(kept)} 題（太長丟掉 {len(rows) - len(kept)}）", flush=True)
+        return kept
+
+    step, keep = train_loop(a, model, tok, prep("train"), prep("valid"), pad)
+    model.save_pretrained(a.out / "last")
+    manifest = a.data / "manifest.json"
+    if manifest.exists():
+        (a.out / "manifest.json").write_text(manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    print(json.dumps({"best_val": keep.best, "steps": step, "minutes": round((time.time() - keep.t0) / 60, 1)}),
+          flush=True)
+
+
+if __name__ == "__main__":
+    main()
