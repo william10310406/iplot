@@ -69,6 +69,7 @@ def main(argv=None):
     ap.add_argument("data", type=Path)
     ap.add_argument("--hf-model", required=True)
     ap.add_argument("--adapter")
+    ap.add_argument("--4bit", dest="q4", action="store_true")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--bs", type=int, default=16)
@@ -76,7 +77,7 @@ def main(argv=None):
 
     from eval import load_hf  # noqa: PLC0415
 
-    model, tok = load_hf(a.hf_model, a.adapter)
+    model, tok = load_hf(a.hf_model, a.adapter, a.q4)
     tok.padding_side = "right"
     test, cands = targets(a.data)
     with a.out.open("w", encoding="utf-8") as f:
