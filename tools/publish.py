@@ -7,7 +7,7 @@
     update.json        「更新」讀的：版本、zip 的網址與 sha256、這一版改了什麼（取自 CHANGELOG.md 那一節）
     模組/<名稱>.zip    每個模組一包，最上層是 <名稱>/
     index.json         「工作坊」讀的：每個模組的名稱、版本、網址、sha256、說明、圖示、這一版改了什麼
-    index.html         給還沒裝 iPLoT 的人看的一頁：同一份資料
+    index.html         給還沒裝 iPLoT 的人看的一頁：同一份資料，加上 --out 裡留著的每一個舊版核心包（D179）
     .nojekyll          空檔：GitHub Pages 照原樣放出每個檔
 
 --base-url 是 --out 那個資料夾放上網之後對應的網址。iPLoT 自己的檔放在 GitHub Pages（D79）：
@@ -155,7 +155,7 @@ a {{ color: var(--accent); }}
 <p>解壓縮後雙擊 iPLoT.command；第一次啟動會自動安裝介面，要有網路。</p>
 <p class="notes">{notes}</p>
 </div>
-<h2>模組</h2>
+{older}<h2>模組</h2>
 {modules}
 </body>
 </html>
@@ -170,6 +170,41 @@ MODULE = """<div class="box">
 </div>"""
 
 
+OLDER = """<h2>舊版的 iPLoT</h2>
+<p>1.0 起每一版都留著（D179）。指令集版本就是 iPLoT 的 api_version：模組寫的 MIN_API 比它大的，那一版跑不了。</p>
+<div class="box">
+<ul>
+{items}</ul>
+</div>
+"""
+OLDER_ITEM = '<li><a href="{zip_url}">{name}</a> <span class="muted">指令集第 {api} 版</span><div class="sha">sha256 {sha256}</div></li>\n'
+
+
+def _core_api(zip_path: Path) -> str:
+    """核心的包裡 core/app.py 寫的 api_version；讀不到回 "?"。"""
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            name = next(n for n in z.namelist() if n.endswith("core/app.py"))
+            found = re.search(r"api_version: int = (\d+)", z.read(name).decode("utf-8", "replace"))
+    except (OSError, zipfile.BadZipFile, StopIteration):
+        return "?"
+    return found.group(1) if found else "?"
+
+
+FIRST_LISTED = (1, 0, 0)  # 核心從 1.0 起看 MIN_API；更早的舊版 bug 多，不列（William 2026-12-01：「比較新的再用」）
+
+
+def older_cores(out: Path, current: str) -> list[tuple[str, str, str]]:
+    """out 裡留著的其他版本的核心包（iPLoT-v<版本>.zip，FIRST_LISTED 起），新的在前：(檔名, api_version, sha256)。"""
+    found = []
+    for path in out.glob("iPLoT-v*.zip"):
+        m = re.fullmatch(r"iPLoT-v(\d+(?:\.\d+)*)\.zip", path.name)
+        version = tuple(map(int, m.group(1).split("."))) if m else ()
+        if m and path.name != current and version >= FIRST_LISTED:
+            found.append((version, path))
+    return [(p.name, _core_api(p), hashlib.sha256(p.read_bytes()).hexdigest()) for _, p in sorted(found, reverse=True)]
+
+
 def write_html(update: dict, entries: list[dict], out: Path, modules_site: str | None = None) -> Path:
     """out/index.html：給還沒裝 iPLoT 的人看的一頁，資料就是 update.json 與 index.json 那兩份。
     純 HTML 加內嵌的 CSS，沒有 JS、沒有外部資源；每個字都先 html.escape。"""
@@ -178,8 +213,12 @@ def write_html(update: dict, entries: list[dict], out: Path, modules_site: str |
                             notes=f'<p class="notes">這一版：{e(m.get("notes"))}</p>\n' if m.get("notes") else "",
                             zip_url=e(m["zip_url"]), sha256=e(m["sha256"])) for m in entries]
     modules = HERE + "\n" + "\n".join(blocks) if modules_site is None else SITE.format(url=e(modules_site))
-    page = PAGE.format(version=e(update["version"]), zip_url=e(update["zip_url"]), zip_name=e(update["zip_url"].rpartition("/")[2]),
-                       sha256=e(update["sha256"]), notes=e(update["notes"]), modules=modules)
+    base, _, zip_name = update["zip_url"].rpartition("/")
+    items = "".join(OLDER_ITEM.format(zip_url=e(f"{base}/{name}"), name=e(name.removesuffix(".zip")), api=e(api), sha256=e(sha))
+                    for name, api, sha in older_cores(out, zip_name))
+    page = PAGE.format(version=e(update["version"]), zip_url=e(update["zip_url"]), zip_name=e(zip_name),
+                       sha256=e(update["sha256"]), notes=e(update["notes"]), modules=modules,
+                       older=OLDER.format(items=items) if items else "")
     (out / "index.html").write_text(page, encoding="utf-8")
     return out / "index.html"
 

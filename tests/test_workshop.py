@@ -119,7 +119,7 @@ def test_install_writes_only_its_folder(workshop, mods, entry, tmp_path):
     before = {k: v for k, v in tree(tmp_path).items() if "/整理桌面/" not in k}
     workshop.install(entry, mods)
     assert {k: v for k, v in tree(tmp_path).items() if "/整理桌面/" not in k} == before
-    assert not (mods / ".workshop-tmp").exists()
+    assert not list(mods.glob(".workshop-tmp*"))
 
 
 def test_state_five_cases(workshop, mods, entry, src):
@@ -200,7 +200,7 @@ def test_install_snapshots_existing_folder(workshop, mods, entry, src):
 def test_install_rejects_bad_sha(workshop, mods, entry):
     with pytest.raises(ValueError):
         workshop.install({**entry, "sha256": "0" * 64}, mods)
-    assert not (mods / "整理桌面").exists() and not (mods / ".workshop-tmp").exists()
+    assert not (mods / "整理桌面").exists() and not list(mods.glob(".workshop-tmp*"))
 
 
 def test_download_mismatch_is_a_sha_mismatch(workshop, entry, tmp_path):
@@ -213,7 +213,7 @@ def test_download_mismatch_is_a_sha_mismatch(workshop, entry, tmp_path):
 def test_api_install_says_the_list_may_have_just_changed(workshop, mods, entry, tmp_path):
     api = workshop.Api(FakeApp(tmp_path), [{**entry, "sha256": "0" * 64}], mods)
     assert api.install("整理桌面") == workshop.MISMATCH
-    assert not (mods / "整理桌面").exists() and not (mods / ".workshop-tmp").exists()
+    assert not (mods / "整理桌面").exists() and not list(mods.glob(".workshop-tmp*"))
 
 
 def test_install_rejects_wrong_top_folder(workshop, mods, src):
@@ -438,7 +438,7 @@ def test_failed_install_puts_the_old_folder_back(workshop, mods, src, monkeypatc
     with pytest.raises(OSError):
         workshop.install(pack(src, "整理桌面", V2), mods)
     assert {k: v for k, v in tree(mods).items() if "/.history/" not in k} == before
-    assert not (mods / ".workshop-tmp").exists()
+    assert not list(mods.glob(".workshop-tmp*"))
 
 
 POSIX_USER = pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="靠 POSIX 的唯讀權限讓寫入失敗")
@@ -745,7 +745,7 @@ def test_update_asks_before_overwriting_a_file_the_module_made(workshop, mods, e
     api = workshop.Api(FakeApp(tmp_path), [newer], mods)
     before = tree(folder)
     assert api.install("整理桌面") == workshop.CONFIRM
-    assert tree(folder) == before and not (mods / ".workshop-tmp").exists()
+    assert tree(folder) == before and not list(mods.glob(".workshop-tmp*"))
     assert api.install("整理桌面", True) == workshop.LABELS["installed"]
     assert (folder / "帳本.csv").read_text(encoding="utf-8") == "作者的測試資料\n"
     [saved] = list((folder / ".history").glob("*-folder.zip"))
@@ -831,7 +831,7 @@ def test_two_installs_at_once_both_finish(workshop, mods, src, tmp_path):
         workshop.download = real
     assert answers == {"甲": workshop.LABELS["installed"], "乙": workshop.LABELS["installed"]}
     assert (mods / "甲" / "helper.py").read_text(encoding="utf-8") == "x = 1\n"
-    assert (mods / "乙" / "data" / "new.txt").is_file() and not (mods / ".workshop-tmp").exists()
+    assert (mods / "乙" / "data" / "new.txt").is_file() and not list(mods.glob(".workshop-tmp*"))
 
 
 def test_api_install_turns_any_download_trouble_into_a_sentence(workshop, mods, entry, tmp_path, monkeypatch):
@@ -1169,3 +1169,101 @@ def test_a_bad_name_is_blamed_on_the_list_not_the_index(workshop, mods, entry):
     """體驗 3-06：畫面上一律叫「清單」，不叫「索引」。"""
     answer = workshop.Api(FakeApp(mods.parent), [{**entry, "name": "../外面"}], mods).install("../外面")
     assert answer == "無法安裝：清單裡的模組名稱不是單純的資料夾名" and "索引" not in answer
+
+
+# 照核心版本篩（D179）：學 Minecraft「這個模組支援哪些版本」，工作坊只給這台 iPLoT 裝得了的那一版
+
+def versioned(src, latest_api=9, old_api=7):
+    """最新 2.0.0 要 latest_api，舊版 1.0.0 要 old_api、0.5.0 沒寫（舊的模組）。"""
+    old = pack(src / "1.0.0", "整理桌面", V1)
+    oldest = pack(src / "0.5.0", "整理桌面", {**V1, "helper.py": "x = 0\n"})
+    new = pack(src / "2.0.0", "整理桌面", V2)
+    return {**new, "version": "2.0.0", "min_api": latest_api, "notes": "新版",
+            "versions": [{"version": "0.5.0", "zip_url": oldest["zip_url"], "sha256": oldest["sha256"]},
+                         {"version": "1.0.0", "zip_url": old["zip_url"], "sha256": old["sha256"], "min_api": old_api,
+                          "notes": "舊版"}]}
+
+
+def app_with(tmp_path, api):
+    app = FakeApp(tmp_path)
+    app.api_version = api
+    return app
+
+
+def test_an_entry_without_min_api_fits_every_core(workshop, entry):
+    assert [e["version"] for e in workshop.choices(entry, 0)] == ["1.0.0"]
+
+
+def test_choices_are_the_versions_this_core_can_install_newest_first(workshop, src):
+    e = versioned(src)
+    assert [c["version"] for c in workshop.choices(e, 9)] == ["2.0.0", "1.0.0", "0.5.0"]
+    assert [c["version"] for c in workshop.choices(e, 8)] == ["1.0.0", "0.5.0"]
+    assert [c["version"] for c in workshop.choices(e, 3)] == ["0.5.0"]
+    older = workshop.choices(e, 8)[0]
+    assert older["name"] == "整理桌面" and older["notes"] == "舊版" and "versions" not in older
+
+
+def test_a_broken_old_version_is_skipped_not_the_whole_listing(workshop, src):
+    e = {**versioned(src), "versions": [{"version": "1.0.0"}, "壞掉", {"version": "0.1", "zip_url": 1, "sha256": "x"}]}
+    assert [c["version"] for c in workshop.choices(e, 9)] == ["2.0.0"]
+
+
+def test_render_offers_the_newest_version_this_core_can_install(workshop, mods, src):
+    html = workshop.render([versioned(src)], mods, "{rows}", api=8)
+    assert '<td class="ver">1.0.0</td>' in html and ">安裝</button>" in html
+    assert "最新的 2.0.0 版要較新的 iPLoT（指令集第 9 版，這台是第 8 版）" in html
+    assert "這一版：舊版" in html and '<option value="1.0.0">' in html and '<option value="2.0.0">' not in html
+
+
+def test_render_says_the_core_is_too_old_when_no_version_fits(workshop, mods, src):
+    e = versioned(src)
+    e["versions"] = [v for v in e["versions"] if "min_api" in v]
+    html = workshop.render([e], mods, "{rows}", api=6)
+    assert "要較新的 iPLoT</td>" in html and "<button" not in html and "<select" not in html
+    assert "指令集第 9 版，這台是第 6 版" in html
+
+
+def test_render_without_api_shows_the_latest_like_before(workshop, mods, src):
+    assert '<td class="ver">2.0.0</td>' in workshop.render([versioned(src)], mods, "{rows}")
+
+
+def test_an_installed_row_gets_a_hidden_button_for_picking_another_version(workshop, mods, src, tmp_path):
+    e = versioned(src)
+    assert workshop.Api(app_with(tmp_path, 9), [e], mods).install("整理桌面") == "已安裝"
+    html = workshop.render([e], mods, "{rows}", api=9)
+    assert "已安裝</td>" in html and 'data-ask="1"' in html and f"hidden>{workshop.PICKED}</button>" in html
+
+
+def test_install_takes_the_newest_version_this_core_can_install(workshop, mods, src, tmp_path):
+    api = workshop.Api(app_with(tmp_path, 8), [versioned(src)], mods)
+    assert api.install("整理桌面") == "已安裝"
+    assert (mods / "整理桌面" / "helper.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert workshop.read_origin(mods / "整理桌面")["version"] == "1.0.0"
+
+
+def test_install_a_picked_older_version_and_refuse_one_the_core_cannot_run(workshop, mods, src, tmp_path):
+    api = workshop.Api(app_with(tmp_path, 8), [versioned(src)], mods)
+    assert api.install("整理桌面", False, "0.5.0") == "已安裝"
+    assert (mods / "整理桌面" / "helper.py").read_text(encoding="utf-8") == "x = 0\n"
+    answer = api.install("整理桌面", True, "2.0.0")
+    assert answer.startswith("無法安裝：「整理桌面」的 2.0.0 版要較新的 iPLoT")
+    assert workshop.read_origin(mods / "整理桌面")["version"] == "0.5.0"
+
+
+def test_install_refuses_when_no_version_fits(workshop, mods, src, tmp_path):
+    e = versioned(src)
+    e["versions"] = []
+    assert workshop.Api(app_with(tmp_path, 8), [e], mods).install("整理桌面").startswith("無法安裝：「整理桌面」要較新的")
+    assert not (mods / "整理桌面").exists()
+
+
+def test_fitting_keeps_each_module_at_its_newest_fitting_version(workshop, src, entry):
+    e = versioned(src)
+    e["versions"] = [v for v in e["versions"] if "min_api" in v]
+    assert [(f["name"], f["version"]) for f in workshop.fitting([e, entry], 8)] == [("整理桌面", "1.0.0"), ("整理桌面", "1.0.0")]
+    assert [f["version"] for f in workshop.fitting([e], 6)] == []
+
+
+def test_a_local_suffix_after_plus_is_ignored_when_comparing_versions(workshop):
+    """之後每個人自己長出來的版本（1.2.0+本機.3）記得它從哪個公開版本分出來：比新舊只看「+」前面。"""
+    assert workshop._newer("1.2.0+本機.3", "1.3.0") and not workshop._newer("1.2.0+本機.3", "1.2.0")
