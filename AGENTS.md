@@ -23,6 +23,9 @@ from core import scan          # 核心的內部，下一版就可能改名
 from core.types import ModuleInfo
 ```
 
+自己的 `.py` 檔和資料夾也不要取 `core`、`ui` 或標準庫的名字（`calendar.py`、`json/`、`email.py`…）。**（R12）**
+模組跑的時候自己的資料夾在 `sys.path` 最前面：`core.py` 會靜默拿到 iPLoT 的核心、你的檔根本沒用到；`calendar.py` 反過來蓋掉標準庫，連標準庫裡用到它的地方（例如 `http.cookiejar`）都一起壞。取個帶模組特色的名字，例如 `cal_pages.py`。
+
 **2. 不准用名字或檔案路徑碰別的模組。要用別的模組的功能，用角色：`app.call`、`app.each`、`app.providers`。**（R1）
 
 ```python
@@ -82,7 +85,7 @@ import requests                  # 沒有退路、也沒宣告
 **7. 要別的模組的小工具，寧可抄一份也不要依賴它；抄的時候註明出處。**（人工；在 iPLoT 的 repo 裡由 `tests/test_copies.py` 擋：沒登記的抄本會紅）
 
 **8. 用到 `app` 在 `api_version` 4 以後才有的東西（`app.call`、`app.each`、`app.providers` 是 5，`app.start` 是 6），要嘛先 `hasattr(app, "call")` 判斷，要嘛頂層宣告 `MIN_API = 5`（iPLoT 1.0 起不夠新就不跑、會請使用者更新）。**（人工）
-使用者的 iPLoT 不一定是最新版。
+使用者的 iPLoT 不一定是最新版。工作坊也照 `MIN_API` 篩：iPLoT 不夠新的人看不到這一版，會改給他裝得了的舊版（D179）；沒寫就當成每一版都能裝。
 
 **9. 每台電腦自己的東西（設定、快取、`.pid`、登入資訊）不准放進上傳的包。**（工作坊收件時退回）
 現在的做法：寫在模組資料夾的點檔或 `設定.json`，並在 `.gitignore` 加一行。1.0 起統一放 `.local/`。
