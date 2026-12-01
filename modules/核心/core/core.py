@@ -76,7 +76,7 @@ class Core:
         self.home, self.config, self.view, self.safe = home, config, view, safe
         self.separate, self.remote, self._blobs = separate, remote, {}  # _blobs：工作程序交回來的 memory（pickle 過）
         self.memories: dict[Path, dict] = {}
-        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D180）
+        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D181）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -200,7 +200,7 @@ class Core:
         return self.run_role(found[0], role, args) if found else None
 
     def _first(self, role: str) -> list[ModuleInfo]:
-        """call、call_here 只用第一個提供者：有好幾個的時候在訊息區說用哪一個，同一組只說一次（D180；以前靜默）。
+        """call、call_here 只用第一個提供者：有好幾個的時候在訊息區說用哪一個，同一組只說一次（D181；以前靜默）。
         each 本來就交給每一個，不說。"""
         found = self.providers(role)
         if len(found) > 1 and (key := (role, tuple(m.folder for m in found))) not in self._told:
