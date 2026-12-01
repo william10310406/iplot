@@ -45,3 +45,6 @@ spikes/m6/
 modules/*/.installed
 # CI 的覆蓋率報告（tools/check_coverage.py 讀它）
 coverage.json
+
+# iPLoT 自己的本機記錄（例如使用者選了哪個模組負責某個角色，D186）
+/.local/

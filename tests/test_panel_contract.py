@@ -11,7 +11,7 @@ from core.core import Core
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = ("主控面板", "互通")  # 提供 main、run.outside 的模組
 PANEL_API = {"panel_api", "view", "config", "top", "children_of", "rescan", "press", "create", "action",
-             "providers", "call", "each", "call_here", "describe", "report_internal"}
+             "providers", "call", "each", "call_here", "describe", "report_internal", "spawner", "prefer"}
 
 
 def _is_core(node: ast.expr) -> bool:
@@ -63,4 +63,4 @@ def test_every_member_of_the_panel_api_exists_and_is_documented():
     assert f"panel_api = {Core.panel_api}" in section
     for name in PANEL_API:
         assert f"core.{name}" in section, f"docs/api.md 的面板介面沒寫 core.{name}"
-        assert name in ("view", "config", "panel_api") or callable(getattr(Core, name, None)), name
+        assert name in ("view", "config", "panel_api", "spawner") or callable(getattr(Core, name, None)), name

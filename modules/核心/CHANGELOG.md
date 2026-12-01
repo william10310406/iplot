@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 新增
+- 每按一次、每次角色被叫，記一筆事件到 iPLoT 資料夾的 `.local/events/YYYY-MM-DD.jsonl`（JSON Lines）：只記形狀不記內容，工作程序交回主程序寫；`IPLOT_EVENT_SOURCE`、`IPLOT_EVENT_TAGS` 蓋在每一筆上（D182）。
+- `app.memory` 存進模組自己的 `.local/memory.json`，iPLoT 關掉再開還在；只收 JSON 的值，放了別的東西那一次不存、訊息區說一句。程序之間傳的 memory 改成 JSON 文字，不再是 pickle（D181）。
+- 面板可以放一個 `core.spawner` 換掉開工作程序的方式（預熱池用的，D184）；核心的行數不變。
+
+### 變更
+- `call`、`call_here` 找到兩個以上的提供者時，在訊息區說會用哪一個（D185）。
+- 新的 `prefer(role, info)`：記住使用者選哪個模組負責一個角色（`.local/roles.json`），`providers`／`call`／`each` 先用它（D186）。
+
 ### 修正
 - 登記表：沒改過的 `iplot.py` 不再重新解析，掃描時每個資料夾只讀一次目錄；模組很多時找角色不再變慢（D178）。
 - 工作程序只拿用到的 memory，交回時只帶改過的，不會再把別的程序改過的蓋回舊的（D178）。

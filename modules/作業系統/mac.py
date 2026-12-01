@@ -125,7 +125,7 @@ def trash(app, path):
         return dest
 
 
-def activate(app, pid, run=subprocess.run):
+def activate(app, pid, *, run=subprocess.run):
     """把 pid 那個程序的視窗叫到最前面，叫到了回 True。載不進 AppKit（lib/ 裡的 pyobjc）、被系統拒絕都回 False，
     由呼叫的模組跟使用者說下一步。子程序的錯誤輸出不丟掉：留在這個程序的錯誤輸出（iPLoT 的 logs/worker.log）。"""
     try:

@@ -1,0 +1,217 @@
+{
+ "app.page": {
+  "version": 1,
+  "shape": "title, html, api=, owner=",
+  "kind": "local",
+  "meaning": "模組打開的頁面視窗",
+  "providers": [
+   "頁面"
+  ],
+  "users": [
+   "核心"
+  ],
+  "why": "pywebview 的 api 物件要在開視窗的那個程序裡被頁面的 JS 呼叫；視窗只能開在使用者眼前那台電腦（設計稿第 1 題，2026-11-30）"
+ },
+ "home": {
+  "version": 1,
+  "shape": "",
+  "kind": "value",
+  "meaning": "小視窗跑完要回去的地方",
+  "providers": [
+   "行事曆"
+  ],
+  "users": [
+   "互通"
+  ]
+ },
+ "main": {
+  "version": 1,
+  "shape": "core, note=, err=",
+  "kind": "local",
+  "meaning": "iPLoT 的主畫面",
+  "providers": [
+   "主控面板"
+  ],
+  "users": [
+   "互通",
+   "導覽列",
+   "核心"
+  ],
+  "why": "面板要拿核心本身（Core）來重掃、按下；面板就是這個程序的主畫面，本來就在本機"
+ },
+ "menu.module": {
+  "version": 1,
+  "shape": "info",
+  "kind": "value",
+  "meaning": "右鍵選單裡的項目",
+  "providers": [
+   "整理",
+   "版本"
+  ],
+  "users": [
+   "主控面板"
+  ],
+  "many": true
+ },
+ "os.activate": {
+  "version": 1,
+  "shape": "pid",
+  "kind": "value",
+  "meaning": "把視窗叫到最前面",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "主控面板",
+   "行事曆"
+  ]
+ },
+ "os.app_name": {
+  "version": 1,
+  "shape": "name",
+  "kind": "value",
+  "meaning": "Dock 上顯示的名字",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "主控面板",
+   "互通",
+   "頁面"
+  ]
+ },
+ "os.edit": {
+  "version": 1,
+  "shape": "path, editor, line",
+  "kind": "value",
+  "meaning": "用編輯器打開檔案",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "主控面板",
+   "互通",
+   "核心"
+  ]
+ },
+ "os.open": {
+  "version": 1,
+  "shape": "path",
+  "kind": "value",
+  "meaning": "打開檔案",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "核心"
+  ]
+ },
+ "os.requirements": {
+  "version": 1,
+  "shape": "",
+  "kind": "value",
+  "meaning": "選要裝的套件",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "核心"
+  ]
+ },
+ "os.reveal": {
+  "version": 1,
+  "shape": "path",
+  "kind": "value",
+  "meaning": "在 Finder 或檔案總管中顯示",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "核心"
+  ]
+ },
+ "os.terminal": {
+  "version": 1,
+  "shape": "path",
+  "kind": "value",
+  "meaning": "開終端機",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "核心"
+  ]
+ },
+ "os.trash": {
+  "version": 1,
+  "shape": "path",
+  "kind": "value",
+  "meaning": "把檔案移到垃圾桶",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "核心"
+  ]
+ },
+ "os.webview_ready": {
+  "version": 1,
+  "shape": "",
+  "kind": "value",
+  "meaning": "檢查網頁面板能不能開",
+  "providers": [
+   "作業系統"
+  ],
+  "users": [
+   "核心"
+  ]
+ },
+ "page.top": {
+  "version": 1,
+  "shape": "owner",
+  "kind": "value",
+  "meaning": "頁面最上面的導覽列",
+  "providers": [
+   "導覽列"
+  ],
+  "users": [
+   "頁面"
+  ]
+ },
+ "panel.error": {
+  "version": 1,
+  "shape": "error, recent, pressed",
+  "kind": "value",
+  "meaning": "面板上的錯誤要不要回報",
+  "providers": [
+   "回報與討論"
+  ],
+  "users": [
+   "主控面板"
+  ]
+ },
+ "run.outside": {
+  "version": 1,
+  "shape": "core, info, files, problem, config_error",
+  "kind": "local",
+  "meaning": "在面板外打開模組的小視窗",
+  "providers": [
+   "互通"
+  ],
+  "users": [],
+  "why": "在面板外跑模組的小視窗要拿核心本身與模組資訊開視窗；本來就在本機"
+ },
+ "worker.spawn": {
+  "version": 1,
+  "shape": "",
+  "kind": "local",
+  "meaning": "按下模組時開程序的方式（預熱池）",
+  "providers": [
+   "預熱池"
+  ],
+  "users": [
+   "主控面板"
+  ],
+  "why": "回傳開工作程序的函式（活的東西），由主控面板用 call_here 在面板程序裡拿，交給核心（D184）"
+ }
+}
