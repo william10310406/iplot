@@ -57,8 +57,8 @@ def usable(r: dict) -> str | None:
         return "動作格式不對"
     if r["action"].get("fallback"):
         return "大腦回的不是動作（解析失敗後的替代）"
-    if r.get("think") in (None, "", "random"):
-        return "沒有意圖文字（亂按大腦）"
+    if r.get("think") == "random":
+        return "亂按大腦"
     if len(json.dumps(r["view"], ensure_ascii=False, default=str)) > MAX_VIEW_CHARS * 3:
         return "畫面太大"
     code = r["action"].get("code")
@@ -81,7 +81,7 @@ def build(steps: list[dict], labels: dict | None = None, task: str = "both") -> 
                 view = json.dumps(r["view"], ensure_ascii=False, default=str)[:MAX_VIEW_CHARS]
                 user = (f"最近做過的事：\n{chr(10).join(history[-HISTORY:]) or '（剛打開 iPLoT）'}\n\n"
                         f"現在的畫面：\n{view}")
-                answer = json.dumps({"think": r["think"], **{k: v for k, v in r["action"].items() if k != "fallback"}}, ensure_ascii=False)
+                answer = json.dumps({**({"think": r["think"]} if r.get("think") else {}), **{k: v for k, v in r["action"].items() if k != "fallback"}}, ensure_ascii=False)
                 examples.append({"id": r["id"], "run": run, "persona": r.get("persona"), "task": "next",
                                  "source": r["source"],
                                  "messages": [{"role": "system", "content": SYSTEM},
@@ -196,6 +196,7 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--task", choices=["both", "next", "suggest"], default="both",
                     help="next：下一步按什麼；suggest：推斷需要什麼新模組（suggest.py）")
+    ap.add_argument("--holdout", type=Path, help="正在審的候選題 id（一行一個），審完前不進任何一份")
     ap.add_argument("--labels", type=Path, help="wish 的建議模組（label_wishes.py 的輸出，JSONL：id、module）")
     a = ap.parse_args(argv)
     labels = {}
@@ -203,6 +204,10 @@ def main(argv=None):
         labels = {r["id"]: r["module"] for r in map(json.loads, filter(str.strip, a.labels.read_text(encoding="utf-8").splitlines()))}
     examples, dropped = build(load_steps(a.dirs), labels, a.task)
     examples, reviewed = apply_reviews(examples, load_reviews(a.reviewed))
+    if a.holdout:  # 正在給人審的候選：審完前哪裡都不放，免得審完變評測題時已經被訓練看過
+        hold = set(a.holdout.read_text(encoding="utf-8").split()) - reviewed
+        dropped["審題中，先保留"] = sum(e["id"] in hold for e in examples)
+        examples = [e for e in examples if e["id"] not in hold]
     parts, info = split(examples, reviewed, a.max_synthetic, a.real_weight, a.valid_frac, a.bootstrap, a.seed)
     a.out.mkdir(parents=True, exist_ok=True)
     for name, rows in parts.items():
