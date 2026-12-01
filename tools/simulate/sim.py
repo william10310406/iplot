@@ -333,7 +333,7 @@ def build_core(home: Path, view: SimView, rec: Recorder):
     sys.path.insert(0, str(home / "modules" / "核心"))
     from core.core import Core, load_config  # noqa: PLC0415  要先把沙盒裡的核心放進 sys.path
 
-    native = (home / "modules" / "核心" / "core" / "events.py").is_file()  # 核心自己會記事件（kernel/events，D181）
+    native = (home / "modules" / "核心" / "core" / "events.py").is_file()  # 核心自己會記事件（kernel/events，D182）
     rec.native = native
 
     class SimCore(Core):

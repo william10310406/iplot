@@ -144,10 +144,27 @@ def test_the_workshop_updates_itself_first_on_every_core(tmp_path, tag):
     seen = press(home, url)
     folder = home / "modules" / "工作坊"
     assert seen["reports"] == [] and seen["pages"] == ["工作坊"], seen  # 清單只開一次，而且是新版開的
-    assert any("工作坊已自動更新：1.2.1 → 9.9.9" in line for line in seen["logs"]), seen["logs"]
+    assert any("工作坊已自動更新：1.3.0 → 9.9.9" in line for line in seen["logs"]), seen["logs"]
     assert b"NEW_VERSION_MARK" in (folder / "iplot.py").read_bytes()
     assert not (folder / ".unconfirmed").exists() and not (folder / ".origin").exists()
     assert list((folder / ".history").glob("*-folder.zip"))
+
+
+@needs_tags
+@pytest.mark.parametrize("tag", TAGS)
+def test_on_every_core_a_version_too_new_for_it_is_not_installed(tmp_path, tag):
+    """D179：最新的車車要的指令集比任何一版核心都新，清單裡的舊版沒寫 min_api：每一版核心上都裝舊版，不裝最新那一版。"""
+    home, url = setup(tmp_path, tag, with_new_workshop=False)
+    index = tmp_path / "site" / "index.json"
+    data = json.loads(index.read_text(encoding="utf-8"))
+    old = data["uploads"][0]
+    (index.parent / "new").mkdir()
+    new = entry(index.parent / "new", "車車", {"iplot.py": 'def run(app):\n    app.log("新版")\n'}, "0.2.0", "someone")
+    data["uploads"] = [{**new, "min_api": 999, "versions": [{k: old[k] for k in ("version", "zip_url", "sha256")}]}]
+    index.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    seen = press(home, url)
+    assert seen["reports"] == [] and seen["pages"] == ["工作坊"] and seen["installed"] == ["已安裝"], seen
+    assert "新版" not in (home / "modules" / "車車" / "iplot.py").read_text(encoding="utf-8")
 
 
 BROKEN_RUN = "import sys\nsys.exit('互通壞了：一啟動就結束，什麼都沒開')\n"

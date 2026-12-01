@@ -1,14 +1,14 @@
 """分散式第 1 階段（D178）：模組一多也不慢。
 登記表記住每個 iplot.py 讀出來的資訊，沒改過就不再解析；工作程序只拿用到的 memory，交回時只帶變了的。"""
 
+import json
 import os
-import pickle
 import time
 
 import pytest
 from conftest import FakeView, make_module
 
-from core import scan, worker
+from core import memory, scan, worker
 from core.core import Core
 from core.types import DEFAULT_CONFIG
 
@@ -73,8 +73,8 @@ def test_a_thousand_modules_are_found_quickly_once_registered(home, counted):
 
 def test_the_worker_asks_for_a_memory_only_when_a_module_uses_it():
     asked = []
-    stored = {"/A": pickle.dumps({"n": 1}), "/B": pickle.dumps({"n": 7})}
-    memories = worker.Memories(lambda folder: asked.append(folder) or stored.get(folder), {"/A": stored["/A"]})
+    stored = {"/A": json.dumps({"n": 1}), "/B": json.dumps({"n": 7})}
+    memories = memory.Memories(lambda folder: asked.append(folder) or stored.get(folder), {"/A": stored["/A"]})
     assert memories.setdefault("/A", {}) == {"n": 1} and asked == []
     assert memories.setdefault("/B", {}) == {"n": 7} and asked == ["/B"]
     assert memories.setdefault("/C", {}) == {} and asked == ["/B", "/C"]
@@ -82,23 +82,24 @@ def test_the_worker_asks_for_a_memory_only_when_a_module_uses_it():
 
 def test_the_worker_hands_back_only_what_changed():
     """以前整份帶回去：頁面開著的模組關掉時，會把開始時那份舊的 memory 蓋回別的程序已經改過的。"""
-    memories = worker.Memories(lambda folder: pickle.dumps({"n": 7}), {"/A": pickle.dumps({"n": 1})})
+    memories = memory.Memories(lambda folder: json.dumps({"n": 7}), {"/A": json.dumps({"n": 1})})
     memories.setdefault("/A", {})["n"] = 2
     memories.setdefault("/B", {})  # 拿了但沒改
     memories.setdefault("/C", {})["new"] = True
-    changed = memories.changed()
-    assert set(changed) == {"/A", "/C"}
-    assert pickle.loads(changed["/A"]) == {"n": 2}
+    changed, bad = memories.changed()
+    assert set(changed) == {"/A", "/C"} and bad == []
+    assert json.loads(changed["/A"]) == {"n": 2}
 
 
 def test_a_memory_that_cannot_be_restored_starts_empty():
-    memories = worker.Memories(lambda folder: b"not a pickle", {})
-    assert memories.setdefault("/A", {}) == {}
+    for text in ("not json", "[1, 2]", None):
+        assert memory.Memories(lambda folder, text=text: text, {}).setdefault("/A", {}) == {}
 
 
-def test_the_panel_side_answers_a_memory_request(home):
+def test_the_panel_side_answers_a_memory_request_from_disk(home):
     core = Core(home, DEFAULT_CONFIG, FakeView())
-    core._blobs[home / "A"] = pickle.dumps({"n": 3})
+    (home / "A").mkdir()
+    memory.write(home / "A", json.dumps({"n": 3}))
     replies = []
 
     class Pipe:
@@ -107,4 +108,4 @@ def test_the_panel_side_answers_a_memory_request(home):
 
     worker._serve(core, Pipe(), 1, "memory", (home / "A",))
     worker._serve(core, Pipe(), 2, "memory", (home / "B",))
-    assert replies == [("res", 1, True, core._blobs[home / "A"]), ("res", 2, True, None)]
+    assert replies == [("res", 1, True, '{"n": 3}'), ("res", 2, True, None)]

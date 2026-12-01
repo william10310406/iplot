@@ -1,5 +1,6 @@
 <!doctype html>
 <!-- 工作坊的清單頁。表格裡的那個記號由 workshop.render 換成一列列的模組；按鈕呼叫 Python 的 workshop.Api.install。
+     有好幾版裝得了的模組多一個版本選單（預設是裝得了的最新一版）；挑了別的版本，按鈕變成「換成這一版」。
      沒有任何外部資源。
      表格上面那個記號由 render 換成清單最上面那一行。 -->
 <html>
@@ -24,6 +25,8 @@ td { padding: 9px 8px; border-top: 1px solid var(--line); vertical-align: top; }
 .risk { margin-top: 4px; padding: 6px 8px; border: 2px solid var(--danger); border-radius: 7px; color: var(--danger);
   font-size: 12.5px; font-weight: 600; white-space: normal; }
 .warning { margin-top: 2px; color: var(--danger); font-size: 12.5px; white-space: pre-line; }
+.fit { margin-top: 2px; font-size: 12.5px; }
+select.pick { font: inherit; font-size: 13px; margin-right: 4px; }
 .desc, .ver, .note { color: var(--muted); font-size: 12.5px; }
 .notes { margin-top: 2px; font-size: 12.5px; white-space: pre-line; }
 .ver, .state, .act { white-space: nowrap; }
@@ -75,6 +78,23 @@ function ask(button, act) {
   }
 }
 
+// 版本選單：挑了預設以外的版本，按鈕變成「換成這一版」（已經是這一版、本來沒按鈕的，這時才出現）；挑回預設就還原
+list.addEventListener("change", (e) => {
+  const pick = e.target.closest("select.pick");
+  if (!pick) return;
+  const act = pick.closest(".act"), main = act.querySelector("button[data-name]");
+  for (const b of act.querySelectorAll("button[data-cancel], .risk, .note")) b.remove();
+  main.dataset.first = main.dataset.first || main.textContent;
+  main.dataset.hiddenFirst = main.dataset.hiddenFirst || (main.hidden ? "1" : "0");
+  main.dataset.askFirst = main.dataset.askFirst || main.dataset.ask;
+  const picked = pick.selectedIndex > 0;
+  main.textContent = picked ? "換成這一版" : main.dataset.first;
+  main.dataset.label = main.textContent;
+  main.hidden = !picked && main.dataset.hiddenFirst === "1";
+  main.dataset.ask = picked ? "1" : main.dataset.askFirst;  // 換成別的版本會蓋掉現在的，先問一次
+  delete main.dataset.sure;
+});
+
 list.addEventListener("click", (e) => {
   const button = e.target.closest("button");
   if (!button) return;
@@ -84,17 +104,18 @@ list.addEventListener("click", (e) => {
     main.dataset.ask = "1";
     delete main.dataset.sure;
     main.textContent = main.dataset.label;
-    act.replaceChildren(main);
+    act.replaceChildren(...[act.querySelector("select.pick"), main].filter(Boolean));
     return;
   }
   if (button.dataset.ask === "1") { ask(button, act); return; }
-  const enable = (on) => { for (const b of act.querySelectorAll("button")) b.disabled = !on; };
+  const enable = (on) => { for (const b of act.querySelectorAll("button, select")) b.disabled = !on; };
   const failed = (text) => { cell.textContent = text; cell.classList.add("bad"); enable(true); };
   enable(false);
   const before = cell.textContent;  // 要確認、或失敗時換回來
   cell.textContent = "安裝中…";
   cell.classList.remove("bad");
-  window.pywebview.api.install(main.dataset.name, main.dataset.sure === "1").then((answer) => {
+  const pick = act.querySelector("select.pick");
+  window.pywebview.api.install(main.dataset.name, main.dataset.sure === "1", pick ? pick.value : null).then((answer) => {
     if (answer === "需要確認") { cell.textContent = before; enable(true); if (main.dataset.sure !== "1") ask(main, act); return; }
     if (answer.startsWith("無法安裝")) { failed(answer); return; }
     cell.textContent = answer;
