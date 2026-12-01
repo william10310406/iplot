@@ -111,3 +111,16 @@ def test_suggest_from_create_and_wish(tmp_path):
     assert all("找不到" not in e["messages"][1]["content"] for e in ex)  # 學生看不到心裡話
     ex2, dropped = tt.build(tt.load_steps([d]), {}, "suggest")
     assert [e["id"] for e in ex2] == ["s:w2"] and dropped["有 wish 但還沒標建議"] == 1
+
+
+def test_unguessable_reviewed_goes_to_train_not_test(tmp_path):
+    d = _trace(tmp_path, [("a", 4, "real"), ("c", 10, None), ("d", 10, None)])
+    rev = tmp_path / "rev.jsonl"
+    rev.write_text("\n".join(json.dumps(r) for r in [
+        {"id": "c1", "verdict": "ok", "guessable": "yes"},
+        {"id": "c2", "verdict": "ok", "guessable": "no"}]), encoding="utf-8")
+    out = tmp_path / "o"
+    tt.main([str(d), "--out", str(out), "--reviewed", str(rev)])
+    m = _manifest(out)
+    assert "c1" in m["ids"]["test"] and "c2" not in m["ids"]["test"]
+    assert "c2" in m["ids"]["train"] + m["ids"]["valid"]

@@ -145,7 +145,8 @@ def apply_reviews(examples: list[dict], reviews: dict[str, dict]) -> tuple[list[
             e = {**e, "messages": e["messages"][:2] + [{"role": "assistant",
                                                         "content": json.dumps(new, ensure_ascii=False)}]}
         kept.append(e)
-        test_ids.add(e["id"])
+        if rv.get("guessable") != "no":  # 人說只看動作猜不出來：留著訓練，但不當評測題（不公平）
+            test_ids.add(e["id"])
     return kept, test_ids
 
 
