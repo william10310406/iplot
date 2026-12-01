@@ -23,6 +23,8 @@ RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS �
 - 你只看得到畫面上的東西（模組名稱、訊息、頁面文字、頁面上能用的功能）。不要假裝知道看不到的事。
 - 每一步只回一個 JSON 物件，不要任何其他文字。一定要有 "think"：用你的口吻寫一句現在在想什麼（繁體中文，20 字內），
   也一定要有 "do"。想結束就回 {"do":"quit","think":"..."}，不能只回 think。
+- 可有可無的 "wish"：你想做某件事、但畫面上找不到能做的功能時，用一句話寫你想要什麼（例："wish":"想幫模組改名"）。
+  只寫真的找不到的；找得到或沒有想要的就不要寫，不要硬編。
 
 依畫面種類能用的動作：
 panel（主面板）：
@@ -89,7 +91,7 @@ class ClaudeBrain:
             thought = _think_only(text) if r.stop_reason != "refusal" else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
-                            f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code')}, ensure_ascii=False)}")
+                            f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code', 'wish')}, ensure_ascii=False)}")
         return action
 
     def usage(self) -> dict:
