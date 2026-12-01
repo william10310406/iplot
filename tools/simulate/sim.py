@@ -37,20 +37,24 @@ class SessionOver(Exception):
     """人物決定結束（或步數用完）。"""
 
 
-def _shape(value, depth=0):
-    """只記形狀：型別名＋大小（跟核心事件紀錄一致，不記內容）。"""
-    name = type(value).__name__
-    with contextlib.suppress(TypeError):
-        return f"{name}[{len(value)}]" if not isinstance(value, (int, float, bool)) and value is not None else name
-    return name
+def _shape(value) -> dict:
+    """只記形狀：型別名＋大小（跟核心 events.shape 一樣，不記內容）。"""
+    try:
+        return {"type": type(value).__name__, "size": len(value)}
+    except TypeError:
+        return {"type": type(value).__name__}
+
+
+VERSION = re.compile(r"^## \[(\d[^\]]*)\]", re.M)
 
 
 def _ver(folder: Path):
-    with contextlib.suppress(OSError):
-        for line in (folder / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
-            if m := re.match(r"#+\s*\[?v?(\d+\.\d+(?:\.\d+)?)", line):
-                return m.group(1)
-    return None
+    """跟核心 events.version 一樣：CHANGELOG.md 最上面那一個有版本號的節。"""
+    try:
+        found = VERSION.search((folder / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")[:8192])
+    except OSError:
+        return None
+    return found.group(1) if found else None
 
 
 def _text(html: str, limit=700) -> str:
@@ -96,7 +100,7 @@ class Recorder:
 
     def _base(self):
         return {"v": 1, "t": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="milliseconds"),
-                "id": secrets.token_hex(6), "run": self.run_id}
+                "id": secrets.token_hex(6), "run": getattr(self, "core_run", self.run_id)}
 
     def event(self, **kw) -> str:
         rec = self._base() | kw | {"source": "synthetic", "privacy": "shared",
@@ -218,13 +222,20 @@ class SimView:
 
 
 def build_core(home: Path, view: SimView, rec: Recorder):
+    os.environ["IPLOT_EVENT_SOURCE"] = "synthetic"
+    os.environ["IPLOT_EVENT_TAGS"] = json.dumps({"persona": rec.persona["id"], "run_id": rec.run_id}, ensure_ascii=False)
     sys.path.insert(0, str(home / "modules" / "核心"))
     from core.core import Core, load_config  # noqa: PLC0415  要先把沙盒裡的核心放進 sys.path
 
-    class SimCore(Core):
-        """真的核心，只多一件事：每次執行模組記一筆事件（kernel/events 合併後改用核心自己寫的）。"""
+    native = (home / "modules" / "核心" / "core" / "events.py").is_file()  # 核心自己會記事件（kernel/events，D181）
+    rec.native = native
 
-        def press(self, info, handler="run", args=(), quiet=False):
+    class SimCore(Core):
+        """真的核心。核心還不會記事件時（kernel/events 之前），這裡照同一個格式代記按下與角色呼叫。"""
+
+        def press(self, info, handler="run", args=(), quiet=False, **kw):
+            if native:
+                return super().press(info, handler, args, quiet, **kw)
             caller = self.running[-1].name if self.running else None
             role = next((r for r, h in info.provides if h == handler), None) if handler != "run" else None
             t0 = time.time()
@@ -233,10 +244,13 @@ def build_core(home: Path, view: SimView, rec: Recorder):
             view.last_event = rec.event(
                 module=info.name, ver=_ver(info.folder), kind="call" if role else "press", handler=handler,
                 role=role, caller=caller, args=[type(x).__name__ for x in args],
-                result=_shape(getattr(result, "value", None)), ms=int((time.time() - t0) * 1000),
+                result=_shape(getattr(result, "value", None)), ms=round((time.time() - t0) * 1000),
                 ok=result.ok, error=err)
             return result
 
+    if native:
+        from core import events  # noqa: PLC0415
+        rec.core_run = events.RUN  # 頁面上的呼叫用核心同一個 run 編號，連得起來
     config, _ = load_config(home / "config.py")
     core = SimCore(home, config, view)
     view.core = core
@@ -325,6 +339,11 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
         status = "crashed"
         rec.step(screen="crash", error=traceback.format_exc()[-2000:])
     finally:
+        if getattr(rec, "native", False):  # 核心自己寫的事件併進同一個 events.jsonl
+            for f in sorted((home / ".local" / "events").glob("*.jsonl")):
+                for line in f.read_text(encoding="utf-8").splitlines():
+                    rec.events.write(line + "\n")
+                    rec.n_events += 1
         rec.close()
         sys.path.remove(str(home / "modules" / "核心"))
         for name in [n for n in sys.modules if n.split(".")[0] in ("core", "ui")]:

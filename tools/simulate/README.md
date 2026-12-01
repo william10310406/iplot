@@ -17,7 +17,8 @@ python3 tools/simulate/analyze.py /Volumes/剪輯素材/iplot-data/sim/2026-12-0
 
 - `events.jsonl`：一行一筆，欄位跟核心事件紀錄 v1 一樣（v、t、id、run、module、ver、kind、handler、role、caller、
   args、result、ms、ok、error、source、privacy、tags）。`source` 一律是 `synthetic`，`tags` 帶 persona 與 run_id。
-  核心事件紀錄（kernel/events）合併後，改用核心自己寫的事件，這裡只多一種 `kind: "page"`（頁面上的呼叫）。
+  沙盒裡的核心有 events.py（kernel/events，D181）就用核心自己寫的事件（設 IPLOT_EVENT_SOURCE、IPLOT_EVENT_TAGS），
+  沒有就由模擬器照同一格式代記；兩種都只多一種 `kind: "page"`（頁面上的呼叫）。
 - `trace.jsonl`：每一步人物看到什麼畫面、心裡想什麼（think）、做了什麼，用 `after_event` 對上事件。
   think 是「意圖文字 → 動作」的訓練材料。
 - `summary.json`：每個人物的狀態、事件數、token 用量。
