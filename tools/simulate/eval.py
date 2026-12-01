@@ -6,7 +6,8 @@
     # 已經有答案檔（一行一個模型回的字串或 JSON）
     python3 tools/simulate/eval.py <訓練資料夾> --pred pred.jsonl
 
-三個分數：回的是合法 JSON 的比例、動作種類（do）猜對的比例、目標（模組／頁面功能）也對的比例。
+下一步題三個分數：回的是合法 JSON 的比例、動作種類（do）猜對的比例、目標（模組／頁面功能）也對的比例。
+建議新模組題（suggest.py）：格式對的比例、「缺什麼」與「用途」跟人審答案的字重疊。
 笨辦法：永遠回訓練集裡最常見的動作。贏不過它就不算學到東西。
 """
 
@@ -24,6 +25,23 @@ def target(a: dict):
     return a.get("module") or a.get("method") or a.get("name") or a.get("text") or a.get("folder")
 
 
+def _parse_any(text: str):
+    """下一步題的答案帶 do；建議題的答案帶 need。"""
+    v = _parse(text)
+    if v is not None:
+        return v
+    dec = json.JSONDecoder(strict=False)
+    for i, ch in enumerate(text):
+        if ch == "{":
+            try:
+                w, _ = dec.raw_decode(text, i)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(w, dict) and "need" in w:
+                return w
+    return None
+
+
 def score(gold: list[dict], pred: list[dict | None]) -> dict:
     n = len(gold)
     valid = sum(p is not None for p in pred)
@@ -31,6 +49,28 @@ def score(gold: list[dict], pred: list[dict | None]) -> dict:
     both = sum(p is not None and p.get("do") == g.get("do") and target(p) == target(g) for g, p in zip(gold, pred, strict=True))
     return {"n": n, "json_valid": round(valid / n, 3) if n else 0, "do_acc": round(do_ok / n, 3) if n else 0,
             "do_and_target_acc": round(both / n, 3) if n else 0}
+
+
+def bigrams(t: str) -> set[str]:
+    t = "".join(str(t).split())
+    return {t[i:i + 2] for i in range(len(t) - 1)} or {t}
+
+
+def overlap(a: str, b: str) -> float:
+    x, y = bigrams(a), bigrams(b)
+    return 2 * len(x & y) / (len(x) + len(y)) if x and y else 0.0
+
+
+def score_suggest(gold: list[dict], pred: list[dict | None]) -> dict:
+    """建議題沒有唯一正解：量格式對不對，和「缺什麼」與「用途」跟人審過的答案像不像（字的重疊，0 到 1）。
+    這只是粗量；真正好不好要人看（或之後請 Claude 當評審）。"""
+    n = len(gold)
+    ok = [p for p in pred if p and isinstance(p.get("module"), dict) and p["module"].get("name")]
+    need = [overlap(p.get("need", ""), g.get("need", "")) if p else 0 for g, p in zip(gold, pred, strict=True)]
+    purp = [overlap((p.get("module") or {}).get("purpose", ""), g["module"].get("purpose", "")) if p else 0
+            for g, p in zip(gold, pred, strict=True)]
+    return {"n": n, "format_ok": round(len(ok) / n, 3) if n else 0,
+            "need_overlap": round(sum(need) / n, 3) if n else 0, "purpose_overlap": round(sum(purp) / n, 3) if n else 0}
 
 
 def answers(path: Path) -> list[dict]:
@@ -85,13 +125,23 @@ def main(argv=None):
         raw = run_mlx(a.mlx_model, a.adapter, prompts(f))
     else:
         raw = None
-    report = {"split": a.split, "baseline": score(gold, baseline(answers(a.data / "train.jsonl"), len(gold)))}
+    is_sug = ["need" in g for g in gold]
+    nxt = [g for g, s in zip(gold, is_sug, strict=True) if not s]
+    train_next = [x for x in answers(a.data / "train.jsonl") if "need" not in x]
+    report = {"split": a.split, "next": {"baseline": score(nxt, baseline(train_next, len(nxt)))}}
+    if any(is_sug):
+        report["suggest"] = {"n": sum(is_sug)}
     if raw is not None:
         if len(raw) != len(gold):
             raise SystemExit(f"答案 {len(raw)} 行，題目 {len(gold)} 題，對不上")
-        pred = [_parse(r) if isinstance(r, str) else None for r in raw]
-        report["model"] = score(gold, pred)
-        report["beats_baseline"] = report["model"]["do_and_target_acc"] > report["baseline"]["do_and_target_acc"]
+        pred = [_parse_any(r) if isinstance(r, str) else None for r in raw]
+        pn = [p for p, s in zip(pred, is_sug, strict=True) if not s]
+        report["next"]["model"] = score(nxt, pn)
+        report["next"]["beats_baseline"] = (report["next"]["model"]["do_and_target_acc"]
+                                            > report["next"]["baseline"]["do_and_target_acc"])
+        if any(is_sug):
+            report["suggest"] = score_suggest([g for g, s in zip(gold, is_sug, strict=True) if s],
+                                              [p for p, s in zip(pred, is_sug, strict=True) if s])
     print(json.dumps(report, ensure_ascii=False, indent=1))
 
 

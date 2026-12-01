@@ -21,6 +21,8 @@ import json
 import random
 from pathlib import Path
 
+from suggest import build_suggest
+
 SYSTEM = ("你是 iPLoT 的小助手。看使用者最近做過的事和現在的畫面，猜他下一步要做什麼。"
           "先用一句話寫你的推測（think），再給動作。只回一個 JSON 物件。")
 HISTORY = 8          # 給學生看的最近幾步
@@ -65,7 +67,7 @@ def usable(r: dict) -> str | None:
     return None
 
 
-def build(steps: list[dict]) -> tuple[list[dict], dict]:
+def build(steps: list[dict], labels: dict | None = None, task: str = "both") -> tuple[list[dict], dict]:
     by_run: dict[str, list[dict]] = {}
     for r in steps:
         by_run.setdefault(f'{r.get("persona")}/{r.get("run")}', []).append(r)
@@ -80,7 +82,7 @@ def build(steps: list[dict]) -> tuple[list[dict], dict]:
                 user = (f"最近做過的事：\n{chr(10).join(history[-HISTORY:]) or '（剛打開 iPLoT）'}\n\n"
                         f"現在的畫面：\n{view}")
                 answer = json.dumps({"think": r["think"], **{k: v for k, v in r["action"].items() if k != "fallback"}}, ensure_ascii=False)
-                examples.append({"id": r["id"], "run": run, "persona": r.get("persona"),
+                examples.append({"id": r["id"], "run": run, "persona": r.get("persona"), "task": "next",
                                  "source": r["source"],
                                  "messages": [{"role": "system", "content": SYSTEM},
                                               {"role": "user", "content": user},
@@ -89,6 +91,13 @@ def build(steps: list[dict]) -> tuple[list[dict], dict]:
                 dropped[why] = dropped.get(why, 0) + 1
             if "action" in r:
                 history.append(f"[{r.get('screen')}] {_brief_action(r['action'])}")
+        if task in ("both", "suggest"):
+            sug, why = build_suggest(rs, run, labels or {}, _brief_action)
+            examples += sug
+            for k, v in why.items():
+                dropped[k] = dropped.get(k, 0) + v
+    if task == "suggest":
+        examples = [e for e in examples if e.get("task") == "suggest"]
     # 一樣的題目只留一份
     seen, uniq = set(), []
     for e in examples:
@@ -113,8 +122,11 @@ def apply_reviews(examples: list[dict], reviews: dict[str, dict]) -> tuple[list[
             continue
         if rv.get("verdict") == "fix" and isinstance(rv.get("fix"), dict):
             old = json.loads(e["messages"][2]["content"])
-            new = {"think": rv["fix"].get("think") or old.get("think"),
-                   **{k: v for k, v in rv["fix"].items() if k != "think"}}
+            if e.get("task") == "suggest":  # 建議題：人改的就是整份答案
+                new = {"need": rv["fix"].get("need") or old.get("need"), "module": rv["fix"].get("module") or old.get("module")}
+            else:
+                new = {"think": rv["fix"].get("think") or old.get("think"),
+                       **{k: v for k, v in rv["fix"].items() if k != "think"}}
             e = {**e, "messages": e["messages"][:2] + [{"role": "assistant",
                                                         "content": json.dumps(new, ensure_ascii=False)}]}
         kept.append(e)
@@ -182,8 +194,14 @@ def main(argv=None):
     ap.add_argument("--reviewed", type=Path, help="人工審過的題：一行一個 id 的 .txt，或審題頁匯出的 .jsonl（id、verdict ok/fix/wrong、fix）")
     ap.add_argument("--bootstrap", action="store_true", help="沒有真人資料也照做（冷啟動）")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--task", choices=["both", "next", "suggest"], default="both",
+                    help="next：下一步按什麼；suggest：推斷需要什麼新模組（suggest.py）")
+    ap.add_argument("--labels", type=Path, help="wish 的建議模組（label_wishes.py 的輸出，JSONL：id、module）")
     a = ap.parse_args(argv)
-    examples, dropped = build(load_steps(a.dirs))
+    labels = {}
+    if a.labels:
+        labels = {r["id"]: r["module"] for r in map(json.loads, filter(str.strip, a.labels.read_text(encoding="utf-8").splitlines()))}
+    examples, dropped = build(load_steps(a.dirs), labels, a.task)
     examples, reviewed = apply_reviews(examples, load_reviews(a.reviewed))
     parts, info = split(examples, reviewed, a.max_synthetic, a.real_weight, a.valid_frac, a.bootstrap, a.seed)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -191,7 +209,8 @@ def main(argv=None):
         with (a.out / f"{name}.jsonl").open("w", encoding="utf-8") as f:
             for e in rows:  # MLX-LM 只看 messages；其他欄位留給 manifest 對帳
                 f.write(json.dumps({"messages": e["messages"]}, ensure_ascii=False) + "\n")
-    manifest = {"inputs": [str(d) for d in a.dirs], "examples": len(examples), "dropped": dropped,
+    by_task = {k: {t: sum(e.get("task") == t for e in v) for t in ("next", "suggest")} for k, v in parts.items()}
+    manifest = {"inputs": [str(d) for d in a.dirs], "examples": len(examples), "dropped": dropped, "by_task": by_task,
                 "counts": {k: len(v) for k, v in parts.items()}, **info,
                 "ids": {k: [e["id"] for e in v] for k, v in parts.items()}}
     (a.out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -2,10 +2,12 @@
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))  # to_train 會 import 同資料夾的 suggest
 spec = importlib.util.spec_from_file_location("to_train", Path(__file__).parents[1] / "tools/simulate/to_train.py")
 tt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tt)
@@ -85,3 +87,27 @@ def test_review_verdicts(tmp_path):
     tests = [json.loads(x) for x in (out / "test.jsonl").read_text(encoding="utf-8").splitlines()]
     fixed = [json.loads(t["messages"][2]["content"]) for t in tests]
     assert {"think": "想打開", "do": "enter", "module": "行事曆"} in fixed
+
+
+def test_suggest_from_create_and_wish(tmp_path):
+    rows = [
+        {"t": "2026-12-01T00:00:01", "id": "w0", "run": "r", "persona": "p", "screen": "panel",
+         "view": {"kind": "panel", "modules": [{"name": "整理"}]}, "think": "看看整理", "action": {"do": "press", "module": "整理"}},
+        {"t": "2026-12-01T00:00:02", "id": "w1", "run": "r", "persona": "p", "screen": "panel",
+         "view": {"kind": "panel", "modules": [{"name": "整理"}]}, "think": "找不到", "wish": "想幫模組改名",
+         "action": {"do": "quit"}},
+        {"t": "2026-12-01T00:00:03", "id": "w2", "run": "r", "persona": "p", "screen": "panel",
+         "view": {"kind": "panel", "modules": [{"name": "整理"}]}, "think": "自己做一個記帳",
+         "action": {"do": "create", "name": "記帳", "code": 'NEEDS = ("page.top",)\ndef run(app):\n    app.call("os.open")\n'}},
+    ]
+    d = tmp_path / "sim"
+    d.mkdir()
+    (d / "trace.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    labels = {"w1": {"name": "改名", "purpose": "幫模組改名字", "needs": [], "provides": {}}}
+    ex, _ = tt.build(tt.load_steps([d]), labels, "suggest")
+    got = {e["id"]: json.loads(e["messages"][2]["content"]) for e in ex}
+    assert got["s:w1"] == {"need": "想幫模組改名", "module": labels["w1"]}
+    assert got["s:w2"]["module"]["needs"] == ["page.top", "os.open"]
+    assert all("找不到" not in e["messages"][1]["content"] for e in ex)  # 學生看不到心裡話
+    ex2, dropped = tt.build(tt.load_steps([d]), {}, "suggest")
+    assert [e["id"] for e in ex2] == ["s:w2"] and dropped["有 wish 但還沒標建議"] == 1
