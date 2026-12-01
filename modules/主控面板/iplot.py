@@ -33,7 +33,7 @@ ICON = "🎛️"
 PROVIDES = {"main": "start"}  # 開機程式要的面板（D162）
 # 工作坊裝來的模組要提供這些角色時，「要允許嗎？」用這些名字說（D166）
 ROLE_NAMES = {"main": "iPLoT 的主畫面", "menu.module": "右鍵選單裡的項目", "panel.error": "面板上的錯誤要不要回報"}
-NEEDS = ("menu.module", "panel.error", "os.activate", "os.app_name")  # 右鍵選單多的項目、錯誤那一列的「回報這個問題」、叫面板到最前面
+NEEDS = ("menu.module", "panel.error", "os.activate", "os.app_name", "worker.spawn")  # 右鍵選單多的項目、錯誤那一列的「回報這個問題」、叫面板到最前面、預熱池
 MIN_API = 8  # app.panel（D164）；面板自己記在哪一層，核心看這個數字決定開不開它（D177）
 REASONS = {errno.ENOENT: "找不到 Python 或 iPLoT 的 main.py", errno.EACCES: "沒有權限", errno.EPERM: "沒有權限",
            errno.ENOMEM: "記憶體不夠", errno.EAGAIN: "系統現在開不了新的程式"}
@@ -154,6 +154,8 @@ def start(app, core, note=None, err=None, *, execv=os.execv):
 
     with contextlib.suppress(Exception):  # Dock 上寫「iPLoT」，不是「Python」（D166）；要在開視窗之前，做不到也照開
         core.call_here("os.app_name", "iPLoT")
+    with contextlib.suppress(Exception):  # 有模組提供 worker.spawn（隨附的「預熱池」），核心開工作程序時交給它；沒有或出錯就照常現開（D184）
+        core.spawner = core.call_here("worker.spawn")
     panel = WebPanel(app.home, app.version, False)
     core.view = panel
     panel.attach(core)
