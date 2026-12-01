@@ -33,10 +33,12 @@ panel（主面板）：
   {"do":"back"}                      回上一層
   {"do":"create","name":"<新模組名>","code":"<可省略：iplot.py 的完整 Python 原始碼，要有 def run(app):>"}
   {"do":"edit_code","module":"<name>","code":"<改好的完整 iplot.py>"}   自己改模組原始碼（偶爾才做）
+  {"do":"menu","module":"<name>"}    在模組上按右鍵，看選單裡有什麼（例如改名、移到垃圾桶、版本與分支…）
   {"do":"trash","module":"<name>"}   把模組丟到垃圾桶
   {"do":"quit"}                      這次用完了，離開
 ask（跳出問句）：{"do":"answer","text":"<你輸入的字>"} 或 {"do":"cancel"}
 confirm（確定/取消）：{"do":"yes"} 或 {"do":"no"}
+menu（右鍵選單）：{"do":"pick","item":"<選單上的字>"} 或 {"do":"cancel"}
 page（模組開的視窗）：{"do":"call","method":"<頁面功能名>","args":[...]} 點頁面上的東西；{"do":"close"} 關掉視窗
 choose_files：{"do":"pick","files":["<路徑>"]}；choose_folder：{"do":"pick","folder":"<路徑>"}；都可以 {"do":"cancel"}
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
+import hashlib
 import html as htmllib
 import inspect
 import json
@@ -227,11 +228,34 @@ class SimView:
 PERSONAL = re.compile(r"^(?P<base>[0-9][0-9.]*)(?:\+本機\.(?P<n>\d+))?$")
 
 
-def _next_personal(parent):
-    """個人版本：公開版+本機.N（工作坊比較只看 + 前面）。沒有版本的模組從 0.0.0 起算。"""
+def _lineage(folder: Path) -> list[dict]:
+    try:
+        lines = (folder / ".local" / "lineage.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        with contextlib.suppress(ValueError):
+            row = json.loads(line)
+            if isinstance(row, dict) and isinstance(row.get("version"), str):
+                out.append(row)
+    return out
+
+
+def _next_personal(parent, folder: Path | None = None):
+    """個人版本：公開版+本機.N（工作坊比較只看 + 前面）。沒有版本的模組從 0.0.0 起算。
+    N 是這個模組族譜裡同一個公開版用過的最大的加一：回舊版再改（「版本」模組，D187）之後才不會撞號。"""
     m = PERSONAL.match(parent or "")
     base, n = (m.group("base"), int(m.group("n") or 0)) if m else ("0.0.0", 0)
+    for row in _lineage(folder) if folder else ():
+        if (r := PERSONAL.match(row["version"])) and r.group("base") == base:
+            n = max(n, int(r.group("n") or 0))
     return f"{base}+本機.{n + 1}"
+
+
+def _sha(data: bytes) -> str:
+    """跟「版本」模組 vbranch.sha 一樣：認得出 .history/ 裡哪一份是哪一版。"""
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
 def personal_version(folder: Path, rec: Recorder, view: SimView, a: dict, kind: str) -> None:
@@ -243,8 +267,9 @@ def personal_version(folder: Path, rec: Recorder, view: SimView, a: dict, kind: 
     - 事件紀錄多一筆 kind "edit"，tags 帶 parent 與 trigger，可以直接建版本樹的邊
     """
     parent = _ver(folder) if kind == "edit" else None
-    new = _next_personal(parent)
+    new = _next_personal(parent, folder)
     file = folder / "iplot.py"
+    old_code = file.read_bytes() if kind == "edit" and file.exists() else None
     if kind == "edit" and file.exists():
         hist = folder / ".history"
         hist.mkdir(exist_ok=True)
@@ -263,10 +288,42 @@ def personal_version(folder: Path, rec: Recorder, view: SimView, a: dict, kind: 
     (folder / ".local").mkdir(exist_ok=True)
     with (folder / ".local" / "lineage.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps({"version": new, "parent": parent, "trigger": trigger, "kind": kind,
-                            "persona": rec.persona["id"], "run_id": rec.run_id}, ensure_ascii=False) + "\n")
+                            "persona": rec.persona["id"], "run_id": rec.run_id,
+                            "sha": _sha(str(a.get("code") or "").encode()),
+                            "parent_sha": _sha(old_code) if old_code is not None else None}, ensure_ascii=False) + "\n")
     view.last_event = rec.event(module=folder.name, ver=new, kind="edit", handler=kind, role=None, caller=None,
                                 args=[], result=None, ms=0, ok=True, error=None,
                                 tags={"parent": parent, "trigger": trigger, "version": new})
+
+
+def right_click(core, view: SimView, rec: Recorder, target) -> None:
+    """右鍵一個模組：跟網頁面板一樣問每個提供 menu.module 的模組（主控面板 panel_menu.items），人物挑一項就按下去。
+    挑的那一項是「版本」模組的分岔（D187）時，族譜多出來的 kind "fork" 各記一筆 edit 事件（parent＝回去的那一版），
+    trigger 是右鍵之前最後一筆事件（多半是那次出錯的按下）。"""
+    before = view.last_event
+    picks, labels = [], []
+    for provider, value in core.each("menu.module", target):
+        for item in value if isinstance(value, list | tuple) else ():
+            if isinstance(item, list | tuple) and len(item) == 2 and all(isinstance(x, str) for x in item):
+                picks.append((provider, item[1]))
+                labels.append(item[0])
+    if not labels:
+        view.logs.append(f"（右鍵『{target.name}』沒有任何選項）")
+        return
+    a = view.decide({"kind": "menu", "module": target.name, "items": labels, "logs": view._recent_logs()})
+    if a.get("do") != "pick" or a.get("item") not in labels:
+        return
+    provider, handler = picks[labels.index(a["item"])]
+    seen = len(_lineage(target.folder))
+    core.press(provider, handler, (target,), quiet=True)
+    for row in _lineage(target.folder)[seen:]:
+        if row.get("kind") != "fork":
+            continue
+        view.last_event = rec.event(module=target.name, ver=row["version"], kind="edit", handler="fork", role=None,
+                                    caller=None, args=[], result=None, ms=0, ok=True, error=None,
+                                    tags={"parent": row.get("parent"), "trigger": before, "version": row["version"],
+                                          "from": row.get("from")})
+    core.rescan()
 
 
 def build_core(home: Path, view: SimView, rec: Recorder):
@@ -380,6 +437,8 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
                 target.file.write_text(str(a["code"]), encoding="utf-8")  # 人自己改原始碼（iPLoT 的本意）
                 view.logs.append(f"（已存檔：{target.name} 的 iplot.py）")  # 真人在編輯器按儲存時看得到
                 core.rescan()
+            elif do == "menu" and target:
+                right_click(core, view, rec, target)
             elif do == "trash" and target:
                 core.action("trash", target.folder)
                 core.rescan()
@@ -436,6 +495,7 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
     ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
+    ap.add_argument("--task-has", help="只做 tasks 裡含這段字的那一件（例如「改壞」）；沒有這件事的人物不跑")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     personas = json.loads(args.personas.read_text(encoding="utf-8"))
@@ -447,11 +507,14 @@ def main(argv=None):
         return
     wanted = [p for p in personas if not args.only or p["id"] in args.only]
     jobs = [(p, r) for r in range(args.runs) for p in wanted]
+    if args.task_has:  # 指定那一件事：每個有這件事的人物跑 --runs 次，都做那一件
+        jobs = [(p, i) for p in wanted for i, t in enumerate(p.get("tasks") or []) if args.task_has in t
+                for _ in range(args.runs)]
     parts_root = args.out.resolve() / "parts"
 
-    def run(job):
-        p, r = job
-        part = parts_root / f"{p['id']}-{r}"
+    def run(numbered):
+        k, (p, r) = numbered
+        part = parts_root / f"{p['id']}-{r}-{k}"  # k：同一件事跑好幾次（--task-has）時各自一個資料夾，不會併兩次
         part.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(args.personas.resolve()), "--steps",
                str(args.steps), "--out", str(part), "--brain", args.brain, "--model", args.model,
@@ -467,7 +530,7 @@ def main(argv=None):
 
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        results = list(pool.map(run, jobs))
+        results = list(pool.map(run, enumerate(jobs)))
     _merge(args.out, [part for _, part in results])
     summary = [res for res, _ in results]
     (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
