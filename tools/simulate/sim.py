@@ -489,7 +489,7 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", help="只跑這些人物 id")
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--brain", choices=["claude", "random"], default="claude")
+    ap.add_argument("--brain", choices=["claude", "local", "random"], default="claude")
     ap.add_argument("--model", default=os.environ.get("SIM_MODEL", "claude-haiku-5-5"))
     ap.add_argument("--runs", type=int, default=1, help="每個人物跑幾次；第 r 次做 tasks 裡第 r 件事（輪流）")
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
