@@ -7,9 +7,6 @@
 Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說明，問要不要自動安裝。
 
 ### 變更
-- 兩個模組都說自己提供同一個功能（角色）、只能用一個的時候，訊息區會說用的是哪一個、另一個不會被用到；以前什麼都不說（D185）。
-- 兩個模組提供同一個功能時，可以在想用的那個模組上按右鍵，選「讓『…』負責」換成它；選了會記住，下次開 iPLoT 也一樣（D186）。
-- 安全模式與備用面板（tkinter）縮成救援面板：列出模組、單擊就跑、▸ 進下一層、＋ 新增、錯誤有「打開檔案」。右鍵選單與「回報這個問題」只在網頁面板；在救援面板要回報，按「回報與討論」這顆（D176）。
 - `iPLoT.bat` 改寫。舊的只看「`where py` 找得到就 `py -3`，不然 `python`」：在沒裝過 Python 的 Windows 11 上，`python` 會跑到 WindowsApps 裡的 Microsoft Store 捷徑，什麼都沒印就結束，視窗閃一下就關。
 - 新的依序試 `py -3`、PATH 上的 `python`（WindowsApps 裡的一律跳過）、`%LOCALAPPDATA%\Programs\Python\Python3*\python.exe`（取版本最高的）。標準是「能執行，並印出版本 ≥ 3.10」。
 - 找不到時用中文說明。有 winget 就問要不要自動安裝（Y/N），裝的是 `winget install -e --id Python.Python.3.13 --scope user --accept-package-agreements --accept-source-agreements`；裝完用完整路徑再找一次，找到就接著啟動 iPLoT。沒有 winget、選 N、或裝不起來：印出 https://www.python.org/downloads/ ，提醒安裝時勾「tcl/tk」和「Add python.exe to PATH」，視窗停住。
@@ -20,8 +17,16 @@ Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說�
 - 在 Windows 11 繁中實機（沒有 Python、有 winget）上用假的 `python.exe` 測過：WindowsApps 跳過、PATH 優先、LOCALAPPDATA 取最高版、3.9 被拒、路徑含中文／空白／括號／`&`、參數照傳、回傳碼 0 不停、非 0 停住、選 N、沒有 winget、全新 950 視窗、結束後字碼頁回到 950。
 - README 的 Windows 安裝與啟動兩條照著改。
 
-### 給寫模組的人
-- 每個角色是一條契約，登記在 `tools/contracts.json`：發佈後形狀不准改、一個角色只能一個模組提供（`app.each` 問每一個的除外）、`main`／`app.`／`os.` 只給隨附模組、`app.<名字>` 不准跟 app 本身撞名（AGENTS.md 第 2 條，D185）。
+### 維護
+- CI 的 Windows job 加兩項檢查：有 Python 時 `iPLoT.bat --check` 要 exit 0；PATH 只剩 System32、`LOCALAPPDATA` 指到空資料夾時要 exit 1、印出 `PYTHON=none` 與「找不到 Python」，而且不卡住（stdin 接 `nul`，限時 2 分鐘）。
+
+### 已知狀況
+- 缺 Python 時的自動安裝（winget）已經在實機上驗過：2026-11-16 在 Windows 11 繁中上，沒有 Python 的乾淨電腦，雙擊 `iPLoT.bat` → 按 Y → 自動安裝 Python 3.13（約 25 秒）→ 接著裝介面（約 10 秒，`lib\` 約 5.8 MB）→ 啟動面板；第二次雙擊直接開面板；在 PATH 沒更新的舊視窗裡 `--check` 用完整路徑找到 Python313；`main.py --safe` 的 tkinter 面板能開。
+- 只另外掃 python.org 傳統的安裝位置。Python install manager（python.org 3.14 起的新安裝方式）裝的 Python，`py` 在 PATH 上的話，仍然可以經由 `py -3` 找到；bat 只是不另外掃 `%LOCALAPPDATA%\Python\pythoncore-*`，而 PATH 上 WindowsApps 裡的 `python.exe` 一律跳過。
+
+## [1.1.0] - 2026-12-01
+
+iPLoT 開始記得、開始學：模組記住的東西關掉再開還在，每次使用都記一筆（只記種類和長度，不記內容），可以用「共同訓練」送到大家共用的地方一起訓練模型。開模組更快（預熱池），模組可以回到舊版再改出新的一支（「版本」），兩個模組提供同一個功能時可以自己選讓誰負責。
 
 ### 新增
 - 新的隨附模組「共同訓練」：按一下就把使用紀錄送到 iPLoT 的 Google 雲端硬碟共用資料夾（送不進去改送私有的 GitHub repo），讓大家一起訓練共用的模型；第一次會先說明送什麼、按確定才送（D183）。
@@ -32,25 +37,24 @@ Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說�
 - 模組記住的東西（`app.memory`）關掉 iPLoT 再開還在，存在模組資料夾的 `.local/memory.json`（D181）。
 - 模組的版本可以分岔：右鍵自己的模組選「版本與分支…」，可以回到任何一個舊版再改，原本那一支留著、隨時換得回去（隨附模組「版本」，D187）。
 
+### 變更
+- 兩個模組都說自己提供同一個功能（角色）、只能用一個的時候，訊息區會說用的是哪一個、另一個不會被用到；以前什麼都不說（D185）。
+- 兩個模組提供同一個功能時，可以在想用的那個模組上按右鍵，選「讓『…』負責」換成它；選了會記住，下次開 iPLoT 也一樣（D186）。
+- 安全模式與備用面板（tkinter）縮成救援面板：列出模組、單擊就跑、▸ 進下一層、＋ 新增、錯誤有「打開檔案」。右鍵選單與「回報這個問題」只在網頁面板；在救援面板要回報，按「回報與討論」這顆（D176）。
+
 ### 修正
 - 模組很多時找角色不再變慢：沒改過的模組不再重新讀一遍（1000 個模組從 0.6 秒變成 0.03 秒以內，D178）。
 - 兩個開著的模組不會再互相蓋掉 `app.memory`：每按一次只帶用到的那幾份，交回時只帶改過的（D178）。
 - 核心改壞了（載得起來、但面板畫不出來）不會再被記成「上一份開得起來的」，蓋掉真的好的那一份（D173）。
 
-### 維護
-- CI 的 Windows job 加兩項檢查：有 Python 時 `iPLoT.bat --check` 要 exit 0；PATH 只剩 System32、`LOCALAPPDATA` 指到空資料夾時要 exit 1、印出 `PYTHON=none` 與「找不到 Python」，而且不卡住（stdin 接 `nul`，限時 2 分鐘）。
-
 ### 給寫模組與面板的人
+- 每個角色是一條契約，登記在 `tools/contracts.json`：發佈後形狀不准改、一個角色只能一個模組提供（`app.each` 問每一個的除外）、`main`／`app.`／`os.` 只給隨附模組、`app.<名字>` 不准跟 app 本身撞名（AGENTS.md 第 2 條，D185）。
 - `app.memory` 只收 JSON 的值（文字、數字、布林、None、清單、鍵是文字的字典）；放了集合、`Path`、日期、自己定義的物件，那一次不存、退回上一次存的。以前「要能 pickle」的說法作廢。tuple 存回來會是清單（D181）。
 - 核心模組裡不准寫角色名，CI 會擋（AGENTS.md 第 12 條，D174）。
 - 模組自己的 `.py` 檔或資料夾跟標準庫、`core`、`ui` 同名（例如 `calendar.py`、`core.py`）會被依賴檢查抓出來（R12）：這種檔不是被 iPLoT 的那一份蓋掉、就是反過來蓋掉標準庫。iPLoT 自己的模組 CI 會擋，工作坊收件時對別人的模組只警告（AGENTS.md 第 1 條，D180）。
 - 面板（提供 `main` 的模組）能用的核心成員寫成一張表，見 `docs/api.md`「面板介面」（D175）。
 - `app.api_version` 8：`app.modules` 改成最上層（跟 `app.top_modules()` 一樣），`app.run("名稱")` 先找叫的模組旁邊、再找最上層，跟面板停在哪一層無關。在最上層按的模組不受影響；在下一層按下、又靠 `app.modules` 找旁邊模組的，改用 `app.children_of(app.parent)`（D177）。
 - 面板介面 `panel_api` 2：停在哪一層、麵包屑由面板自己記；核心拿掉 `scope`、`all_modules`、`enter`、`back`，加 `top()`、`children_of(info)`，`show` 收到最上層的每一組。改法見 `docs/api.md`「面板介面」（D177）。
-
-### 已知狀況
-- 缺 Python 時的自動安裝（winget）已經在實機上驗過：2026-11-16 在 Windows 11 繁中上，沒有 Python 的乾淨電腦，雙擊 `iPLoT.bat` → 按 Y → 自動安裝 Python 3.13（約 25 秒）→ 接著裝介面（約 10 秒，`lib\` 約 5.8 MB）→ 啟動面板；第二次雙擊直接開面板；在 PATH 沒更新的舊視窗裡 `--check` 用完整路徑找到 Python313；`main.py --safe` 的 tkinter 面板能開。
-- 只另外掃 python.org 傳統的安裝位置。Python install manager（python.org 3.14 起的新安裝方式）裝的 Python，`py` 在 PATH 上的話，仍然可以經由 `py -3` 找到；bat 只是不另外掃 `%LOCALAPPDATA%\Python\pythoncore-*`，而 PATH 上 WindowsApps 裡的 `python.exe` 一律跳過。
 
 ## [1.0.1] - 2026-11-26
 
