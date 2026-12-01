@@ -77,7 +77,7 @@ class Core:
         self.separate, self.remote = separate, remote
         self.memories = memory.Memories(memory.read, fresh=True)  # app.memory：各模組 .local/memory.json（D181）
         self.events: list[dict] = []  # 工作程序裡記的事件，結束時交回主程序寫（D182）
-        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D183）
+        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D185）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -198,7 +198,7 @@ class Core:
     def providers(self, role: str) -> list[ModuleInfo]:
         """最上層宣告了 PROVIDES 而且裡面有 role 的模組，依掃描順序（D159）。role 是什麼意思核心不管，
         由提供的模組和使用的模組自己約定。從外面裝進來的（有 .origin，誰放的核心不管）要使用者允許過才算。
-        找到好幾個時，使用者選過的（prefer）排第一，其他照掃描順序（D184）。"""
+        找到好幾個時，使用者選過的（prefer）排第一，其他照掃描順序（D186）。"""
         pick = self._chosen().get(role)
         found = [m for g in self.top() for m in g.modules if role in dict(m.provides)]
         return sorted((m for m in found if self._allowed(m)), key=lambda m: str(m.folder) != pick)
@@ -210,7 +210,7 @@ class Core:
         return {}
 
     def prefer(self, role: str, info: ModuleInfo) -> None:
-        """使用者選了 role 用 info（面板的右鍵選單，D184）：記下來，之後 call、call_here、each 都先用它。"""
+        """使用者選了 role 用 info（面板的右鍵選單，D186）：記下來，之後 call、call_here、each 都先用它。"""
         chosen, path = {**self._chosen(), role: str(info.folder)}, self.home / ".local" / "roles.json"
         try:
             path.parent.mkdir(exist_ok=True)
@@ -244,7 +244,7 @@ class Core:
         return self.run_role(found[0], role, args) if found else None
 
     def _first(self, role: str) -> list[ModuleInfo]:
-        """call、call_here 只用第一個提供者：有好幾個、使用者又沒選過的時候，在訊息區說用哪一個，同一組只說一次（D183；以前靜默）。
+        """call、call_here 只用第一個提供者：有好幾個、使用者又沒選過的時候，在訊息區說用哪一個，同一組只說一次（D185；以前靜默）。
         each 本來就交給每一個，不說。"""
         found = self.providers(role)
         if len(found) > 1 and str(found[0].folder) != self._chosen().get(role) and (key := (role, tuple(m.folder for m in found))) not in self._told:

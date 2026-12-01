@@ -5,7 +5,7 @@
 ## [Unreleased]
 
 ### 變更
-- macOS 的 `activate` 測試用的 `run` 參數改成只能用名字傳，三個系統的 `os.activate` 形狀一樣，契約表才認得（D183）。
+- macOS 的 `activate` 測試用的 `run` 參數改成只能用名字傳，三個系統的 `os.activate` 形狀一樣，契約表才認得（D185）。
 
 ## [0.7.0] - 2026-11-25
 

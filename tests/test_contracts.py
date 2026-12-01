@@ -1,4 +1,4 @@
-"""角色契約表（D183，分散式第 2 階段）：tools/contracts.json 要跟模組對得上，發佈過的形狀不准改。"""
+"""角色契約表（D185，分散式第 2 階段）：tools/contracts.json 要跟模組對得上，發佈過的形狀不准改。"""
 
 import ast
 import importlib.util
@@ -110,7 +110,7 @@ def test_write_keeps_what_people_wrote_and_drops_what_nobody_uses(tmp_path):
 
 
 def test_the_panel_is_told_once_when_call_finds_two_providers(home):
-    """D183：app.call 只用第一個；以前靜默，現在在訊息區說用哪一個，同一組只說一次。each 本來就問每一個，不說。"""
+    """D185：app.call 只用第一個；以前靜默，現在在訊息區說用哪一個，同一組只說一次。each 本來就問每一個，不說。"""
     from conftest import FakeView, make_module
 
     from core.core import Core

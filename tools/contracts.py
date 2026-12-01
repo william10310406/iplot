@@ -1,4 +1,4 @@
-"""角色契約表（D183，分散式第 2 階段）：只用 ast 讀，不執行任何模組。
+"""角色契約表（D185，分散式第 2 階段）：只用 ast 讀，不執行任何模組。
 
     python3 tools/contracts.py            # 列出問題（沒問題就不印東西，回 0）
     python3 tools/contracts.py --write    # 照現在的模組重寫 tools/contracts.json（新角色登記進去；人寫的 kind、why 留著）
