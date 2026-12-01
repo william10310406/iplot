@@ -5,7 +5,7 @@
  "modules/核心/ui/tk.py": 120,
  "modules/核心/ui/install.py": 61,
  "modules/核心/ui/errlog.py": 25,
- "modules/主控面板/iplot.py": 129,
+ "modules/主控面板/iplot.py": 131,
  "modules/主控面板/panel_web.py": 306,
  "modules/主控面板/panel_menu.py": 11,
  "modules/主控面板/panel_text.py": 30,
