@@ -53,7 +53,7 @@ def test_serve_runs_the_module_and_passes_app_calls_to_the_panel(tmp_path, monke
            '    try:\n        app.nothing_like_this()\n    except AttributeError:\n        app.log("沒有這個")\n'
            '    return [name, app.memory["n"], app.confirm("好？"), app.api_version]\n')
 
-    (kind, result, (texts, bad)), info = run_in_process(tmp_path, monkeypatch, src, view, json.dumps({"n": 4}))
+    (kind, result, (texts, bad), _), info = run_in_process(tmp_path, monkeypatch, src, view, json.dumps({"n": 4}))
 
     assert kind == "done" and result.ok, result.error
     assert result.value == ["小華", 5, True, 8]
@@ -72,7 +72,7 @@ def test_a_page_opened_in_the_worker_tells_the_panel_while_it_is_open(tmp_path, 
     make_module(tmp_path / "iplot" / "modules", "頁", 'PROVIDES = {"app.page": "page"}\n'
                 'def page(app, title, html, api, owner):\n    app.log("開了 " + title)\n')
     view = PagingView()
-    (kind, result, _), _ = run_in_process(tmp_path, monkeypatch, 'TITLE = "工"\ndef run(app):\n    app.page("t", "<p></p>")\n', view)
+    (kind, result, _, _), _ = run_in_process(tmp_path, monkeypatch, 'TITLE = "工"\ndef run(app):\n    app.page("t", "<p></p>")\n', view)
     assert kind == "done" and result.ok, result.error
     paging = [e for e in view.events if e[0] in ("paging", "log")]
     assert paging == [("paging", ("工", True)), ("log", "開了 t"), ("paging", ("工", False))]
@@ -80,14 +80,14 @@ def test_a_page_opened_in_the_worker_tells_the_panel_while_it_is_open(tmp_path, 
 
 def test_a_panel_without_paging_is_fine(tmp_path, monkeypatch):
     make_module(tmp_path / "iplot" / "modules", "頁", 'PROVIDES = {"app.page": "page"}\ndef page(app, *a):\n    return None\n')
-    (kind, result, _), _ = run_in_process(tmp_path, monkeypatch, 'def run(app):\n    app.page("t", "<p></p>")\n')
+    (kind, result, _, _), _ = run_in_process(tmp_path, monkeypatch, 'def run(app):\n    app.page("t", "<p></p>")\n')
     assert kind == "done" and result.ok, result.error
 
 
 def test_a_value_that_cannot_cross_processes_becomes_an_error_that_names_its_type(tmp_path, monkeypatch):
     src = 'def run(app):\n    app.memory["f"] = lambda: 0\n    return lambda: 0\n'
 
-    (kind, result, (texts, bad)), info = run_in_process(tmp_path, monkeypatch, src, blob="not json")
+    (kind, result, (texts, bad), _), info = run_in_process(tmp_path, monkeypatch, src, blob="not json")
 
     assert kind == "done" and not result.ok
     assert result.error.kind == "NotPassable" and "function" in result.error.message
@@ -101,7 +101,7 @@ def test_a_panel_error_is_raised_inside_the_module(tmp_path, monkeypatch):
 
     src = 'def run(app):\n    try:\n        app.confirm("好？")\n    except RuntimeError as exc:\n        return str(exc)\n'
 
-    (_, result, _), _ = run_in_process(tmp_path, monkeypatch, src, Broken())
+    (_, result, _, _), _ = run_in_process(tmp_path, monkeypatch, src, Broken())
 
     assert result.ok and result.value == "面板壞了"
 
@@ -152,3 +152,12 @@ def test_start_runs_in_a_thread_here_and_asks_the_panel_from_a_worker(tmp_path):
     remote.start(info)
     remote.rescan()
     assert asked == [("start", info), ("rescan",)]
+
+
+def test_events_from_roles_called_inside_the_worker_come_back_to_the_panel(tmp_path, monkeypatch):
+    """D182：工作程序裡叫的角色，事件交回主程序寫；呼叫者是工作程序裡在跑的那一個。"""
+    make_module(tmp_path / "iplot" / "modules", "供", 'PROVIDES = {"r": "f"}\ndef f(app, x):\n    return x * 2\n')
+    src = 'NEEDS = ("r",)\ndef run(app):\n    return app.call("r", 21)\n'
+    (kind, result, _, noted), _ = run_in_process(tmp_path, monkeypatch, src)
+    assert kind == "done" and result.value == 42
+    assert [(e["module"], e["role"], e["caller"]) for e in noted] == [("供", "r", "W")]

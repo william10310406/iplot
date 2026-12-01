@@ -1,7 +1,7 @@
 """主程序與工作程序之間的管道（D161）。一則訊息是 4 位元組的長度加上 pickle；兩頭都是 iPLoT 自己開的程序。
 
 訊息只有四種：主程序 → 工作程序 ("start", 資料)、("res", 編號, 成功?, 值)；
-工作程序 → 主程序 ("req", 編號, 名稱, 參數)、("done", Result, (變了的 memory 的 JSON 文字, 存不了的))。"""
+工作程序 → 主程序 ("req", 編號, 名稱, 參數)、("done", Result, (變了的 memory 的 JSON 文字, 存不了的), 事件)。"""
 
 import pickle
 import struct
