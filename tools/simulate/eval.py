@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -102,8 +103,8 @@ def run_mlx(model: str, adapter: str | None, msgs: list[list[dict]]) -> list[str
     for i, ms in enumerate(msgs, 1):
         prompt = tok.apply_chat_template(ms, add_generation_prompt=True, tokenize=False)
         out.append(generate(m, tok, prompt=prompt, max_tokens=400))
-        print(f"\r{i}/{len(msgs)}", end="", flush=True)
-    print()
+        print(f"\r{i}/{len(msgs)}", end="", flush=True, file=sys.stderr)  # 進度印到 stderr，score.json 才是乾淨的 JSON
+    print(file=sys.stderr)
     return out
 
 
