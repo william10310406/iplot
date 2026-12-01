@@ -6,7 +6,8 @@
   const bar = document.createElement("iplot-nav");
   bar.style.cssText = "all: initial; display: block; flex: none; position: sticky; top: 0; z-index: 2147483647";
   const box = window.getComputedStyle ? window.getComputedStyle(document.body).display : "";
-  if (/flex|grid/.test(box)) bar.style.cssText += "; position: fixed; left: 0; right: 0";  // body 把內容置中（車車）：貼在視窗頂端，不跟著置中
+  const fixed = /flex|grid/.test(box);
+  if (fixed) bar.style.cssText += "; position: fixed; left: 0; right: 0";  // body 把內容置中（車車）：貼在視窗頂端，不跟著置中
   const root = bar.attachShadow({mode: "closed"});
   const style = document.createElement("style");
   style.textContent = `
@@ -35,4 +36,9 @@
   });
   root.append(style, row);
   document.body.prepend(bar);
+  if (fixed) {  // 貼在頂端就不占位子：body 上緣讓出那一排的高度，頁面原本最上面的東西才不會被蓋住（linebot行事曆）
+    const body = document.body, pad = window.getComputedStyle(body).paddingTop || "0px";
+    body.style.boxSizing = "border-box";  // 頁面設了 height: 100% 或 100vh 的，讓出來的高度從裡面扣，不多出捲軸
+    body.style.paddingTop = `calc(${pad} + ${bar.getBoundingClientRect().height}px)`;
+  }
 }
