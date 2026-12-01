@@ -4,9 +4,12 @@
 
 ## [Unreleased]
 
+### 新增
+- `app.memory` 存進模組自己的 `.local/memory.json`，iPLoT 關掉再開還在；只收 JSON 的值，放了別的東西那一次不存、訊息區說一句。程序之間傳的 memory 改成 JSON 文字，不再是 pickle（D181）。
+
 ### 變更
-- `call`、`call_here` 找到兩個以上的提供者時，在訊息區說會用哪一個（D181）。
-- 新的 `prefer(role, info)`：記住使用者選哪個模組負責一個角色（`.local/roles.json`），`providers`／`call`／`each` 先用它（D182）。
+- `call`、`call_here` 找到兩個以上的提供者時，在訊息區說會用哪一個（D182）。
+- 新的 `prefer(role, info)`：記住使用者選哪個模組負責一個角色（`.local/roles.json`），`providers`／`call`／`each` 先用它（D183）。
 
 ### 修正
 - 登記表：沒改過的 `iplot.py` 不再重新解析，掃描時每個資料夾只讀一次目錄；模組很多時找角色不再變慢（D178）。

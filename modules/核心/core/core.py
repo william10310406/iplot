@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import history, runner, scan
+from . import history, memory, runner, scan
 from .app import App
 from .create import AlreadyExists, BadName, new_module
 from .errors import describe, from_exception, reason
@@ -74,9 +74,9 @@ class Core:
     def __init__(self, home: Path, config: Config, view: View, safe: bool = False,
                  separate: bool = False, remote: Any = None) -> None:
         self.home, self.config, self.view, self.safe = home, config, view, safe
-        self.separate, self.remote, self._blobs = separate, remote, {}  # _blobs：工作程序交回來的 memory（pickle 過）
-        self.memories: dict[Path, dict] = {}
-        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D181）
+        self.separate, self.remote = separate, remote
+        self.memories = memory.Memories(memory.read, fresh=True)  # app.memory：各模組 .local/memory.json（D181）
+        self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D182）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -132,6 +132,8 @@ class Core:
                 result = worker.spawn(self, info, handler, args)
             else:
                 result = runner.run_module(info, App(self, info), handler, args)
+                if self.remote is None:  # 工作程序裡不寫：變了的交回主程序寫
+                    self.keep(*self.memories.changed())
             for line in result.output.splitlines():
                 self.view.log(line)
             if result.error:
@@ -144,6 +146,16 @@ class Core:
             if not self.running and self._pending:
                 self._pending = False
                 self.rescan()
+
+    def keep(self, found: dict, bad: list) -> None:
+        """把變了的 memory 寫進各模組的 .local/memory.json（D181）；有不是 JSON 的值、寫不了的，訊息區說一句。"""
+        for folder in bad:
+            self.view.log(T["memory_not_json"].format(name=Path(folder).name))
+        for folder, text in found.items():
+            try:
+                memory.write(folder, text)
+            except OSError as exc:
+                self.view.log(T["memory_failed"].format(name=Path(folder).name, message=self._why(exc)))
 
     def start(self, info: ModuleInfo) -> None:
         """開始跑 info，不等它（D161）：工作程序裡交給主程序；主程序裡另開一條執行緒按下去。"""
@@ -171,7 +183,7 @@ class Core:
     def providers(self, role: str) -> list[ModuleInfo]:
         """最上層宣告了 PROVIDES 而且裡面有 role 的模組，依掃描順序（D159）。role 是什麼意思核心不管，
         由提供的模組和使用的模組自己約定。從外面裝進來的（有 .origin，誰放的核心不管）要使用者允許過才算。
-        找到好幾個時，使用者選過的（prefer）排第一，其他照掃描順序（D182）。"""
+        找到好幾個時，使用者選過的（prefer）排第一，其他照掃描順序（D183）。"""
         pick = self._chosen().get(role)
         found = [m for g in self.top() for m in g.modules if role in dict(m.provides)]
         return sorted((m for m in found if self._allowed(m)), key=lambda m: str(m.folder) != pick)
@@ -183,7 +195,7 @@ class Core:
         return {}
 
     def prefer(self, role: str, info: ModuleInfo) -> None:
-        """使用者選了 role 用 info（面板的右鍵選單，D182）：記下來，之後 call、call_here、each 都先用它。"""
+        """使用者選了 role 用 info（面板的右鍵選單，D183）：記下來，之後 call、call_here、each 都先用它。"""
         chosen, path = {**self._chosen(), role: str(info.folder)}, self.home / ".local" / "roles.json"
         try:
             path.parent.mkdir(exist_ok=True)
@@ -217,7 +229,7 @@ class Core:
         return self.run_role(found[0], role, args) if found else None
 
     def _first(self, role: str) -> list[ModuleInfo]:
-        """call、call_here 只用第一個提供者：有好幾個、使用者又沒選過的時候，在訊息區說用哪一個，同一組只說一次（D181；以前靜默）。
+        """call、call_here 只用第一個提供者：有好幾個、使用者又沒選過的時候，在訊息區說用哪一個，同一組只說一次（D182；以前靜默）。
         each 本來就交給每一個，不說。"""
         found = self.providers(role)
         if len(found) > 1 and str(found[0].folder) != self._chosen().get(role) and (key := (role, tuple(m.folder for m in found))) not in self._told:

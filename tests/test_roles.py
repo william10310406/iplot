@@ -61,11 +61,11 @@ def test_call_runs_the_first_provider_and_each_runs_all(home, view):
     core = started(home, view)
     assert core.call("greet", "你") == "A 跟 你 打招呼"
     assert [(m.name, v) for m, v in core.each("greet", "我")] == [("A", "A 跟 我 打招呼"), ("B", "B 跟 我 打招呼")]
-    assert view.logs == ["『A』和『B』都說自己提供「greet」：會用『A』，其他的不會被用到。要換：在想用的那個模組上按右鍵，選「讓『…』負責「greet」」。"]  # 走 press 的 quiet：不記「完成」；只說一次用哪一個（D181）
+    assert view.logs == ["『A』和『B』都說自己提供「greet」：會用『A』，其他的不會被用到。要換：在想用的那個模組上按右鍵，選「讓『…』負責「greet」」。"]  # 走 press 的 quiet：不記「完成」；只說一次用哪一個（D182）
 
 
 def test_the_users_pick_comes_first_is_remembered_and_stops_the_notice(home, view):
-    """D182：使用者在面板選了「讓 B 負責」，call、each 都先用 B，下次開也記得；選過就不再說「會用 A」。"""
+    """D183：使用者在面板選了「讓 B 負責」，call、each 都先用 B，下次開也記得；選過就不再說「會用 A」。"""
     make_module(home / "modules", "A", GREET)
     b = make_module(home / "modules", "B", GREET)
     core = started(home, view)

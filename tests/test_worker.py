@@ -1,8 +1,8 @@
 """工作程序的兩頭在同一個程序裡測（D161）：test_concurrency 真的開程序，但子程序裡跑的那一半量不到覆蓋率。
 這裡用兩條 os.pipe 接起主程序那頭與工作程序那頭，直接呼叫 worker.serve。"""
 
+import json
 import os
-import pickle
 import sys
 import threading
 import time
@@ -27,7 +27,7 @@ def pipes() -> tuple[Pipe, Pipe]:
     return host, child
 
 
-def run_in_process(tmp_path, monkeypatch, src: str, view: FakeView | None = None, blob: bytes | None = None):
+def run_in_process(tmp_path, monkeypatch, src: str, view: FakeView | None = None, blob: str | None = None):
     """像 spawn 一樣交一件工作給 serve，替它跑腿，回 ("done", Result, memory) 與面板那邊的 core。"""
     monkeypatch.setattr(sys, "path", list(sys.path))  # serve 會把 lib/ 加進 sys.path
     home = tmp_path / "iplot"
@@ -53,11 +53,11 @@ def test_serve_runs_the_module_and_passes_app_calls_to_the_panel(tmp_path, monke
            '    try:\n        app.nothing_like_this()\n    except AttributeError:\n        app.log("沒有這個")\n'
            '    return [name, app.memory["n"], app.confirm("好？"), app.api_version]\n')
 
-    (kind, result, blobs), info = run_in_process(tmp_path, monkeypatch, src, view, pickle.dumps({"n": 4}))
+    (kind, result, (texts, bad)), info = run_in_process(tmp_path, monkeypatch, src, view, json.dumps({"n": 4}))
 
     assert kind == "done" and result.ok, result.error
     assert result.value == ["小華", 5, True, 8]
-    assert pickle.loads(blobs[info.folder]) == {"n": 5}
+    assert json.loads(texts[info.folder]) == {"n": 5} and bad == []
     assert view.asks == ["名字？"] and "嗨" in view.logs and "沒有這個" in view.logs
     assert any("沒有提供者" in line for line in view.logs)  # 沒有提供 app.page 的模組：說一句，不開視窗
 
@@ -87,11 +87,11 @@ def test_a_panel_without_paging_is_fine(tmp_path, monkeypatch):
 def test_a_value_that_cannot_cross_processes_becomes_an_error_that_names_its_type(tmp_path, monkeypatch):
     src = 'def run(app):\n    app.memory["f"] = lambda: 0\n    return lambda: 0\n'
 
-    (kind, result, blobs), _ = run_in_process(tmp_path, monkeypatch, src, blob=b"not a pickle")
+    (kind, result, (texts, bad)), info = run_in_process(tmp_path, monkeypatch, src, blob="not json")
 
     assert kind == "done" and not result.ok
     assert result.error.kind == "NotPassable" and "function" in result.error.message
-    assert blobs == {}  # memory 存不了：不帶回去，主程序留著上一次的
+    assert texts == {} and bad == [info.folder]  # memory 有不是 JSON 的值：不帶回去，主程序留著上一次的、說一句
 
 
 def test_a_panel_error_is_raised_inside_the_module(tmp_path, monkeypatch):
