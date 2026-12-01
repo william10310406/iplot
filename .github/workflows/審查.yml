@@ -1,0 +1,36 @@
+name: 審查
+
+# 審查機器人（D188）：規則層（tools/review.py）＋ Claude 層（tools/claude_review.py），結果貼成 PR 上的一則留言。
+# 規則層的「新問題」由 CI 的 pytest（tests/test_review.py）擋；這裡的 Claude 層只有「嚴重」會讓這個 job 紅。
+# 誤判：William 貼「審查-已確認」標籤，這個 job 會因為 labeled 事件重跑而放行。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.action != 'labeled' || github.event.label.name == '審查-已確認'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 要 base 那一側才算得出 diff
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "anthropic>=2.15,<3"
+      - run: python tools/claude_review.py --pr
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}

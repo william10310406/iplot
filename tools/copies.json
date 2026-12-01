@@ -264,5 +264,13 @@
   ],
   "same": true,
   "why": "模組的版本＝CHANGELOG 最上面有版本號的那一節；模擬器算族譜的 parent 要跟「版本」模組（D187）認的一樣。模擬器不能 import 模組，所以抄"
+ },
+ {
+  "places": [
+   "tools/contracts.py:_tree",
+   "tools/review.py:_parse"
+  ],
+  "same": true,
+  "why": "讀一個 .py 成 ast，讀不到或語法錯就回 None；tools/ 的每支檢查都要能單獨抄去 iplot-modules，所以各抄一份（D188）"
  }
 ]
