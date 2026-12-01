@@ -332,6 +332,8 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
             elif do == "trash" and target:
                 core.action("trash", target.folder)
                 core.rescan()
+            elif do == "edit_code" and target:
+                view.logs.append("（沒有改：edit_code 要附上改好的完整 code）")
             else:
                 view.logs.append(f"（沒有這個動作：{_brief(a, 120)}）")
     except SessionOver:

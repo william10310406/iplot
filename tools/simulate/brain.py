@@ -102,7 +102,7 @@ def _parse(text: str):
             v, _ = dec.raw_decode(text, m.start())
         except json.JSONDecodeError:
             continue
-        if isinstance(v, dict) and "do" in v:
+        if isinstance(v, dict) and isinstance(v.get("do"), str):
             return v
     return None
 

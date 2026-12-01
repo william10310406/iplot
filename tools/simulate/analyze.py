@@ -43,12 +43,12 @@ def main():
         "決定步數": len(steps), "事件數": len(events),
         "token": dict(tok), "估計花費_美元": round(cost, 4),
         "每步花費_美元": round(cost / max(len(steps), 1), 6),
-        "事件出錯比例": round(sum(not e["ok"] for e in events) / max(len(events), 1), 3),
+        "事件出錯比例": round(sum(not e["ok"] and e.get("error") != "SessionOver" for e in events) / max(len(events), 1), 3),  # SessionOver＝人物在頁面裡離開，不算錯
         "連續重複同一動作比例": round(repeats / max(len(steps), 1), 3),
         "自己決定結束的人物比例": round(quits / max(len(by_persona), 1), 3),
         "think 重複最多的五句": thinks.most_common(5),
         "按最多的模組": mods.most_common(12),
-        "動作種類": collections.Counter(t["action"].get("do") for t in steps).most_common(),
+        "動作種類": collections.Counter(str(t["action"].get("do")) for t in steps).most_common(),
         "被擋下的對外動作": sum(1 for t in trace if t.get("screen") in ("blocked", "browser")),
     }
     print(json.dumps(report, ensure_ascii=False, indent=1))
