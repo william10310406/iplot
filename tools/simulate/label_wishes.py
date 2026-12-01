@@ -56,6 +56,7 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--model", default=os.environ.get("SIM_MODEL", "claude-haiku-5-5"))
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--jobs", type=int, default=8, help="同時問幾筆")
     a = ap.parse_args(argv)
     todo = jobs(load_steps(a.dirs))
     done = set()
@@ -73,10 +74,15 @@ def main(argv=None):
     if not key:
         raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY")
     client = anthropic.Anthropic(api_key=key, base_url=os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
-    with a.out.open("a", encoding="utf-8") as f:
-        for i, j in enumerate(todo, 1):
-            r = client.messages.create(model=a.model, max_tokens=600, messages=[{"role": "user", "content": prompt(j)}])
-            v = _parse("".join(b.text for b in r.content if b.type == "text"))
+    def ask(j):  # effort low：這是整理一句話的小事，不需要長考（預設 medium 一筆要等半分鐘）
+        r = client.messages.create(model=a.model, max_tokens=2000, output_config={"effort": "low"},
+                                   messages=[{"role": "user", "content": prompt(j)}])
+        return j, _parse("".join(b.text for b in r.content if b.type == "text"))
+
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    with a.out.open("a", encoding="utf-8") as f, ThreadPoolExecutor(max_workers=a.jobs) as pool:
+        for i, (j, v) in enumerate(pool.map(ask, todo), 1):
             if v and v.get("name") and v.get("purpose"):
                 mod = {"name": v["name"], "purpose": v["purpose"], "needs": list(v.get("needs") or []),
                        "provides": dict(v.get("provides") or {})}
