@@ -244,7 +244,7 @@ def _lineage(folder: Path) -> list[dict]:
 
 def _next_personal(parent, folder: Path | None = None):
     """個人版本：公開版+本機.N（工作坊比較只看 + 前面）。沒有版本的模組從 0.0.0 起算。
-    N 是這個模組族譜裡同一個公開版用過的最大的加一：回舊版再改（「版本」模組，D184）之後才不會撞號。"""
+    N 是這個模組族譜裡同一個公開版用過的最大的加一：回舊版再改（「版本」模組，D187）之後才不會撞號。"""
     m = PERSONAL.match(parent or "")
     base, n = (m.group("base"), int(m.group("n") or 0)) if m else ("0.0.0", 0)
     for row in _lineage(folder) if folder else ():
@@ -298,7 +298,7 @@ def personal_version(folder: Path, rec: Recorder, view: SimView, a: dict, kind: 
 
 def right_click(core, view: SimView, rec: Recorder, target) -> None:
     """右鍵一個模組：跟網頁面板一樣問每個提供 menu.module 的模組（主控面板 panel_menu.items），人物挑一項就按下去。
-    挑的那一項是「版本」模組的分岔（D184）時，族譜多出來的 kind "fork" 各記一筆 edit 事件（parent＝回去的那一版），
+    挑的那一項是「版本」模組的分岔（D187）時，族譜多出來的 kind "fork" 各記一筆 edit 事件（parent＝回去的那一版），
     trigger 是右鍵之前最後一筆事件（多半是那次出錯的按下）。"""
     before = view.last_event
     picks, labels = [], []
