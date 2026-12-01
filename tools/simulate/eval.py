@@ -108,13 +108,12 @@ def run_mlx(model: str, adapter: str | None, msgs: list[list[dict]]) -> list[str
     return out
 
 
-def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 16) -> list[str]:
-    """在 GPU 上用 transformers（＋train_torch.py 存的 LoRA）產生答案，貪婪解碼、左邊補齊成批跑。"""
+def load_hf(model: str, adapter: str | None):
+    """transformers 的模型＋（train_torch.py 存的）LoRA，放到 GPU。"""
     import torch  # noqa: PLC0415  只在有 GPU 的機器上用
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
 
     tok = AutoTokenizer.from_pretrained(adapter or model)
-    tok.padding_side = "left"
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
     m = AutoModelForCausalLM.from_pretrained(model, torch_dtype=torch.bfloat16, device_map="cuda")
@@ -123,6 +122,15 @@ def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 16
 
         m = PeftModel.from_pretrained(m, adapter)
     m.eval()
+    return m, tok
+
+
+def run_hf(model: str, adapter: str | None, msgs: list[list[dict]], bs: int = 16) -> list[str]:
+    """貪婪解碼、左邊補齊成批跑。"""
+    import torch  # noqa: PLC0415
+
+    m, tok = load_hf(model, adapter)
+    tok.padding_side = "left"
     out = []
     for i in range(0, len(msgs), bs):
         texts = [tok.apply_chat_template(ms, add_generation_prompt=True, tokenize=False) for ms in msgs[i:i + bs]]
@@ -142,6 +150,7 @@ def main(argv=None):
     ap.add_argument("--mlx-model")
     ap.add_argument("--hf-model", help="在 GPU 上用 transformers 跑（train_torch.py 訓練的）")
     ap.add_argument("--adapter")
+    ap.add_argument("--save-pred", type=Path, help="把模型產生的原始答案存下來（一行一個 JSON 字串）")
     ap.add_argument("--split", default="test", help="預設 test；只有沒評測題時才用 valid 看過擬合")
     a = ap.parse_args(argv)
     f = a.data / f"{a.split}.jsonl"
@@ -156,6 +165,8 @@ def main(argv=None):
         raw = run_hf(a.hf_model, a.adapter, prompts(f))
     else:
         raw = None
+    if raw is not None and a.save_pred and not a.pred:
+        a.save_pred.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in raw), encoding="utf-8")
     is_sug = ["need" in g for g in gold]
     nxt = [g for g, s in zip(gold, is_sug, strict=True) if not s]
     train_next = [x for x in answers(a.data / "train.jsonl") if "need" not in x]
