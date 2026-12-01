@@ -566,7 +566,7 @@ def test_index_html_lists_every_older_core_left_in_out(publish, repo):
 
     out = repo / "交付" / "發佈"
     out.mkdir(parents=True)
-    for version, api in (("0.5.0", 3), ("0.10.0", 6)):
+    for version, api in (("0.8.0", 5), ("1.0.0", 7), ("1.10.0", 9)):
         with zipfile.ZipFile(out / f"iPLoT-v{version}.zip", "w") as z:
             z.writestr("core/app.py", f"class App:\n    api_version: int = {api}\n")
     (out / "iPLoT-v壞掉.zip").write_bytes(b"x")
@@ -577,10 +577,10 @@ def test_index_html_lists_every_older_core_left_in_out(publish, repo):
     text = "".join(tags.text)
     links = [a["href"] for tag, a in tags.opened if tag == "a"]
     assert "舊版的 iPLoT" in text and links.count("https://example.invalid/x/iPLoT-v9.9.9.zip") == 1
-    old = [link for link in links if link.startswith("https://example.invalid/x/iPLoT-v0")]
-    assert old == ["https://example.invalid/x/iPLoT-v0.10.0.zip", "https://example.invalid/x/iPLoT-v0.5.0.zip"]
-    assert "指令集第 6 版" in text and "指令集第 3 版" in text and "壞掉" not in text
-    assert hashlib.sha256((out / "iPLoT-v0.5.0.zip").read_bytes()).hexdigest() in text
+    old = [link for link in links if link.startswith("https://example.invalid/x/iPLoT-v") and "9.9.9" not in link]
+    assert old == ["https://example.invalid/x/iPLoT-v1.10.0.zip", "https://example.invalid/x/iPLoT-v1.0.0.zip"]  # 1.0 以前不列
+    assert "指令集第 9 版" in text and "指令集第 7 版" in text and "壞掉" not in text and "0.8.0" not in text
+    assert hashlib.sha256((out / "iPLoT-v1.0.0.zip").read_bytes()).hexdigest() in text
 
 
 def test_index_html_has_no_older_section_when_there_is_none(publish, repo):

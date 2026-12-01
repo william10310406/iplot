@@ -171,7 +171,7 @@ MODULE = """<div class="box">
 
 
 OLDER = """<h2>舊版的 iPLoT</h2>
-<p>每一版都留著（D179）。指令集版本就是 iPLoT 的 api_version：模組寫的 MIN_API 比它大的，那一版跑不了。</p>
+<p>1.0 起每一版都留著（D179）。指令集版本就是 iPLoT 的 api_version：模組寫的 MIN_API 比它大的，那一版跑不了。</p>
 <div class="box">
 <ul>
 {items}</ul>
@@ -191,13 +191,17 @@ def _core_api(zip_path: Path) -> str:
     return found.group(1) if found else "?"
 
 
+FIRST_LISTED = (1, 0, 0)  # 核心從 1.0 起看 MIN_API；更早的舊版 bug 多，不列（William 2026-12-01：「比較新的再用」）
+
+
 def older_cores(out: Path, current: str) -> list[tuple[str, str, str]]:
-    """out 裡留著的其他版本的核心包（iPLoT-v<版本>.zip），新的在前：(檔名, api_version, sha256)。"""
+    """out 裡留著的其他版本的核心包（iPLoT-v<版本>.zip，FIRST_LISTED 起），新的在前：(檔名, api_version, sha256)。"""
     found = []
     for path in out.glob("iPLoT-v*.zip"):
         m = re.fullmatch(r"iPLoT-v(\d+(?:\.\d+)*)\.zip", path.name)
-        if m and path.name != current:
-            found.append((tuple(map(int, m.group(1).split("."))), path))
+        version = tuple(map(int, m.group(1).split("."))) if m else ()
+        if m and path.name != current and version >= FIRST_LISTED:
+            found.append((version, path))
     return [(p.name, _core_api(p), hashlib.sha256(p.read_bytes()).hexdigest()) for _, p in sorted(found, reverse=True)]
 
 
