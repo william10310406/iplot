@@ -67,7 +67,8 @@ if len(sys.argv) > 3 and sys.argv[3] == "web":  # 假裝在網頁面板裡：工
     sys.modules["ui.web"] = types.ModuleType("ui.web")
 core = Core(home, Config(roots=("modules",), editor=None, history_keep=3, workshop_url=url), View())
 core.rescan()
-[info] = [m for m in core.all_modules() if m.folder.name == "工作坊"]
+mods = core.all_modules() if hasattr(core, "all_modules") else [m for g in core.top() for m in g.modules]  # api 8 拿掉 all_modules（D177）
+[info] = [m for m in mods if m.folder.name == "工作坊"]
 core.press(info)
 print(json.dumps(seen))  # 只印 ASCII：Windows 的管線是 cp1252，印中文會崩潰
 '''

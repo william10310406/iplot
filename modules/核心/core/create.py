@@ -17,11 +17,6 @@ class AlreadyExists(FileExistsError):
     """那個資料夾已經有 iplot.py。"""
 
 
-def template() -> str:
-    """新模組的範本（規格附錄 A）。"""
-    return TEMPLATE
-
-
 def _bad_name(name: str) -> bool:
     """三個平台擋同一套：模組以後會被複製到別的電腦（D54）。"""
     return (not name.strip() or name.startswith(".") or name != name.rstrip(". ")
@@ -41,7 +36,7 @@ def new_module(parent: Path, name: str) -> Path:
     file.parent.mkdir(parents=True, exist_ok=True)
     tmp = file.with_name("iplot.py.tmp")  # 先寫暫存再換名：寫到一半失敗，不會留下一個擋住自己的空 iplot.py（體驗 2-10）
     try:
-        tmp.write_text(template(), encoding="utf-8")
+        tmp.write_text(TEMPLATE, encoding="utf-8")
         tmp.replace(file)
     finally:
         tmp.unlink(missing_ok=True)

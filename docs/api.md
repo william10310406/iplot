@@ -1,6 +1,6 @@
 # `app`：模組看得到的全部
 
-- `api_version = 7`。介面只加不減；要拿掉東西就升 `api_version` 並寫進 `CHANGELOG.md`。1 是第一版；2（核心 0.4.0）拿掉了 `app.window`——面板換成網頁面板之後，沒有 tkinter 主視窗可以交給模組了（D66）——同一版多了 `app.confirm`；3（核心 0.5.0）加了 `app.config`、`app.version`、`app.page`（D72），只加、沒有拿掉任何東西，照 2 寫的模組不用改；4（核心 0.7.0）加了 `app.parent`、`app.children`（D152），一樣只加，照 3 寫的模組不用改；5（核心 0.8.0）加了 `app.call`、`app.each`、`app.providers`，`app` 上沒有的名字轉給提供 `app.<名字>` 的模組（D159），一樣只加；6（核心 0.9.0）每按一次另開一個程序跑模組，加了 `app.start` 與模組頂層的 `MIN_API`（D161），一樣只加；7（核心 1.0.0）加了 `app.top_modules`、`app.parent_of`、`app.children_of`、`app.panel`、`app.describe`，模組不用再 import 核心、不用猜自己在哪個面板（D164），還有 `app.restart`（D166），一樣只加。
+- `api_version = 8`。介面只加不減；要拿掉東西就升 `api_version` 並寫進 `CHANGELOG.md`。1 是第一版；2（核心 0.4.0）拿掉了 `app.window`——面板換成網頁面板之後，沒有 tkinter 主視窗可以交給模組了（D66）——同一版多了 `app.confirm`；3（核心 0.5.0）加了 `app.config`、`app.version`、`app.page`（D72），只加、沒有拿掉任何東西，照 2 寫的模組不用改；4（核心 0.7.0）加了 `app.parent`、`app.children`（D152），一樣只加，照 3 寫的模組不用改；5（核心 0.8.0）加了 `app.call`、`app.each`、`app.providers`，`app` 上沒有的名字轉給提供 `app.<名字>` 的模組（D159），一樣只加；6（核心 0.9.0）每按一次另開一個程序跑模組，加了 `app.start` 與模組頂層的 `MIN_API`（D161），一樣只加；7（核心 1.0.0）加了 `app.top_modules`、`app.parent_of`、`app.children_of`、`app.panel`、`app.describe`，模組不用再 import 核心、不用猜自己在哪個面板（D164），還有 `app.restart`（D166），一樣只加；8（核心 1.1.0）面板停在哪一層改由面板自己記（D177），`app.modules` 從「面板現在那一層」改成最上層（跟 `app.top_modules()` 一樣），`app.run("名稱")` 從「先找面板現在那一層」改成「先找叫的這個模組旁邊」——在最上層按的模組兩者一樣，照 7 寫的模組多半不用改；只有在下一層按下、又靠 `app.modules` 找旁邊模組的要改用 `app.children_of(app.parent)`。
 - 每次執行都新建一個 `App` 傳給 `run(app)`（或 `on_files(app, paths)`）；`module` 與 `memory` 在建立時綁好。執行一次＝在面板上雙擊模組的圖示，或右鍵選「執行」；tkinter 面板是單擊按鈕。tkinter 面板在兩種時候出現：安全模式（`python3 main.py --safe`，只掃 `modules/`），以及網頁面板開不起來時的備用面板（照常掃上一層與 `ROOTS`，不是安全模式，D75）；下面說「tkinter 面板」就是指這兩種。下面說的「按下」都是指執行這一次。
 - `def run(app)` 可省略：沒有 `run` 時最外層程式碼就是按下的動作，不用 `app` 也能寫模組（見最後一節）。
 - 本表整理自 `modules/核心/core/app.py` 的 docstring；兩邊不一致時以 `modules/核心/core/app.py` 為準。
@@ -9,7 +9,7 @@
 |---|---|---|
 | 身分 | `app.module` → `ModuleInfo`（唯讀） | 正在執行的模組的資訊：name、title、folder、file 等（見附錄 B 的 ModuleInfo）。 |
 | 身分 | `app.home` → `Path`（唯讀） | iPLoT 程式資料夾。 |
-| 身分 | `app.modules` → `tuple[ModuleInfo, ...]`（唯讀） | 目前範圍內所有模組的唯讀清單。 |
+| 身分 | `app.modules` → `tuple[ModuleInfo, ...]`（唯讀） | 每個根目錄最上層的模組，每次都重新看磁碟（`api_version` 8 起，D177；7 以前是面板現在那一層）。 |
 | 身分 | `app.parent` → `ModuleInfo | None`（唯讀） | 這個模組的父層模組（資料夾上一層，不越過根目錄）；最上層的模組沒有，回 None。可以直接交給 `app.run`。 |
 | 身分 | `app.children` → `tuple[ModuleInfo, ...]`（唯讀） | 這個模組的子模組，每次都重新看磁碟；跟面板進到下一層時看到的一樣。可以直接交給 `app.run`。 |
 | 身分 | `app.top_modules()` → `tuple[ModuleInfo, ...]` | 每個根目錄最上層的模組，每次都重新看磁碟；不管面板現在停在哪一層（D164，`api_version` 7）。 |
@@ -25,7 +25,7 @@
 | 動作 | `app.reveal(path: Path)` → `None` | 在檔案總管裡顯示並選取這個檔案或資料夾。 |
 | 動作 | `app.terminal(path: Path)` → `None` | 在終端機打開這個資料夾。 |
 | 動作 | `app.trash(path: Path)` → `Path | None` | 搬到系統垃圾桶，永遠不直接刪除；回傳搬到哪裡（Windows 的資源回收筒沒有路徑，回 None）。 |
-| 動作 | `app.run(name: str | ModuleInfo)` → `Result` | 執行另一個模組：先找面板目前這一層，找不到再找最上層；同一處有兩個同名就丟 LookupError，不猜。 |
+| 動作 | `app.run(name: str | ModuleInfo)` → `Result` | 執行另一個模組：這個模組在下一層就先找它旁邊的，找不到再找最上層；同一處有兩個同名就丟 LookupError，不猜（`api_version` 8 起跟面板停在哪一層無關，D177）。 |
 | 角色 | `app.call(role: str, *args)` → 回傳值或 `None` | 交給第一個提供 role 的模組（`PROVIDES` 宣告的），回它的回傳值；沒有提供者回 None（D159，核心 0.8.0）。 |
 | 角色 | `app.each(role: str, *args)` → `list[tuple[ModuleInfo, 回傳值]]` | 交給每一個提供 role 的模組，依掃描順序；某一個壞了照常報錯，不影響其他的。 |
 | 角色 | `app.providers(role: str)` → `tuple[ModuleInfo, ...]` | 提供 role 的模組，依掃描順序。 |
@@ -52,12 +52,12 @@
 - `app.choose_files`、`app.choose_folder` 在網頁面板開的是系統原生的選擇視窗（pywebview 的，D67），tkinter 面板用 tkinter 的檔案對話框；兩邊回傳的都是真實路徑，按取消回空清單／`None`。
 - `app.open`、`edit`、`reveal`、`terminal`、`trash` 都是交給 `modules/作業系統` 做的；沒有那個模組時訊息區會記一行、動作不執行；要改這些行為改那個模組，見 `docs/07_接口與邊界.md`。路徑可以是相對的：以呼叫當下的工作目錄為準，執行期間那就是模組自己的資料夾，所以 `app.open(Path("notes.txt"))` 開的是模組資料夾裡的 `notes.txt`。這五個動作啟動外部程式之後不等它結束。動作失敗時（例如系統上沒有那個程式），錯誤顯示在面板上、記在「作業系統」模組名下，呼叫它的模組不會收到例外、會繼續執行，動作的回傳值是 `None`——要確認 `trash` 有沒有搬走，自己看 `path.exists()`。Windows 上的做法未經實機驗證。
 - 跨次執行要保留的東西放 `app.memory`；跨次啟動要保留的寫成檔案放 `app.module.folder`。
-- 在面板外執行（裝了工作坊模組「互通」之後：捷徑、一行指令、直接 `python3 iplot.py`，見 `docs/07_接口與邊界.md` 第 12 節）時，`app` 的用法完全一樣，差別只有這幾件：每一次都是一個新的程序，`app.memory` 每次都是空的、不跟開著的面板共用；`app.log`、`print` 與錯誤出現在彈出式視窗，不進面板的訊息區；`app.modules` 是最上層（面板外沒有「進到下一層」）；`input()`、`app.ask`、`app.confirm` 的對話框開在彈出式視窗裡；`app.page` 一樣另開一個視窗；`import tkinter` 一樣被擋。要叫出面板，寫 `app.run("主控面板")`（同名的工作坊模組，D82）。
+- 在面板外執行（裝了工作坊模組「互通」之後：捷徑、一行指令、直接 `python3 iplot.py`，見 `docs/07_接口與邊界.md` 第 12 節）時，`app` 的用法完全一樣，差別只有這幾件：每一次都是一個新的程序，`app.memory` 每次都是空的、不跟開著的面板共用；`app.log`、`print` 與錯誤出現在彈出式視窗，不進面板的訊息區；`app.modules` 一樣是最上層；`input()`、`app.ask`、`app.confirm` 的對話框開在彈出式視窗裡；`app.page` 一樣另開一個視窗；`import tkinter` 一樣被擋。要叫出面板，寫 `app.run("主控面板")`（同名的工作坊模組，D82）。
 - 模組要讀設定用 `app.config`，不用自己去讀 `config.py`：`app.config.roots`、`.editor`、`.history_keep`、`.update_url`、`.workshop_url`，對應 `config.py` 的 `ROOTS`、`EDITOR`、`HISTORY_KEEP`、`UPDATE_URL`、`WORKSHOP_URL`。它是啟動時讀好的那一份，唯讀（改它的欄位會丟例外）；`config.py` 改了，要重新啟動 iPLoT 才會變。兩個網址沒設定時是 `None`；`config.py` 壞了或型別不對時，整份是預設值。隨附的「更新」讀 `app.config.update_url`、「工作坊」讀 `app.config.workshop_url`，沒設定就只說一句怎麼設定，不連網。`app.version` 是核心的版本字串，指的是正在執行的這一份。剛更新完、還沒重新啟動時，它還是舊的，磁碟上的檔案已經是新的；所以「更新」比新舊、在確認對話框裡說「現在是哪一版」、給舊版的備份資料夾命名，用的都是磁碟上核心的 `core/__init__.py` 寫的版本（1.0 起在 `modules/核心/`）（`modules/更新/update.py` 的 `installed_version`），讀不到才用 `app.version`。
 - 從「工作坊」裝進來的模組，第一次執行前會先問一次（D59、D73）。工作坊安裝、更新或覆蓋一個模組時，在放程式之前先在它的資料夾裡放一個空檔案 `.unconfirmed`；包裡與磁碟上（這個模組的資料夾底下）每一個有 `iplot.py` 的資料夾都放一個，所以進到下一層執行子模組，一樣會先問。磁碟上的也算：新的包只帶了下一層模組旁邊的 `helper.py`、沒帶它的 `iplot.py` 時，那個上一版裝的、已經確認過的資料夾也重新放標記，執行它一樣先問。裝到一半出錯、又沒能放回原樣時，留下來的每個有 `iplot.py` 的資料夾也都放（裡面可能有新下載的程式）。資料夾裡有這個檔的模組，執行之前先跳「確定／取消」：「『<顯示名稱>』是從外面裝進來的，第一次執行前確認：它是會在這台電腦上執行的程式，能讀寫你的檔案。要執行嗎？」。按取消：不執行、不存快照，訊息區記一行「已取消執行『<顯示名稱>』」，標記留著，下次還會問。按確定：拿掉標記、照常執行，之後不再問；標記拿不掉（例如資料夾是唯讀的）也照常執行，只是下次還會再問。這是核心在執行之前做的，模組自己不用寫任何東西；用 `app.run` 執行這樣的模組一樣會先問，按取消時拿到的 `Result` 是 `ok=False`、`error=None`。工作坊不覆蓋「作業系統」「更新」「工作坊」這三個 iPLoT 自己要用的隨附模組（清單上那一列沒有按鈕），所以「作業系統」不會因為工作坊帶上這個標記；它們要換新版，是自己把新的資料夾複製進 `modules/`。「作業系統」的資料夾裡真的有這個檔的話（例如從別處複製進來的資料夾裡本來就帶著一個），在確認之前，每次 `app.open`、`edit`、`reveal`、`terminal`、`trash` 都會先問，按取消就不做、回 `None`。核心只看這個檔在不在，不讀它的內容：不是經過工作坊、自己把別人的資料夾複製進來的模組沒有這個檔，不會問。
 - `exit()` / `sys.exit(0)` / `quit()` 是正常結束；代碼非零（`exit(1)`、`sys.exit("壞了")`）才算錯誤，面板顯示「模組以 exit(1) 結束」。兩種都不會關掉 iPLoT。
 - `app.module` 是 `ModuleInfo`：`name`（資料夾名稱）、`title`（`TITLE` 或 name）、`description`（docstring 第一段）、`folder`、`file`、`root`、`level`、`has_run`、`accepts_files`、`has_children`、`error`、`icon`（`ICON` 寫的字串，沒寫是 `None`）、`icon_file`（圖示檔的路徑，沒有是 `None`）。
-- `app.parent`、`app.children`（D152，核心 0.7.0）給的是 `ModuleInfo`，直接交給 `app.run` 就能叫到那一個，哪一層都叫得到：`app.run(app.parent)`、`app.run(next(m for m in app.children if m.name == "子"))`。`app.run("名稱")` 還是只找面板目前這一層與最上層，不找下一層（D83）。父層的定義：資料夾上一層是模組（符號連結不算）、而且不是根目錄；中間隔著一個不是模組的資料夾，就沒有父層。
+- `app.parent`、`app.children`（D152，核心 0.7.0）給的是 `ModuleInfo`，直接交給 `app.run` 就能叫到那一個，哪一層都叫得到：`app.run(app.parent)`、`app.run(next(m for m in app.children if m.name == "子"))`。`app.run("名稱")` 只找這個模組旁邊與最上層，不找下一層（D83、D177）。父層的定義：資料夾上一層是模組（符號連結不算）、而且不是根目錄；中間隔著一個不是模組的資料夾，就沒有父層。
 - **有頁面的模組有一排「模組導覽列」**（D153，核心 0.7.0；互通 0.3.0 起面板外也有）：`app.page` 開出來的頁面，載入後最上面多一排——主控面板、「↑ 父層名稱」、這個模組的子模組——按一下就關掉這一頁、再跑那個模組。模組什麼都不用寫。已經有一頁開著時再開的頁面沒有；`body` 是橫向的 flex 或 grid 的頁面、或自己已經有一排模組列的頁面，在 `<head>` 放 `<meta name="iplot-nav" content="off">` 就不會有。它在頁面最前面多一個 `<iplot-nav>` 元素（內容在 closed 的 Shadow DOM 裡），`pywebview.api` 多一個 `_iplot_nav`。tkinter 面板沒有頁面，也沒有導覽列。
 - 圖示的來源依序是（D65）：模組資料夾裡的 `icon.png` 或 `icon.svg`（檔名要一字不差，`Icon.png` 不算；兩個都有用 png；1 MB 以內）→ `iplot.py` 頂層的 `ICON = "🧩"`（一個 emoji；跟 `TITLE` 一樣只認寫死的字串，不執行模組就讀得到）→ 都沒有就用顯示名稱的第一個字，底色由資料夾名稱算出來，同一個模組每次都一樣。圖檔超過 1 MB 或讀不到時當作沒有圖檔（有 `ICON` 就用 `ICON`），訊息區記一行。圖示只在網頁面板顯示，tkinter 面板沒有圖示。
 
@@ -188,3 +188,24 @@ def run(app):
 ```
 
 在安全模式與備用的 tkinter 面板執行它，不會開視窗：訊息區先記一行「這個面板沒有頁面…」，接著是「關掉之前按了 0 次」。
+
+## 面板介面（`panel_api = 2`，D175、D177）
+
+面板也是模組：提供 `main` 的（隨附的「主控面板」）與提供 `run.outside` 的（「互通」的小視窗）。一般模組拿到的是 `app`；面板拿到的是核心本身（`core`），因為它要畫按鈕。停在哪一層、麵包屑怎麼排是面板自己記的，核心不知道（D177）。面板**只准**用下面這些，其他的成員是核心的內部，下一版就可能改名（`tests/test_panel_contract.py` 擋）。只加不減；要拿掉東西就升 `Core.panel_api`。
+
+| 成員 | 用途 |
+|---|---|
+| `core.panel_api` | 這張表的版本：面板開之前先看，太舊就丟例外、退到救援面板 |
+| `core.view = 面板` | 把自己接上去：之後核心要說的話（訊息、錯誤、對話框）都交給它。`show(groups)` 收到最上層的每一組（`Group`：`label`、`level`、`root`、`modules`、`note`）。面板要做到 `show`、`log`、`report`、`ask`、`confirm`、`page`、`choose_files`、`choose_folder`，可以多做 `paging`、`restart` 與 `name` |
+| `core.config` | `config.py` 讀出來的設定 |
+| `core.top()` | 每個根目錄最上層的模組，一個根目錄一組；每次都重新看磁碟 |
+| `core.children_of(info)` | `info` 底下的模組（面板進到下一層時畫的那些） |
+| `core.rescan()` | 重掃並交給面板 `show`（模組執行中先記著，跑完才做） |
+| `core.press(info, handler="run", args=(), quiet=False)` | 按下（另開程序跑、存快照、錯誤進面板），回 `Result` |
+| `core.create(parent, name)` | 在 `parent` 新增一個模組並打開編輯器 |
+| `core.action(name, *args)` | 交給提供 `os.<name>` 的模組（打開、在 Finder 顯示、終端機……） |
+| `core.providers(role)`、`core.call(role, …)`、`core.each(role, …)`、`core.call_here(role, …)` | 依角色找模組、交給它（`call_here` 在面板這個程序裡直接跑） |
+| `core.describe(error)` | 錯誤的白話一句 |
+| `core.report_internal(type, exc, tb)` | 面板自己沒接住的例外：寫進記錄檔、進面板 |
+
+`panel_api` 2（D177）拿掉了 `core.scope`、`core.all_modules()`、`core.enter`、`core.back` 與 `Scope` 型別，加了 `core.top()`、`core.children_of(info)`；`show` 收到的從 `Scope` 改成最上層的每一組。面板的改法：自己留一份「進了哪幾層」的清單，`show` 時最後一層還在就改畫 `core.children_of(最後一層)`，不在了就丟掉；進、退只改這份清單再 `core.rescan()`。面板的 `iplot.py` 要寫 `MIN_API = 8` 以上：開機那一層只開這麼新的面板，舊的（讀 `core.scope`）直接換成救援面板。

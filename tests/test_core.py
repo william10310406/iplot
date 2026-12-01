@@ -1,6 +1,5 @@
 import errno
 import os
-import shutil
 import unicodedata
 from pathlib import Path
 
@@ -20,7 +19,7 @@ def started(home, view, **kw):
 
 
 def find(c, name):
-    return next(m for m in c.all_modules() if m.name == name)
+    return next(m for g in c.top() for m in g.modules if m.name == name)
 
 
 SYS = "作業系統"
@@ -31,7 +30,7 @@ FAKE_OS = ('PROVIDES = {"os.open": "open", "os.edit": "edit"}\n\n'
 
 def test_rescan_shows_two_groups(home, view):
     started(home, view)
-    assert [g.level for g in view.shows[-1].groups] == ["here", "parent"]
+    assert [g.level for g in view.shows[-1]] == ["here", "parent"]
 
 
 def test_press_runs_and_logs_done(home, view):
@@ -120,16 +119,14 @@ def test_rescan_deferred_while_busy(home, view):
     assert kinds[0] == "after" and kinds.count("show") == 1 and kinds[-1] == "show"
 
 
-def test_enter_and_back(home, view):
+def test_children_of_reads_the_next_level_and_the_core_keeps_no_layer(home, view):
+    """面板停在哪一層由面板自己記（D177）：核心只回答「這個模組底下有什麼」，重掃永遠交出最上層。"""
     make_module(make_module(home / "modules", "A"), "C")
     c = started(home, view)
     a = find(c, "A")
-    c.enter(a)
-    assert c.scope.crumbs == ("iPLoT", "A")
-    [g] = c.scope.groups
-    assert (g.level, g.label, g.root, [m.name for m in g.modules]) == ("here", "A", a.folder, ["C"])
-    c.back(0)
-    assert c.scope.crumbs == ("iPLoT",) and len(c.scope.groups) == 2
+    assert [m.name for m in c.children_of(a)] == ["C"] and c.children_of(a)[0].level == "child"
+    c.rescan()
+    assert len(view.shows[-1]) == 2 and not hasattr(c, "scope")
 
 
 def test_create_bad_name_logs(home, view):
@@ -149,16 +146,7 @@ def test_report_internal_writes_log_and_view(home, view):
 
 def test_safe_only_modules(home, view):
     c = started(home, view, safe=True)
-    assert [g.level for g in c.scope.groups] == ["here"]
-
-
-def test_entered_folder_deleted(home, view):
-    make_module(make_module(home / "modules", "A"), "C")
-    c = started(home, view)
-    c.enter(find(c, "A"))
-    shutil.rmtree(home / "modules" / "A")
-    c.rescan()
-    assert c.scope.crumbs == ("iPLoT",) and view.reports == []
+    assert [g.level for g in c.top()] == ["here"]
 
 
 def test_create_in_missing_root_builds_it(home, view):
@@ -206,32 +194,38 @@ def test_run_by_name_not_found_raises(home, view):
     assert str(ei.value) == T["not_found"].format(name="nope")
 
 
+def child(c, parent, name):
+    return next(m for m in c.children_of(find(c, parent)) if m.name == name)
+
+
 def test_run_by_name_falls_back_to_top_level(home, view):
     make_module(home / "modules", "A", "def run(app):\n    print('A ran')\n")
     p = make_module(home / "modules", "P")
     make_module(p, "C", "def run(app):\n    app.run('A')\n")
     c = started(home, view)
-    c.enter(find(c, "P"))
-    assert c.press(find(c, "C")).ok and "A ran" in view.logs
+    assert c.press(child(c, "P", "C")).ok and "A ran" in view.logs
 
 
-def test_run_by_name_prefers_current_level(home, view):
+def test_run_by_name_prefers_the_callers_siblings(home, view):
+    """D177：先找叫的那個模組旁邊（以前是「面板停的那一層」，按下它時就是那一層），跟面板現在停在哪無關。"""
     make_module(home / "modules", "X", "def run(app):\n    print('top X')\n")
     p = make_module(home / "modules", "P")
     make_module(p, "X", "def run(app):\n    print('child X')\n")
+    make_module(p, "C", "def run(app):\n    app.run('X')\n")
     c = started(home, view)
-    c.enter(find(c, "P"))
-    c.run_by_name("X")
+    c.press(child(c, "P", "C"))
     assert "child X" in view.logs and "top X" not in view.logs
+    view.events.clear()
+    c.run_by_name("X")  # 沒有叫的模組（面板、--run）：只找最上層
+    assert "top X" in view.logs and "child X" not in view.logs
 
 
 def test_run_by_name_not_found_from_a_sub_level(home, view):
     make_module(home / "modules", "P")
-    make_module(home / "modules" / "P", "C")
+    c_info = make_module(home / "modules" / "P", "C")
     c = started(home, view)
-    c.enter(find(c, "P"))
     with pytest.raises(LookupError) as ei:
-        c.run_by_name("nope")
+        c.run_by_name("nope", child(c, "P", c_info.name))
     assert str(ei.value) == T["not_found"].format(name="nope")
 
 
@@ -241,9 +235,8 @@ def test_run_by_name_ambiguous_at_top_from_a_sub_level(home, view):
     make_module(home / "modules", "P")
     make_module(home / "modules" / "P", "C")
     c = started(home, view)
-    c.enter(find(c, "P"))
     with pytest.raises(LookupError) as ei:
-        c.run_by_name("A")
+        c.run_by_name("A", child(c, "P", "C"))
     assert str(ei.value).startswith(T["ambiguous"].split("：")[0].format(name="A"))
 
 
@@ -257,7 +250,7 @@ def test_create_already_exists_logs(home, view):
 def test_logs_as_file_does_not_block_startup(home, view):
     (home / "logs").write_text("x", encoding="utf-8")
     c = started(home, view)                       # 以前這行在 __init__ 的 mkdir 炸
-    assert c.scope.groups
+    assert c.top()
 
 
 def test_report_internal_without_logs_still_reports(home, view):

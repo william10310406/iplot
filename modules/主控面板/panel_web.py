@@ -1,7 +1,8 @@
 """網頁面板：pywebview 開的原生視窗裡跑這個資料夾的 index.html（D162：面板是模組，核心不知道它）。
 
-只用開機程式交來的核心的公開方法（scope、enter、back、press、create、action、rescan、each、providers、describe、
-report_internal），不 import 核心的任何東西；ModuleInfo、ErrorInfo、Scope 是核心交來的資料，只讀欄位。
+只用開機程式交來的核心的公開方法（top、children_of、press、create、action、rescan、each、providers、describe、
+report_internal），不 import 核心的任何東西；ModuleInfo、ErrorInfo、Group 是核心交來的資料，只讀欄位。
+進到了哪一層、麵包屑是這裡自己記的（stack），核心不知道（D177）。
 WebPanel 實作 core.View，把 show／log／report／ask 翻成對頁面的呼叫（iplot.<名字>(…)）；
 Bridge 是頁面呼叫 Python 的入口，動作都排進單一工作執行緒交給 Core。沒有 server、沒有 port：
 頁面用 file:// 載入，JS 直接呼叫 Python（pywebview 的 js_api）。Core 不知道執行緒的存在。"""
@@ -17,12 +18,13 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import panel_menu
 from panel_text import T
 
-Core = ModuleInfo = ErrorInfo = Scope = Any  # 核心交來的物件：這裡只讀欄位、呼叫公開方法，不 import 核心
+Core = ModuleInfo = ErrorInfo = Group = Any  # 核心交來的物件：這裡只讀欄位、呼叫公開方法，不 import 核心
 ERROR_ROLE = "panel.error"  # 錯誤那一列的「回報這個問題」與自動問「要回報嗎？」交給提供它的模組（D110、D150）
 HERE = Path(__file__).resolve().parent  # index.html、app.js、style.css 在這裡
 RECENT = 40          # 最近的訊息留幾行
@@ -64,16 +66,16 @@ def icon_for(info: ModuleInfo, warned: set[Path], log: Callable[[str], None]) ->
     return {"text": info.icon} if info.icon else None
 
 
-def scope_json(scope: Scope, icon_for: Callable[[ModuleInfo], dict | None]) -> dict:
-    """Scope 變成給頁面的 JSON（規格附錄 A）。進到下一層時只有一組，level 是 child；
+def scope_json(crumbs: list[str], groups: tuple, icon_for: Callable[[ModuleInfo], dict | None]) -> dict:
+    """麵包屑與面板上的每一組變成給頁面的 JSON（規格附錄 A）。進到下一層時只有一組，level 是 child；
     root 是那一組的資料夾，頁面按 ＋ 時原樣傳回來。"""
-    nested = len(scope.crumbs) > 1
-    return {"crumbs": list(scope.crumbs), "groups": [{
+    nested = len(crumbs) > 1
+    return {"crumbs": list(crumbs), "groups": [{
         "label": g.label, "level": "child" if nested else g.level,
         "path": g.root.name + "/" if nested else PATHS.get(g.level, g.label), "root": str(g.root), "note": g.note,
         "modules": [{"id": str(m.folder), "name": m.name, "title": m.title, "description": m.description,
                      "icon": icon_for(m), "has_children": m.has_children, "error": m.error}
-                    for m in g.modules]} for g in scope.groups]}
+                    for m in g.modules]} for g in groups]}
 
 
 def error_json(error: ErrorInfo, sentence: str) -> dict:
@@ -148,8 +150,8 @@ class Bridge:
         self._panel.submit(job)
 
     def state(self) -> dict:
-        """目前的範圍（跟 iplot.show 收到的一樣）。"""
-        return scope_json(self._panel.core.scope, self._panel.icon)
+        """目前這一層（跟 iplot.show 收到的一樣）。"""
+        return self._panel.state()
 
     def press(self, id: str) -> None:
         """執行模組。"""
@@ -157,11 +159,11 @@ class Bridge:
 
     def enter(self, id: str) -> None:
         """進入下一層。"""
-        self._on(id, lambda core, info: core.enter(info))
+        self._on(id, lambda core, info: self._panel.enter(info))
 
     def back(self, depth: int) -> None:
         """麵包屑回上；0 是頂層。"""
-        self._panel.submit(lambda: self._panel.core.back(int(depth)))
+        self._panel.submit(lambda: self._panel.back(int(depth)))
 
     def create(self, parent: str, name: str) -> None:
         """在某一組的資料夾（那一組的 root）新增模組。"""
@@ -235,6 +237,8 @@ class WebPanel:
         self._warned: set[Path] = set()
         self.recent, self.offer, self.name = Recent(), Offer(), "網頁"  # 最近的訊息；要回報嗎的節流（D150）；app.panel（D164）
         self.restarting = False  # app.restart（D166）：視窗關掉之後 start 重新啟動
+        self.stack: list[ModuleInfo] = []  # 進到了哪一層（麵包屑）：面板自己記，核心不知道（D177）
+        self.groups: tuple = ()  # 面板上現在這一層的每一組
 
     def attach(self, core: Core) -> None:
         """接上 Core；之後頁面的動作都交給它。"""
@@ -266,8 +270,8 @@ class WebPanel:
             self._worker.start()
 
     def _scanned(self) -> None:
-        roots = T["list_sep"].join(PATHS.get(g.level, g.label) for g in self.core.scope.groups)
-        self.log(T["scanned"].format(roots=roots, count=len(self.core.all_modules())))
+        roots = T["list_sep"].join(PATHS.get(g.level, g.label) for g in self.groups)
+        self.log(T["scanned"].format(roots=roots, count=sum(len(g.modules) for g in self.groups)))
 
     def _cancel(self, closed: bool = False) -> None:
         """等回答的對話框全部當作按了取消；closed（視窗關了）之後不再對頁面說話，新的對話框直接回取消。"""
@@ -327,11 +331,11 @@ class WebPanel:
 
     def find(self, id: str) -> ModuleInfo | None:
         """目前面板上資料夾是 id 的模組；不在面板上、或那個資料夾已經不是模組（被刪了）就回 None。"""
-        return next((m for m in self.core.all_modules() if str(m.folder) == id and is_module(m.folder)), None)
+        return next((m for g in self.groups for m in g.modules if str(m.folder) == id and is_module(m.folder)), None)
 
     def root(self, path: str) -> Path | None:
         """目前面板上資料夾是 path 的那一組的資料夾；沒有這一組就回 None。"""
-        return next((g.root for g in self.core.scope.groups if str(g.root) == path), None)
+        return next((g.root for g in self.groups if str(g.root) == path), None)
 
     def icon(self, info: ModuleInfo) -> dict | None:
         """info 的圖示（見 icon_for）。"""
@@ -343,9 +347,30 @@ class WebPanel:
         if not self._closed:
             self.window.evaluate_js(f"iplot.{name}({', '.join(json.dumps(a) for a in args)})")
 
-    def show(self, scope: Scope) -> None:
-        """把範圍交給頁面，整個重畫。"""
-        self._js("show", scope_json(scope, self.icon))
+    def show(self, groups: tuple) -> None:
+        """核心交來最上層的每一組：進到下一層時換成那一層（資料夾被刪掉了就退到還在的那一層），交給頁面整個重畫。"""
+        gone = next((i for i, m in enumerate(self.stack) if not is_module(m.folder)), len(self.stack))
+        del self.stack[gone:]
+        if self.stack:
+            here = self.stack[-1]
+            kids = self.core.children_of(here)  # 欄位跟核心交來的 Group 一樣
+            groups = (SimpleNamespace(label=here.title, level="child", root=here.folder, modules=kids, note=None),)
+        self.groups = groups
+        self._js("show", self.state())
+
+    def state(self) -> dict:
+        """面板上現在這一層的 JSON。"""
+        return scope_json(["iPLoT", *(m.title for m in self.stack)], self.groups, self.icon)
+
+    def enter(self, info: ModuleInfo) -> None:
+        """進到 info 底下那一層。"""
+        self.stack.append(info)
+        self.core.rescan()
+
+    def back(self, depth: int) -> None:
+        """麵包屑回上；0 是最上層。"""
+        del self.stack[depth:]
+        self.core.rescan()
 
     def log(self, text: str) -> None:
         """訊息區末尾加一行。"""

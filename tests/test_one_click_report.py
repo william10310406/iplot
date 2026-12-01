@@ -13,8 +13,10 @@ import sys
 import threading
 from pathlib import Path
 
+import panel_web
 import pytest
 from conftest import FakeApp, FakeView, FakeWebview, make_module, until
+from panel_text import T as PANEL_T
 from test_report import (  # noqa: F401
     MODULE,
     load,
@@ -45,7 +47,7 @@ def other(**kw):
     return dataclasses.replace(ERR, **kw)
 
 
-# ── 同一種錯誤只問一次（errlog.Offer）──
+# ── 同一種錯誤只問一次（panel_web.Offer）──
 
 class Clock:
     def __init__(self):
@@ -56,14 +58,14 @@ class Clock:
 
 
 def test_offer_asks_once_for_the_same_kind_and_place():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert offer.due(ERR)
     assert not offer.due(ERR)
     assert not offer.due(other(message="'name'", traceback_text="另一段"))  # 類型、檔案、行號一樣就是同一種
 
 
 def test_offer_asks_again_for_a_different_kind_file_or_line():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert offer.due(ERR)
     assert offer.due(other(kind="ValueError"))
     assert offer.due(other(line=3))
@@ -72,7 +74,7 @@ def test_offer_asks_again_for_a_different_kind_file_or_line():
 
 def test_offer_asks_again_after_the_window():
     clock = Clock()
-    offer = errlog.Offer(window=600, clock=clock)
+    offer = panel_web.Offer(window=600, clock=clock)
     assert offer.due(ERR)
     clock.now += 599
     assert not offer.due(ERR)
@@ -81,13 +83,13 @@ def test_offer_asks_again_after_the_window():
 
 
 def test_offer_muted_never_asks():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     offer.muted = True
     assert not offer.due(ERR) and not offer.due(other(kind="ValueError"))
 
 
 def test_offer_skips_config_errors_and_the_reporter_skips_its_own_errors():
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert not offer.due(other(source="config", module=None))
     assert offer.due(other(source="core", module=None))
     assert not lasterror.worth_reporting(other(module=REPORT_MODULE), REPORT_MODULE)  # 它壞了不能蓋掉原本那一筆
@@ -96,20 +98,20 @@ def test_offer_skips_config_errors_and_the_reporter_skips_its_own_errors():
 
 def test_offer_skips_a_cancelled_question_but_asks_about_the_modules_own_eoferror():
     # 體驗 2-08：在提問框按取消是使用者自己的動作；模組自己丟的 EOFError 才是模組的錯
-    offer = errlog.Offer(clock=Clock())
+    offer = panel_web.Offer(clock=Clock())
     assert not offer.due(other(kind="InputCancelled", message=T["input_cancelled"]))
     assert offer.due(other(kind="EOFError", message=T["input_cancelled"]))
 
 
-# ── 最近的訊息與 logs/last-error.json（errlog.Recent、lasterror.write）──
+# ── 最近的訊息與 logs/last-error.json（panel_web.Recent、lasterror.write）──
 
 def test_recent_keeps_the_last_lines_and_splits_multiline_text():
-    recent = errlog.Recent()
-    for i in range(errlog.RECENT + 5):
+    recent = panel_web.Recent()
+    for i in range(panel_web.RECENT + 5):
         recent.add(f"第 {i} 行")
     recent.add("甲\n乙")
     lines = recent.lines()
-    assert len(lines) == errlog.RECENT and lines[-2:] == ["甲", "乙"]
+    assert len(lines) == panel_web.RECENT and lines[-2:] == ["甲", "乙"]
 
 
 def test_write_puts_the_error_and_recent_lines_in_last_error_json(home):
@@ -208,7 +210,7 @@ def crash(panel, home, name="壞掉"):
         make_module(home / "modules", name, BAD)
     panel.submit(panel.core.rescan)
     panel.wait()
-    info = next(m for m in panel.core.all_modules() if m.name == name)
+    info = next(m for g in panel.core.top() for m in g.modules if m.name == name)
     before = len(panel.webview.windows[0].calls("report"))
     panel.submit(lambda: panel.press(panel.core, info))
     until(lambda: len(panel.webview.windows[0].calls("report")) > before)
@@ -224,7 +226,7 @@ def test_web_cancelling_a_question_is_one_neutral_line_not_an_error(live, home):
     make_module(home / "modules", "提問", ASKS)
     panel.submit(panel.core.rescan)
     panel.wait()
-    info = next(m for m in panel.core.all_modules() if m.name == "提問")
+    info = next(m for g in panel.core.top() for m in g.modules if m.name == "提問")
     done = threading.Thread(target=lambda: panel.press(panel.core, info))
     done.start()
     until(lambda: window.calls("ask"))
@@ -257,7 +259,7 @@ def test_web_offer_asks_and_report_runs_on_error(live, home):
     answer_offer(panel, window, {"report": True, "mute": False})
     until(lambda: (home / "got.txt").exists())  # 答了回報：在問的那條執行緒裡交給提供者
     assert (home / "got.txt").read_text() == "ZeroDivisionError\n"
-    assert T["offer_report"].split("\n")[0] in offers(window)[0][1]
+    assert PANEL_T["offer_report"].split("\n")[0] in offers(window)[0][1]
 
 
 def test_web_offer_same_error_twice_asks_once(live, home):
@@ -310,7 +312,7 @@ def test_web_reporter_crashing_does_not_ask_again_or_kill_the_panel(live, home):
     make_module(home / "modules", "還能跑")  # 面板照常
     panel.submit(panel.core.rescan)
     panel.wait()
-    info = next(m for m in panel.core.all_modules() if m.name == "還能跑")
+    info = next(m for g in panel.core.top() for m in g.modules if m.name == "還能跑")
     panel.submit(lambda: panel.press(panel.core, info))
     panel.wait()
     assert ["ok"] in window.calls("log")
@@ -382,37 +384,7 @@ def test_on_panel_error_pressed_opens_the_report(load, home, monkeypatch):
     assert seen == [(LOUD, ["a"])]
 
 
-# ── tkinter 面板 ──
-
-def test_tk_offer_once_and_mute(home, monkeypatch):
-    tkinter = pytest.importorskip("tkinter")
-    from conftest import new_tk
-    probe = new_tk()  # 只有 Linux 沒有顯示器才跳過
-    probe.update()  # macOS 的 Tk 9.0：沒跑過事件迴圈就 destroy，之後的事件迴圈會當掉（test_tk_smoke 的 _probe）
-    probe.destroy()
-    from ui.tk import Panel
-
-    install_reporter(home, ON_ERROR)
-    p = Panel("0.6.2", safe=True)
-    try:
-        core = Core(home, DEFAULT_CONFIG, p)
-        p.attach(core)
-        asked = []
-        monkeypatch.setattr(p, "ask_offer", lambda prompt: asked.append(prompt) or {"report": True, "mute": True})
-        p.report(ERR)
-        p.report(ERR)
-        p.root.update()
-        assert len(asked) == 1 and p.offer.muted
-        assert (home / "got.txt").read_text() == "KeyError\n"
-        p.report(other(kind="ValueError"))
-        p.root.update()
-        assert len(asked) == 1
-        assert json.loads((home / "logs" / "last-error.json").read_text(encoding="utf-8"))["kind"] == "ValueError"
-    finally:
-        p.root.update()
-        p.root.destroy()
-    assert tkinter
-
+# ── 救援面板（tkinter）：不問要不要回報，取消只說一行（D176）──
 
 def test_tk_cancelling_a_question_is_one_neutral_line_not_an_error(home, monkeypatch):
     pytest.importorskip("tkinter")
@@ -426,14 +398,12 @@ def test_tk_cancelling_a_question_is_one_neutral_line_not_an_error(home, monkeyp
     p = Panel("0.6.2", safe=True)
     try:
         p.attach(Core(home, DEFAULT_CONFIG, p))
-        asked = []
-        monkeypatch.setattr(p, "ask_offer", lambda prompt: asked.append(prompt) or {"report": True, "mute": False})
         p.report(other(kind="InputCancelled", message=T["input_cancelled"]))
         p.root.update()
         text = p.messages.get("1.0", "end")
         assert T["module_cancelled"].format(module="科學計算") in text
-        assert "EOFError" not in text and "InputCancelled" not in text and T["report_issue"] not in text
-        assert not asked and not (home / "logs" / "last-error.json").exists()
+        assert "EOFError" not in text and "InputCancelled" not in text and PANEL_T["report_issue"] not in text
+        assert not (home / "logs" / "last-error.json").exists()
         p.report(other(kind="EOFError"))  # 模組自己丟的照舊是錯誤
         p.root.update()
         assert "EOFError" in p.messages.get("1.0", "end")
@@ -626,9 +596,9 @@ def test_reporter_version_is_the_changelogs_newest_section(load):
 
 def test_core_logic_is_untouched_by_m9():
     """D150：這一版不動核心邏輯（core/ 除了 text.py），只動 ui/、main.py 與模組；核心邏輯的行數不變（501）。
-    體驗打磨 2-02 之後多了 3 行（core/errors.py 的 reason：OSError 變成中文原因），所以現在是 504；2-08 的 InputCancelled 再加 1 行，是 505；2-10（新增模組先寫暫存檔再改名）加 5 行，是 510；審查 S4（OSError 的原文寫進 logs/iplot.log）加 6 行，是 516；0.7.0 的導覽列基礎（app.parent、app.children、scan.parent_of；Core.running 取代 _depth，行數不變，D152）加 12 行，是 528；0.7.1 面板上的改名與移到垃圾桶（`core/modify.py` 新檔 30 行、`Core.rename`／`Core.remove` 33 行，D155）加 63 行，是 591；0.7.2 隨附模組跟著更新（`core/bundled.py` 新檔 104 行，D156）加 104 行，是 695；0.8.0 依角色找模組（providers／call／each、app 的轉接、工作坊模組先問一次）加、改名與刪除搬進「整理」減、隨附同步能裝新加的模組加，D159，是 699；1.0 前的過渡：每按一次另開程序（core/worker.py、core/pipe.py、MIN_API、app.start，D161）加 173 行，是 872；網頁面板搬進 modules/主控面板/（開機程式叫面板的 call_here、面板不 import core 也能用的 describe，D162）加 15 行，是 887；模組不 import 核心、不猜面板（app 的 top_modules、parent_of、children_of、panel、describe，api_version 7）加、照名字找「作業系統」的過渡拿掉減，D164，是 894；1.0 清單的小問題（ROLE_NAMES、paging、app.restart，D166）加 14 行，是 908；1.0 隨附的名單改從雜湊表讀（D169）減 3 行，是 905；0.8 升上來時把沒改過的「打開核心原始碼」移到備份（雜湊表的 .retired，D171）加 15 行，是 920。"""
+    體驗打磨 2-02 之後多了 3 行（core/errors.py 的 reason：OSError 變成中文原因），所以現在是 504；2-08 的 InputCancelled 再加 1 行，是 505；2-10（新增模組先寫暫存檔再改名）加 5 行，是 510；審查 S4（OSError 的原文寫進 logs/iplot.log）加 6 行，是 516；0.7.0 的導覽列基礎（app.parent、app.children、scan.parent_of；Core.running 取代 _depth，行數不變，D152）加 12 行，是 528；0.7.1 面板上的改名與移到垃圾桶（`core/modify.py` 新檔 30 行、`Core.rename`／`Core.remove` 33 行，D155）加 63 行，是 591；0.7.2 隨附模組跟著更新（`core/bundled.py` 新檔 104 行，D156）加 104 行，是 695；0.8.0 依角色找模組（providers／call／each、app 的轉接、工作坊模組先問一次）加、改名與刪除搬進「整理」減、隨附同步能裝新加的模組加，D159，是 699；1.0 前的過渡：每按一次另開程序（core/worker.py、core/pipe.py、MIN_API、app.start，D161）加 173 行，是 872；網頁面板搬進 modules/主控面板/（開機程式叫面板的 call_here、面板不 import core 也能用的 describe，D162）加 15 行，是 887；模組不 import 核心、不猜面板（app 的 top_modules、parent_of、children_of、panel、describe，api_version 7）加、照名字找「作業系統」的過渡拿掉減，D164，是 894；1.0 清單的小問題（ROLE_NAMES、paging、app.restart，D166）加 14 行，是 908；1.0 隨附的名單改從雜湊表讀（D169）減 3 行，是 905；0.8 升上來時把沒改過的「打開核心原始碼」移到備份（雜湊表的 .retired，D171）加 15 行，是 920；架構體檢（.good 要畫出模組才記、panel_api 加、沒人用的 history.restore 與 create.template 拿掉，D173、D175）減 1 行，是 919；「這一層、麵包屑」搬進面板（scope、enter、back、all_modules 拿掉，top、children_of 加，api 8，D177）減 16 行，是 903。"""
     from test_budget import core_logic
-    assert sum(core_logic().values()) == 920
+    assert sum(core_logic().values()) == 903
 
 
 

@@ -1,4 +1,4 @@
-"""記住上一版：模組 iplot.py 的快照存在模組自己的 .history/，可以復原。"""
+"""記住上一版：每按一次，模組 iplot.py 的快照存在模組自己的 .history/。復原是模組的事（讀 .history/ 就好），核心只負責存（D173）。"""
 
 import hashlib
 import re
@@ -40,9 +40,3 @@ def snapshot(file: Path, keep: int) -> Path | None:
         extra.unlink()
     return new
 
-
-def restore(file: Path, version: Path, keep: int) -> None:
-    """把 file 換回 version 的內容；換之前先存一份快照，所以復原本身也能再復原。"""
-    data = version.read_bytes()  # 先讀進來：快照存滿時，下一行可能刪掉的正是這一份
-    snapshot(file, keep)
-    file.write_bytes(data)

@@ -57,7 +57,7 @@ def started(home, view):
 
 
 def find(core, name):
-    return next(m for m in core.all_modules() if m.name == name)
+    return next(m for g in core.top() for m in g.modules if m.name == name)
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_a_user_module_that_shares_a_bundled_name_elsewhere_is_not_protected(hom
     """隨附的是 modules/ 底下的那一個；別的根目錄（例如 iPLoT 的上一層）裡同名的是使用者自己的。"""
     make_module(home.parent, "開工")
     core = started(home, view)
-    info = next(m for m in core.all_modules() if m.folder.parent == home.parent.resolve())
+    info = next(m for g in core.top() for m in g.modules if m.folder.parent == home.parent.resolve())
     assert rename(core, info, "我的開工") is not None
 
 
@@ -135,7 +135,7 @@ def test_rename_moves_the_folder_with_everything_in_it_and_it_still_runs(home, v
     assert (home / "modules" / "新" / "資料.txt").read_text(encoding="utf-8") == "留著"
     assert (home / "modules" / "新" / ".history").is_dir()
     assert view.logs[-1] == T["renamed"].format(old="舊", new="新")
-    assert [m.name for m in view.shows[-1].groups[0].modules] == ["新"]
+    assert [m.name for m in view.shows[-1][0].modules] == ["新"]
     assert core.press(find(core, "新")).ok and "跑了 新" in view.logs
 
 
@@ -234,7 +234,7 @@ def test_remove_moves_the_whole_folder_to_the_trash_it_never_deletes(home, view,
     assert not folder.exists()
     assert (home / "fake-trash" / "A" / "資料.txt").read_text(encoding="utf-8") == "重要"
     assert view.logs[-1] == T["removed"].format(title="A")
-    assert "A" not in [m.name for m in view.shows[-1].groups[0].modules]
+    assert "A" not in [m.name for m in view.shows[-1][0].modules]
 
 
 def test_remove_never_calls_a_direct_delete(home, view, os_module, monkeypatch):

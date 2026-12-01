@@ -202,3 +202,64 @@ def test_panel_is_not_in_core():
     """面板在 ui/：core/ 裡沒有 ui.py，核心邏輯才是「一個下午讀得完」的那一塊。iPLoT 資料夾裡沒有 core/、ui/（D167：只有發佈的包帶種子）。"""
     assert not (CORE / "ui.py").exists() and (KERNEL / "ui" / "tk.py").exists()
     assert not (ROOT / "core").exists() and not (ROOT / "ui").exists()
+
+
+# 規則 12（D174）：核心模組裡不准寫角色名，角色的意思由模組之間約定。只有兩個是指令集本身：
+# "main"（開機後把主執行緒交給誰）與 "app."（app 上沒有的名字交給提供 app.<名字> 的模組，D159）。
+# 其他還沒拿掉的，登記在 tools/exceptions.json 的 roles，到了 remove_by 就紅。
+KERNEL_ROLES = {"main", "app."}
+
+
+def known_roles() -> set[str]:
+    """每個模組的 PROVIDES、ROLE_NAMES 的鍵，與 NEEDS 裡有點的那幾個（點以前是角色的分類，例如 os.）。"""
+    roles = set()
+    for f in sorted((ROOT / "modules").rglob("iplot.py")):
+        if ".history" in f.parts:
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8-sig"))
+        except (SyntaxError, ValueError):
+            continue
+        for node in tree.body:
+            if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
+                continue
+            name, value = node.targets[0].id, node.value
+            if name in ("PROVIDES", "ROLE_NAMES") and isinstance(value, ast.Dict):
+                roles |= {k.value for k in value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            elif name == "NEEDS" and isinstance(value, (ast.Tuple, ast.List)):
+                roles |= {e.value for e in value.elts if isinstance(e, ast.Constant) and "." in str(e.value)}
+    return roles
+
+
+def kernel_role_names() -> dict[str, list[str]]:
+    """核心模組（core/、ui/）的字串常數裡，是角色名、或是角色分類（「os.」這種，後面接名字）的：{字串: [檔:行, …]}。
+    docstring、字典的鍵、下標（job["home"]）不算：那是資料的欄位名，不是在找模組。"""
+    roles = known_roles()
+    spaces = {r.split(".")[0] + "." for r in roles if "." in r}
+    found: dict[str, list[str]] = {}
+    for path in sorted(KERNEL.glob("*/*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        skip = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+        skip |= {id(k) for n in ast.walk(tree) if isinstance(n, ast.Dict) for k in n.keys if k is not None}
+        skip |= {id(n.slice) for n in ast.walk(tree) if isinstance(n, ast.Subscript)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
+                v = node.value
+                if v in roles or v in spaces:
+                    found.setdefault(v, []).append(f"{path.parent.name}/{path.name}:{node.lineno}")
+    return found
+
+
+def test_the_role_scan_sees_the_known_roles():
+    """掃描本身沒壞：隨附模組宣告的角色都認得出來。"""
+    assert {"main", "menu.module", "os.open", "app.page", "page.top"} <= known_roles()
+
+
+def test_kernel_has_no_role_names_except_registered():
+    """D174：核心模組裡只准 main 與 app.；其他的要在 tools/exceptions.json 登記（roles、remove_by），拿掉了就從登記刪掉。"""
+    registered = {r for e in EXCEPTIONS for r in e.get("roles", ())}
+    found = kernel_role_names()
+    extra = {r: w for r, w in found.items() if r not in KERNEL_ROLES | registered}
+    assert extra == {}, f"核心模組裡不准寫角色名（規則 12）：{extra}。功能放進模組；真的要，在 tools/exceptions.json 登記"
+    stale = registered - set(found)
+    assert stale == set(), f"這些角色名核心已經不用了，從 tools/exceptions.json 的 roles 拿掉：{sorted(stale)}"

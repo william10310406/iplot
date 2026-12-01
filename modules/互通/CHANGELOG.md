@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### 變更
+- 小視窗的 `show` 收到的是最上層的每一組（iPLoT 核心的 `panel_api` 2，D177）；小視窗本來就不畫模組清單，用起來沒有差別。
+
 ## [1.0.0] - 2026-11-25
 
 只跟 iPLoT 1.0 以上合作：捷徑、Dock、直接執行 `iplot.py` 都交給 iPLoT 的 `python3 main.py --run`，用 turtle、tkinter 的模組也能從面板外打開。舊的 iPLoT 上按「互通」會請你先按「更新」。

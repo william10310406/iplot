@@ -142,3 +142,48 @@ def test_remember_does_nothing_for_the_backup_or_the_seed(tmp_path, start):
     start.remember(tmp_path, good)
     start.remember(tmp_path, tmp_path)
     assert not (good / ".local").exists() and not (tmp_path / ".local").exists()
+
+
+def test_the_kernel_is_remembered_only_after_the_first_drawing(home, view):
+    """D173：import 得過不算開得起來。Core.up 在第一次畫出模組之後才叫，而且只叫一次。"""
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+
+    calls = []
+    Core.up = lambda: calls.append(len(view.shows))
+    core = Core(home, DEFAULT_CONFIG, view)
+    assert calls == []
+    core.rescan()
+    core.rescan()
+    assert calls == [1] and Core.up is None
+
+
+def test_a_kernel_that_cannot_draw_is_not_remembered(home):
+    """面板畫不出來（show 出錯）：不記成 .good，上一份好的留著。"""
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+
+    class Broken:
+        def show(self, scope):
+            raise RuntimeError("壞了")
+
+    calls = []
+    Core.up = lambda: calls.append(1)
+    with pytest.raises(RuntimeError):
+        Core(home, DEFAULT_CONFIG, Broken()).rescan()
+    assert calls == [] and Core.up is not None
+
+
+def test_main_hands_remember_to_the_first_drawing(tmp_path, start, monkeypatch):
+    """start.main 不在開面板之前記 .good，交給 Core.up；--run 找完模組也算畫出來。"""
+    from core.core import Core
+
+    seen = []
+    monkeypatch.setattr(start, "remember", lambda home, kernel: seen.append((home, kernel)))
+    monkeypatch.setattr(start, "bundle_news", lambda home, version: None)
+    monkeypatch.setattr(start, "tk_or_exit", lambda *a, **k: None)
+    monkeypatch.setattr(sys, "argv", ["main.py", "--safe"])
+    start.main(tmp_path, tmp_path / "modules" / "核心")
+    assert seen == [] and Core.up is not None
+    Core.up()
+    assert seen == [(tmp_path, tmp_path / "modules" / "核心")]
