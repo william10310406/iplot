@@ -9,14 +9,13 @@ app.page 在工作程序裡開（交給提供 app.page 的模組），主執行�
 import contextlib
 import itertools
 import os
-import pickle
 import subprocess
 import sys
 import threading
 from pathlib import Path
 from typing import Any
 
-from . import runner, scan
+from . import memory, runner, scan
 from .app import App
 from .pipe import Pipe
 from .text import T
@@ -25,7 +24,7 @@ from .types import ErrorInfo, ModuleInfo, Result
 # 工作程序的入口：argv[1] 是 core 所在的資料夾。拿掉 -c 放進來的 ''，工作目錄裡的同名檔才不會蓋掉標準庫
 ENTRY = "import sys; sys.path[:] = [sys.argv[1]] + [p for p in sys.path if p]; from core import worker; worker.main()"
 # 工作程序可以要主程序做的事：面板的對話框與訊息區、重掃、開始跑另一個模組（不等它）
-# memory：要某個模組在主程序存著的 memory（D178，用到才拿，不再每次整份帶過去）
+# memory：要某個模組存著的 memory（JSON 文字，D178、D180：用到才拿，主程序讀它的 .local/memory.json）
 SERVED = ("log", "report", "ask", "confirm", "choose_files", "choose_folder", "rescan", "start", "paging", "restart", "memory")
 
 
@@ -50,14 +49,14 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
             err.close()
     pipe = Pipe(proc.stdout, proc.stdin)
     job = {"home": core.home, "config": core.config, "safe": core.safe, "info": info, "handler": handler,
-           "args": args, "memories": {info.folder: core._blobs.get(info.folder)},
+           "args": args, "memories": {info.folder: memory.read(info.folder)},
            "metas": dict(scan.METAS), "panel": getattr(core.view, "name", None)}  # 登記表整份給，memory 只給被跑的那一個（D178）
     try:
         pipe.send(("start", job))
         while (message := pipe.recv())[0] == "req":
             threading.Thread(target=_serve, args=(core, pipe, *message[1:]), daemon=True).start()
-        _, result, blobs = message
-        core._blobs.update(blobs)
+        _, result, (found, bad) = message
+        core.keep(found, bad)
     except (EOFError, OSError):
         died = T["worker_died"].format(code=proc.wait())
         result = Result(False, ErrorInfo("WorkerDied", died, info.file, None, "", "module", info.name), 0.0, "")
@@ -71,7 +70,7 @@ def _serve(core: Any, pipe: Pipe, n: int, name: str, args: tuple) -> None:
         if name not in SERVED:
             raise AttributeError(name)
         if name == "memory":
-            target: Any = core._blobs.get
+            target: Any = memory.read
         else:
             target = getattr(core, name) if name in ("rescan", "start") else getattr(core.view, name)
         reply = ("res", n, True, target(*args))
@@ -130,42 +129,6 @@ class RemoteView:
         return lambda *args: self._remote(name, *args)
 
 
-def _load(blob: bytes | None) -> dict:
-    """主程序存著的一份 memory（pickle 過的位元組）還原；沒有或還原不了的（例如存了模組自己定義的類別）從空的開始。"""
-    if blob is None:
-        return {}
-    try:
-        return pickle.loads(blob)  # noqa: S301  是工作程序之前自己存的
-    except Exception:  # noqa: BLE001  還原不了就當沒存過，不讓模組因此跑不了
-        return {}
-
-
-class Memories(dict):
-    """工作程序裡的 core.memories（D178）：哪個模組的 memory 被用到（App 用 setdefault 拿），才向主程序要那一份。
-    got 記著拿到時的位元組，交回去時只帶變了的，同時開著的別的工作程序改過的不會被舊的蓋回去。"""
-
-    def __init__(self, fetch: Any, blobs: dict) -> None:
-        super().__init__()
-        self._fetch, self.got = fetch, dict(blobs)
-        for folder, blob in blobs.items():
-            self[folder] = _load(blob)
-
-    def setdefault(self, folder: Any, default: Any = None) -> Any:
-        if folder not in self:
-            self.got[folder] = blob = self._fetch(folder)
-            self[folder] = _load(blob)
-        return self[folder]
-
-    def changed(self) -> dict:
-        """變了的那幾份，pickle 過；存不了的那一個不帶回去，主程序留著上一次的。"""
-        found = {}
-        for folder, memory in self.items():
-            with contextlib.suppress(Exception):
-                if (blob := pickle.dumps(memory)) != self.got.get(folder):
-                    found[folder] = blob
-        return found
-
-
 def main() -> None:
     """讀主程序交來的工作、跑、把結果交回去。管道用原本的 stdin／stdout；之後模組讀 stdin 讀到空的，
     寫到 stdout 的（C 程式庫直接寫的也算）都進 stderr，也就是 logs/worker.log，不會弄壞管道。"""
@@ -185,14 +148,15 @@ def serve(pipe: Pipe) -> None:
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
     core = Core(home, job["config"], RemoteView(remote, job.get("panel")), job["safe"], remote=remote)
-    core.memories = Memories(lambda folder: remote("memory", folder), job["memories"])
+    core.memories = memory.Memories(lambda folder: remote("memory", folder), job["memories"])
     scan.METAS.update(job.get("metas", {}))
     core.running.append(info)
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
+    changes = core.memories.changed()  # 只算一次：算的時候存不了的會退回上一次存的
     try:
-        pipe.send(("done", result, core.memories.changed()))
+        pipe.send(("done", result, changes))
     except Exception as exc:  # noqa: BLE001  回傳值傳不過去：說清楚是哪個型別，結果當作出錯
         what = T["not_passable"].format(title=info.title, kind=type(result.value).__name__)
         error = ErrorInfo("NotPassable", what, info.file, None, repr(exc), "module", info.name)
-        pipe.send(("done", Result(False, error, result.duration, result.output), core.memories.changed()))
+        pipe.send(("done", Result(False, error, result.duration, result.output), changes))
     sys.stdout.flush()

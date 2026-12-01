@@ -100,7 +100,7 @@ class App:
 
     @property
     def memory(self) -> dict:
-        """這個模組自己的 dict，iPLoT 開著期間保留；跨次啟動要留的請寫成檔案放 module.folder。"""
+        """這個模組自己的 dict，存在模組資料夾的 .local/memory.json，iPLoT 重開還在（D180）。只放 JSON 的值。"""
         return self._memory
 
     def log(self, text: str) -> None:

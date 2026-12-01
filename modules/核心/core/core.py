@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import history, runner, scan
+from . import history, memory, runner, scan
 from .app import App
 from .create import AlreadyExists, BadName, new_module
 from .errors import describe, from_exception, reason
@@ -74,8 +74,8 @@ class Core:
     def __init__(self, home: Path, config: Config, view: View, safe: bool = False,
                  separate: bool = False, remote: Any = None) -> None:
         self.home, self.config, self.view, self.safe = home, config, view, safe
-        self.separate, self.remote, self._blobs = separate, remote, {}  # _blobs：工作程序交回來的 memory（pickle 過）
-        self.memories: dict[Path, dict] = {}
+        self.separate, self.remote = separate, remote
+        self.memories = memory.Memories(memory.read, fresh=True)  # app.memory：各模組 .local/memory.json（D180）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -131,6 +131,8 @@ class Core:
                 result = worker.spawn(self, info, handler, args)
             else:
                 result = runner.run_module(info, App(self, info), handler, args)
+                if self.remote is None:  # 工作程序裡不寫：變了的交回主程序寫
+                    self.keep(*self.memories.changed())
             for line in result.output.splitlines():
                 self.view.log(line)
             if result.error:
@@ -143,6 +145,16 @@ class Core:
             if not self.running and self._pending:
                 self._pending = False
                 self.rescan()
+
+    def keep(self, found: dict, bad: list) -> None:
+        """把變了的 memory 寫進各模組的 .local/memory.json（D180）；有不是 JSON 的值、寫不了的，訊息區說一句。"""
+        for folder in bad:
+            self.view.log(T["memory_not_json"].format(name=Path(folder).name))
+        for folder, text in found.items():
+            try:
+                memory.write(folder, text)
+            except OSError as exc:
+                self.view.log(T["memory_failed"].format(name=Path(folder).name, message=self._why(exc)))
 
     def start(self, info: ModuleInfo) -> None:
         """開始跑 info，不等它（D161）：工作程序裡交給主程序；主程序裡另開一條執行緒按下去。"""
