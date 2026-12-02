@@ -28,9 +28,10 @@ FRESH = timedelta(minutes=30)  # 最後一次按下比這更早，就當成剛�
 
 def _when(text):
     try:
-        return datetime.fromisoformat(str(text))
+        when = datetime.fromisoformat(str(text))
     except ValueError:
         return None
+    return when if when.tzinfo else when.astimezone()  # 沒寫時區的當成本地時間，不然跟帶時區的比會出錯
 
 
 def row(line: str) -> dict | None:

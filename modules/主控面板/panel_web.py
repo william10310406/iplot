@@ -383,7 +383,7 @@ class WebPanel:
         """最上面那一排（D193）：把這一層的模組名字交給提供 panel.hint 的模組，它回的名字換回這一層的模組。
         只在最上層；誰提供、裡面怎麼挑，面板不知道。它出錯或回了看不懂的東西，就不畫那一排。"""
         found, mods = self.core.providers(HINT_ROLE), {m.name: m for g in self.groups for m in g.modules}
-        key = (tuple(mods), int(time.time() // 1800)) if found and mods else None  # 名單沒變、沒按過東西就不再問（拿到焦點也會重畫）
+        key = tuple(mods) if found and mods else None  # 名單沒變、沒按過東西就不再問（拿到焦點也會重畫）；建議過不過期是提供者的事
         if self.stack or key == self._asked or (key is None and self._asked is None):
             return
         self._asked = key  # 提供的模組拿掉了（key 是 None）：送一次空的，清掉頁面上舊的那一排

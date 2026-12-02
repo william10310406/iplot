@@ -248,3 +248,10 @@ def test_saving_leaves_no_half_written_state(nr, tmp_path):
     mem.set_on(False)
     assert [p.name for p in (tmp_path / "m" / ".local").iterdir()] == ["state.json"]
     assert nr.Memory(tmp_path / "m").on is False
+
+
+def test_a_time_without_a_timezone_is_read_as_local_time(nr, tmp_path):
+    naive = {**ev("B", 1), "t": (NOW - timedelta(minutes=1)).astimezone().replace(tzinfo=None).isoformat()}
+    events = write_events(tmp_path, HISTORY + [naive])
+    cur, slots = nr.Memory(tmp_path / "m").suggest(events, NAMES, NOW)
+    assert cur == "B" and slots
