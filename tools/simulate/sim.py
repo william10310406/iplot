@@ -504,8 +504,6 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
                     rec.events.write(line + "\n")
                     rec.n_events += 1
         rec.close()
-        if hint:
-            hint.close(seen=getattr(view, "quit", False))
         sys.path.remove(str(home / "modules" / "核心"))
         for name in [n for n in sys.modules if n.split(".")[0] in ("core", "ui")]:
             del sys.modules[name]
