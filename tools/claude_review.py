@@ -211,8 +211,11 @@ def comment(repo: str, number: int, text: str) -> None:
 def rule_layer_markdown(base: str) -> str:
     """iPLoT：全庫掃，跟基準比。工作坊（workflow 設 IPLOT_REVIEW_SCOPE=modules）：沒有基準，只審這個 PR 動到的模組。"""
     if os.environ.get("IPLOT_REVIEW_SCOPE") != "modules":
-        return subprocess.run([sys.executable, str(ROOT / "tools" / "review.py"), "--markdown"], cwd=ROOT,
-                              capture_output=True, text=True, encoding="utf-8").stdout
+        # 跑這支旁邊（base 那一份）的 review.py，審 ROOT（PR）的檔；不把金鑰帶進去
+        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "GITHUB_TOKEN")}
+        return subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "review.py"), "--markdown"],
+                              cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                              env={**env, "IPLOT_REVIEW_ROOT": str(ROOT)}).stdout
     import review  # 同一個 tools/ 資料夾
 
     names = sorted({p.split("/")[1] for p in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0")

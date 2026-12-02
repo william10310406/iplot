@@ -30,11 +30,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "anthropic>=2.15,<3"
-      # 守門用 base 那一份跑：PR 改不掉審它自己的程式（D190）。base 那份還不認得 IPLOT_REVIEW_ROOT 時（第一次上線）才用 PR 的。
+      # 守門用 base 那一份跑：PR 改不掉審它自己的程式，PR 的程式也碰不到金鑰（D190）。
+      # 只有 base 還沒有測試守門（D190 上線那一個 PR）才用 PR 的；之後刪掉 review_tests.py 本身會被 T5 擋。
       - run: |
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
           tool="$RUNNER_TEMP/base/tools/claude_review.py"
-          grep -q IPLOT_REVIEW_ROOT "$tool" 2>/dev/null || tool=tools/claude_review.py
+          if [ ! -f "$RUNNER_TEMP/base/tools/review_tests.py" ]; then
+            echo "::warning::base 還沒有測試守門，這次用 PR 的 claude_review.py（只有 D190 上線那一次）"
+            tool=tools/claude_review.py
+          fi
           python "$tool" --pr
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
