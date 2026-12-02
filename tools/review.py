@@ -383,11 +383,9 @@ class _Scan(ast.NodeVisitor):
         if isinstance(node.value, str):
             if m := SECRET.search(node.value):
                 self.add("S6", m.group(0)[:12] + "…")
-            if self.reviewer:
-                return
-            if m := INJECTION.search(node.value):
+            if not self.reviewer and (m := INJECTION.search(node.value)):  # 審查機器人自己只免 S10、S11，S7 照抓
                 self.add("S10", _snip(m))
-            if m := SENSITIVE.search(node.value):
+            if not self.reviewer and (m := SENSITIVE.search(node.value)):
                 self.add("S11", m.group(0))
             for url in re.findall(r"http://[^\s\"'<>]+", node.value):
                 host = url[7:].split("/")[0].split(":")[0] if not url[7:].startswith("[") else url[7:].split("]")[0] + "]"

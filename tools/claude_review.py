@@ -139,7 +139,8 @@ def pack(chunks: list[tuple[str, str]], limit: int = MAX_CHARS) -> tuple[str, li
 def diff_chunks(base: str) -> list[tuple[str, str]]:
     """PR 的 diff，一個檔一份。"""
     names = [n for n in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0") if n]  # -z：中文路徑不加引號
-    return [(n, _run("git", "diff", f"{base}...HEAD", "--", n)) for n in names]
+    # --text、--no-textconv、--no-ext-diff：PR 加一個 .gitattributes 寫 `*.py -diff` 就能讓 diff 只剩「Binary files differ」（D191）
+    return [(n, _run("git", "diff", "--text", "--no-textconv", "--no-ext-diff", f"{base}...HEAD", "--", n)) for n in names]
 
 
 def folder_chunks(folder: Path) -> list[tuple[str, str]]:

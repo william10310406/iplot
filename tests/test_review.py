@@ -584,3 +584,25 @@ def test_review_job_uploads_the_record_and_still_fails_after():
     assert 'python "$RUNNER_TEMP/base/tools/claude_review.py" --pr || code=$?' in body
     assert body.index("actions/upload-artifact@v4") < body.index('run: exit "$(cat "$RUNNER_TEMP/review-exit")"')
     assert "IPLOT_REVIEW_RECORD: ${{ runner.temp }}/review-record" in body and "retention-days: 90" in body
+
+
+def test_reviewer_files_still_get_s7(tmp_path):
+    f = tmp_path / "x.py"
+    f.write_text('U = "http://example.com/api"\n', encoding="utf-8")
+    assert "S7" in {r for r, _, _ in review.scan_file(f, "tools/claude_review.py")}
+
+
+def test_gitattributes_cannot_hide_the_diff_from_claude(tmp_path, monkeypatch):
+    """PR 加 `*.py -diff`，Claude 拿到的 diff 還是看得到程式（不是 Binary files differ）。"""
+    git_in(tmp_path, "init", "-q")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git_in(tmp_path, "add", "-A")
+    git_in(tmp_path, "commit", "-qm", "base")
+    (tmp_path / ".gitattributes").write_text("*.py -diff\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("import os\nos.system(cmd)\n", encoding="utf-8")
+    git_in(tmp_path, "add", "-A")
+    git_in(tmp_path, "commit", "-qm", "pr")
+    cr = _cr("iplot_claude_review_attrs")
+    monkeypatch.setattr(cr, "ROOT", tmp_path)
+    chunks = dict(cr.diff_chunks("HEAD~1"))
+    assert "+os.system(cmd)" in chunks["a.py"] and "Binary" not in chunks["a.py"]

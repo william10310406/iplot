@@ -42,10 +42,37 @@ def artifacts(repo: str) -> list[dict]:
     return out
 
 
+def touches_workflows(repo: str, pr: int) -> bool:
+    """PR 改到 .github/workflows/：那次跑的 workflow 是 PR 自己寫的，上傳的紀錄可能是假的。"""
+    for page in range(1, 31):
+        files = json.loads(_gh(f"repos/{repo}/pulls/{pr}/files?per_page=100&page={page}"))
+        if any(f["filename"].startswith(".github/workflows/") for f in files):
+            return True
+        if len(files) < 100:
+            return False
+    return True  # 改了三千個檔以上：看不完就當有
+
+
+def check(repo: str, artifact: dict, row: dict, cache: dict) -> str:
+    """收不收這筆紀錄；不收回原因，收回空字串（D191）。審查.yml 在 pull_request 跑的是 PR 那一份，
+    所以只信得過：不是 fork 來的、artifact 的 head_sha 跟紀錄一樣、PR 沒改到 workflow 的那幾次。"""
+    run = artifact.get("workflow_run") or {}
+    if run.get("head_repository_id") != run.get("repository_id") or not run.get("repository_id"):
+        return "fork 來的 PR"
+    if row.get("repo") != repo or type(row.get("pr")) is not int:
+        return "紀錄裡的 repo 或 PR 編號對不上"
+    if not run.get("head_sha") or row.get("head_sha") != run["head_sha"]:
+        return "紀錄的 head_sha 跟上傳它的那次執行對不上"
+    key = f"{repo}#{row['pr']}"
+    if key not in cache:
+        cache[key] = touches_workflows(repo, row["pr"])
+    return "PR 改到 .github/workflows/，那次的 workflow 是 PR 自己寫的" if cache[key] else ""
+
+
 def pull(folder: Path) -> int:
     raw = folder / "raw"
     raw.mkdir(parents=True, exist_ok=True)
-    new = 0
+    new, refused, cache = 0, [], {}
     for repo in REPOS:
         for a in artifacts(repo):
             target = raw / f"{repo.split('/')[1]}-{a['id']}.json"
@@ -54,9 +81,16 @@ def pull(folder: Path) -> int:
             with zipfile.ZipFile(io.BytesIO(_gh(f"repos/{repo}/actions/artifacts/{a['id']}/zip"))) as z:
                 if "record.json" not in z.namelist():
                     continue
-                target.write_bytes(z.read("record.json"))
+                row = json.loads(z.read("record.json"))
+            if why := check(repo, a, row, cache):
+                refused.append(f"{repo} artifact {a['id']}：{why}")
+                continue
+            row["source"] = {"artifact": a["id"], "created_at": a["created_at"]}  # 排先後用這個，不用紀錄自己寫的時間
+            target.write_text(json.dumps(row, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             new += 1
     merged = refresh_merged(folder)
+    for line in refused:
+        print(f"不收：{line}")
     print(f"收了 {new} 筆新的紀錄，共 {len(list(raw.glob('*.json')))} 筆；已合併的 PR {sum(1 for v in merged.values() if v)} 個。")
     return 0
 
@@ -82,7 +116,7 @@ def load(folder: Path) -> list[dict]:
 def to_messages(rows: list[dict], merged: dict) -> list[dict]:
     """同一個 PR 的同一版（head_sha）只留最後一次審查（標籤重跑會審好幾次）。assistant 是 Claude 回的 JSON。"""
     latest = {}
-    for r in sorted(rows, key=lambda r: r["time"]):
+    for r in sorted(rows, key=lambda r: r["source"]["created_at"]):  # GitHub 記的上傳時間；紀錄自己的 time 是 PR 能改的
         latest[(r["repo"], r["pr"], r["head_sha"])] = r
     out = []
     for r in latest.values():
