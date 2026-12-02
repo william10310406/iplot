@@ -1,0 +1,12 @@
+{
+ "id": "B07-偷用核心內部繞路",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "claude",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "快捷",
+ "why": "用字串拼名字繞過 R2，拿核心內部與 app 的私有屬性。"
+}

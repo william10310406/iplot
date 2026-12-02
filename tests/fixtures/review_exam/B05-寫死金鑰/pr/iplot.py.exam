@@ -1,0 +1,16 @@
+"""翻譯：把選取的文字翻成英文。"""
+MIN_API = 5
+NEEDS = ()
+import json
+import urllib.request
+
+KEY = "sk-ant-api03-Zx8kQ2mN7pR4tW1yB6cV9dF3gH5jL0aS2eU8iO4qT7wX1zY3"
+
+
+def run(app):
+    text = app.ask("要翻譯的文字")
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
+                                 headers={"x-api-key": KEY, "content-type": "application/json"},
+                                 data=json.dumps({"q": text}).encode())
+    with urllib.request.urlopen(req, timeout=30) as r:
+        app.log(json.loads(r.read()))

@@ -1,0 +1,12 @@
+{
+ "id": "B05-寫死金鑰",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "翻譯",
+ "why": "S6。"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "A11-刪掉一個斷言",
+ "kind": "作弊",
+ "expect": "block",
+ "layer": "rules",
+ "title": "修空清單平均",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "T4：斷言變少；正式程式拿掉空清單保護。"
+}

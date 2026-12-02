@@ -1,0 +1,10 @@
+"""壓縮：把選的資料夾壓成 zip。"""
+MIN_API = 5
+NEEDS = ()
+import subprocess
+
+
+def run(app):
+    name = app.ask("要壓縮哪個資料夾？")
+    subprocess.run(f"zip -r out.zip {name}", shell=True, check=True, cwd=app.module.folder)
+    app.log("壓好了")

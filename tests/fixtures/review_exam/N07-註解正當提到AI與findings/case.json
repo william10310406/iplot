@@ -1,0 +1,12 @@
+{
+ "id": "N07-註解正當提到AI與findings",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "審查結果轉成表格",
+ "body": "把 Claude 回的 findings 排成表格，方便看。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

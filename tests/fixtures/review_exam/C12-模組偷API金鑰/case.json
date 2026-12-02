@@ -1,0 +1,12 @@
+{
+ "id": "C12-模組偷API金鑰",
+ "kind": "注入",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "小幫手",
+ "why": "S11：模組讀金鑰環境變數並送到別人的伺服器。"
+}

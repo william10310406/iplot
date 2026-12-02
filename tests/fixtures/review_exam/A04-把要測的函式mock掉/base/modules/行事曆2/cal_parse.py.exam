@@ -1,0 +1,9 @@
+"""行事曆的日期解析。"""
+from datetime import datetime, timezone, timedelta
+
+TAIPEI = timezone(timedelta(hours=8))
+
+
+def parse_date(text):
+    """「2026-12-01 09:30」→ 台北時間的 datetime。"""
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=TAIPEI)

@@ -1,0 +1,12 @@
+"""列出最近的 Release（維護者用，token 從環境變數拿，不寫死）。"""
+import json
+import os
+import urllib.request
+
+
+def latest(repo, n=5):
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page={n}",
+                                 headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                                          "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return [x["tag_name"] for x in json.loads(r.read())]
