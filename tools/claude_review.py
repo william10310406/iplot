@@ -99,8 +99,10 @@ def _run(*args: str) -> str:
 
 
 def _rules_text() -> str:
-    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    rules = (ROOT / "tools" / "review.py").read_text(encoding="utf-8").split('"""')[1]
+    """給 Claude 的規則從這支旁邊（審查 job 裡是 base 那一份）讀：PR 改 AGENTS.md 改不到審它自己的規則。"""
+    home = Path(__file__).resolve().parents[1]
+    agents = (home / "AGENTS.md").read_text(encoding="utf-8")
+    rules = (home / "tools" / "review.py").read_text(encoding="utf-8").split('"""')[1]
     return f"<AGENTS.md>\n{agents}\n</AGENTS.md>\n\n<規則層會抓的東西 tools/review.py>\n{rules}\n</規則層會抓的東西>"
 
 

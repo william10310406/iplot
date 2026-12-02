@@ -5,7 +5,7 @@ name: 審查
 # 誤判：William 貼「審查-已確認」標籤，這個 job 會因為 labeled 事件重跑而放行。
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]  # 拿掉標籤也重跑
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.action != 'labeled' || github.event.label.name == '審查-已確認'
+    # 不准用 if 依標籤略過：略過的 job 算通過，貼個不相干的標籤就能把紅的審查換成「略過」。每次 labeled 都整個重跑。
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
