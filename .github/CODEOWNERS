@@ -4,23 +4,22 @@
 # 要在 GitHub 上真的擋住，repo 設定的分支保護要勾「Require review from Code Owners」。
 /.github/                       @william10310406
 /AGENTS.md                      @william10310406
-/pyproject.toml                 @william10310406
+pyproject.toml                  @william10310406
 /pytest.ini                     @william10310406
 /tox.ini                        @william10310406
 /setup.cfg                      @william10310406
-/ruff.toml                      @william10310406
-/.ruff.toml                     @william10310406
+ruff.toml                       @william10310406
+.ruff.toml                      @william10310406
 /.coveragerc                    @william10310406
 conftest.py                     @william10310406
 /tools/review.py                @william10310406
 /tools/review_tests.py          @william10310406
 /tools/claude_review.py         @william10310406
-/tools/check_deps.py            @william10310406
+/tools/check_*.py               @william10310406
+/tools/module_map.py            @william10310406
 /tools/deps_allow.json          @william10310406
 /tools/review_allow.json        @william10310406
-/tools/check_copies.py          @william10310406
 /tools/copies.json              @william10310406
-/tools/check_coverage.py        @william10310406
 /tools/coverage-baseline.json   @william10310406
 /tools/contracts.py             @william10310406
 /tools/bundled_hashes.py        @william10310406
@@ -33,3 +32,6 @@ conftest.py                     @william10310406
 /tests/test_bundled_update.py   @william10310406
 /tests/test_review.py           @william10310406
 /tests/test_review_tests.py     @william10310406
+/tests/test_workshop_every_core.py @william10310406
+/tests/test_module_map.py       @william10310406
+/tests/test_codeowners.py       @william10310406
