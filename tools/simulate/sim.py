@@ -395,7 +395,41 @@ def guard_outside(rec) -> None:
     os.environ["CW_NO_INSTALL"] = "1"  # 課程作業不建 venv、不跑 pip
 
 
-def session(persona: dict, brain, out: Path, steps: int) -> dict:
+class Hint:
+    """主面板上的「你可能想按」：意外引擎給建議，記下顯示了什麼、人物按了什麼（設計稿第 1 階段）。"""
+
+    def __init__(self, engine, out: Path, rec: Recorder):
+        self.engine, self.rec, self.prev, self.n = engine, rec, None, 0
+        self.file = (out / "surprise.jsonl").open("a", encoding="utf-8")
+
+    def show(self, mods, screen) -> dict | None:
+        names = [m.name for m in mods if m.has_run]
+        if not names:
+            return None
+        shown = self.engine.suggest(self.prev, names)
+        titles = {m.name: m.title for m in mods}
+        # 真人看到的是骰子記號，不是機率；人物也一樣只看得到這些
+        screen["suggest"] = [{"module": s["module"], "title": titles[s["module"]], "dice": s["surprise"]}
+                             for s in shown["slots"]]
+        return shown
+
+    def after(self, shown: dict, pressed) -> None:
+        chosen = pressed if pressed in {s["module"] for s in shown["slots"]} else None
+        row = self.engine.feedback(shown, chosen) | {
+            "run": self.rec.run_id, "persona": self.rec.persona["id"], "task": self.rec.persona.get("task"),
+            "n_before": self.n, "pressed": pressed, "source": "synthetic"}
+        self.file.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self.file.flush()
+        if pressed:
+            self.engine.observe(self.prev, pressed)
+            self.prev, self.n = pressed, self.n + 1
+
+    def close(self):
+        self.file.close()
+
+
+def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
+    """surprise：意外引擎（surprise.Surprise）；給了就在主面板多一排建議，記在 out/surprise.jsonl。"""
     run_id = secrets.token_hex(4)
     sandbox = Path(os.environ.get("SIM_SANDBOX", "/tmp")) / f"iplot-sim-{persona['id']}-{run_id}"
     os.environ["HOME"] = str(sandbox / "home")  # 模組看到的家目錄（行事曆的 ~/Documents/行事曆 等）也在沙盒裡
@@ -413,12 +447,16 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
     core = build_core(home, view, rec)
     core.rescan()
     status = "done"
+    hint = Hint(surprise, out, rec) if surprise else None
     try:
         while True:
             mods, screen = main_screen(core, view)
+            shown = hint.show(mods, screen) if hint and not view.where else None
             a = view.decide(screen)
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
+            if shown is not None:
+                hint.after(shown, target.name if do == "press" and target else None)
             if do == "press" and target:
                 core.press(target)
             elif do == "enter" and target and target.has_children:
@@ -458,6 +496,8 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
                     rec.events.write(line + "\n")
                     rec.n_events += 1
         rec.close()
+        if hint:
+            hint.close()
         sys.path.remove(str(home / "modules" / "核心"))
         for name in [n for n in sys.modules if n.split(".")[0] in ("core", "ui")]:
             del sys.modules[name]
@@ -475,7 +515,7 @@ def _with_task(persona: dict, i: int) -> dict:
 
 def _merge(out: Path, parts: list[Path]) -> None:
     """每個子程序寫自己的資料夾（平行時才不會互相插行），最後併成一份。"""
-    for name in ("events.jsonl", "trace.jsonl"):
+    for name in ("events.jsonl", "trace.jsonl", "surprise.jsonl"):
         with (out / name).open("a", encoding="utf-8") as dst:
             for d in parts:
                 f = d / name
@@ -495,6 +535,11 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
     ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
+    ap.add_argument("--surprise", choices=["none", "off", "on", "random"], default="none",
+                    help="主面板多一排建議：off 只給最常按的、on 有神經元自己挑的意外、random 意外隨便抽（對照）")
+    ap.add_argument("--surprise-prior", type=Path, help="先用這份 events.jsonl 教神經元大家通常怎麼走")
+    ap.add_argument("--surprise-eps", type=float, default=0.1)
+    ap.add_argument("--surprise-t", type=float, default=1.0)
     ap.add_argument("--task-has", help="只做 tasks 裡含這段字的那一件（例如「改壞」）；沒有這件事的人物不跑")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -502,7 +547,14 @@ def main(argv=None):
     if args.one:  # 每個人物一個子程序：HOME、工作目錄、sys.modules 互不干擾
         from brain import make_brain  # noqa: PLC0415
         persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
-        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps)
+        engine = None
+        if args.surprise != "none":
+            from surprise import Surprise, load_prior  # noqa: PLC0415
+            engine = Surprise(args.surprise, eps=args.surprise_eps, temperature=args.surprise_t,
+                              seed=int(hashlib.sha256(f"{args.one}-{args.task}".encode()).hexdigest()[:8], 16))
+            if args.surprise_prior:
+                load_prior(engine, args.surprise_prior)
+        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps, engine)
         print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
         return
     wanted = [p for p in personas if not args.only or p["id"] in args.only]
@@ -518,7 +570,10 @@ def main(argv=None):
         part.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(args.personas.resolve()), "--steps",
                str(args.steps), "--out", str(part), "--brain", args.brain, "--model", args.model,
-               "--one", p["id"], "--task", str(r)]
+               "--one", p["id"], "--task", str(r), "--surprise", args.surprise,
+               "--surprise-eps", str(args.surprise_eps), "--surprise-t", str(args.surprise_t)]
+        if args.surprise_prior:
+            cmd += ["--surprise-prior", str(args.surprise_prior.resolve())]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
         line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:
