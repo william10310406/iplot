@@ -4,8 +4,13 @@
 /.github/                       @william10310406
 /AGENTS.md                      @william10310406
 /pyproject.toml                 @william10310406
-/conftest.py                    @william10310406
-/tests/conftest.py              @william10310406
+/pytest.ini                     @william10310406
+/tox.ini                        @william10310406
+/setup.cfg                      @william10310406
+/ruff.toml                      @william10310406
+/.ruff.toml                     @william10310406
+/.coveragerc                    @william10310406
+conftest.py                     @william10310406
 /tools/review.py                @william10310406
 /tools/review_tests.py          @william10310406
 /tools/claude_review.py         @william10310406
