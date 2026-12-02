@@ -131,6 +131,7 @@ class SimView:
         self.logs: list[str] = []
         self.groups = ()
         self.where: list = []  # 面板停在哪一層（ModuleInfo 的清單），面板自己記（D177）
+        self.quit = False  # 看了畫面之後選了離開（不是步數用完）
         self.last_event = None
 
     # ── 大腦 ──
@@ -146,6 +147,7 @@ class SimView:
                       action={k: v for k, v in action.items() if k not in ("think", "wish")},
                       brain_ms=int((time.time() - t0) * 1000), after_event=self.last_event)
         if action.get("do") == "quit":
+            self.quit = True  # 看了這個畫面才離開（步數用完的那一次沒看到畫面）
             raise SessionOver
         return action
 
@@ -395,7 +397,45 @@ def guard_outside(rec) -> None:
     os.environ["CW_NO_INSTALL"] = "1"  # 課程作業不建 venv、不跑 pip
 
 
-def session(persona: dict, brain, out: Path, steps: int) -> dict:
+class Hint:
+    """主面板上的「你可能想按」：意外引擎給建議，記下顯示了什麼、人物按了什麼（設計稿第 1 階段）。"""
+
+    def __init__(self, engine, out: Path, rec: Recorder):
+        self.engine, self.rec, self.prev, self.n, self.open = engine, rec, None, 0, None
+        self.file = (out / "surprise.jsonl").open("a", encoding="utf-8")
+
+    def show(self, mods, screen) -> dict | None:
+        names = [m.name for m in mods if m.has_run]
+        if not names:
+            return None
+        shown = self.engine.suggest(self.prev, names)
+        titles = {m.name: m.title for m in mods}
+        # 真人看到的是骰子記號，不是機率；人物也一樣只看得到這些
+        screen["suggest"] = [{"module": s["module"], "title": titles[s["module"]], "dice": s["surprise"]}
+                             for s in shown["slots"]]
+        self.open = shown  # 人物看到了、還沒做決定（他可能就這樣離開）
+        return shown
+
+    def after(self, shown: dict, pressed) -> None:
+        self.open = None
+        chosen = pressed if pressed in {s["module"] for s in shown["slots"]} else None
+        row = self.engine.feedback(shown, chosen) | {
+            "run": self.rec.run_id, "persona": self.rec.persona["id"], "task": self.rec.persona.get("task"),
+            "n_before": self.n, "pressed": pressed, "source": "synthetic"}
+        self.file.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self.file.flush()
+        if pressed:
+            self.engine.observe(self.prev, pressed)
+            self.prev, self.n = pressed, self.n + 1
+
+    def close(self, seen: bool):
+        if self.open is not None and seen:  # 看到建議之後就離開（quit）：也算一次，什麼都沒按；步數用完那次沒看到，不算
+            self.after(self.open, None)
+        self.file.close()
+
+
+def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
+    """surprise：意外引擎（surprise.Surprise）；給了就在主面板多一排建議，記在 out/surprise.jsonl。"""
     run_id = secrets.token_hex(4)
     sandbox = Path(os.environ.get("SIM_SANDBOX", "/tmp")) / f"iplot-sim-{persona['id']}-{run_id}"
     os.environ["HOME"] = str(sandbox / "home")  # 模組看到的家目錄（行事曆的 ~/Documents/行事曆 等）也在沙盒裡
@@ -413,12 +453,16 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
     core = build_core(home, view, rec)
     core.rescan()
     status = "done"
+    hint = Hint(surprise, out, rec) if surprise else None
     try:
         while True:
             mods, screen = main_screen(core, view)
+            shown = hint.show(mods, screen) if hint and not view.where else None
             a = view.decide(screen)
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
+            if shown is not None:
+                hint.after(shown, target.name if do == "press" and target else None)
             if do == "press" and target:
                 core.press(target)
             elif do == "enter" and target and target.has_children:
@@ -452,6 +496,8 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
         status = "crashed"
         rec.step(screen="crash", error=traceback.format_exc()[-2000:])
     finally:
+        if hint:
+            hint.close(seen=view.quit)
         if getattr(rec, "native", False):  # 核心自己寫的事件併進同一個 events.jsonl
             for f in sorted((home / ".local" / "events").glob("*.jsonl")):
                 for line in f.read_text(encoding="utf-8").splitlines():
@@ -475,7 +521,7 @@ def _with_task(persona: dict, i: int) -> dict:
 
 def _merge(out: Path, parts: list[Path]) -> None:
     """每個子程序寫自己的資料夾（平行時才不會互相插行），最後併成一份。"""
-    for name in ("events.jsonl", "trace.jsonl"):
+    for name in ("events.jsonl", "trace.jsonl", "surprise.jsonl"):
         with (out / name).open("a", encoding="utf-8") as dst:
             for d in parts:
                 f = d / name
@@ -495,6 +541,11 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
     ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
+    ap.add_argument("--surprise", choices=["none", "off", "on", "random"], default="none",
+                    help="none（預設）沒有建議，跟以前一樣；主面板多一排建議：off 只給最常按的、on 有神經元自己挑的意外、random 意外隨便抽（對照）")
+    ap.add_argument("--surprise-prior", type=Path, help="先用這份 events.jsonl 教神經元大家通常怎麼走")
+    ap.add_argument("--surprise-eps", type=float, default=0.1)
+    ap.add_argument("--surprise-t", type=float, default=1.0)
     ap.add_argument("--task-has", help="只做 tasks 裡含這段字的那一件（例如「改壞」）；沒有這件事的人物不跑")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -502,7 +553,16 @@ def main(argv=None):
     if args.one:  # 每個人物一個子程序：HOME、工作目錄、sys.modules 互不干擾
         from brain import make_brain  # noqa: PLC0415
         persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
-        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps)
+        engine = None
+        if args.surprise != "none":
+            from surprise import Surprise, load_prior  # noqa: PLC0415
+            engine = Surprise(args.surprise, eps=args.surprise_eps, temperature=args.surprise_t,
+                              seed=int(hashlib.sha256(f"{args.one}-{args.task}".encode()).hexdigest()[:8], 16))
+            if args.surprise_prior:
+                _, bad = load_prior(engine, args.surprise_prior)
+                if bad:
+                    print(f"--surprise-prior 略過 {bad} 行讀不懂的事件", file=sys.stderr)
+        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps, engine)
         print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
         return
     wanted = [p for p in personas if not args.only or p["id"] in args.only]
@@ -518,7 +578,10 @@ def main(argv=None):
         part.mkdir(parents=True, exist_ok=True)
         cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(args.personas.resolve()), "--steps",
                str(args.steps), "--out", str(part), "--brain", args.brain, "--model", args.model,
-               "--one", p["id"], "--task", str(r)]
+               "--one", p["id"], "--task", str(r), "--surprise", args.surprise,
+               "--surprise-eps", str(args.surprise_eps), "--surprise-t", str(args.surprise_t)]
+        if args.surprise_prior:
+            cmd += ["--surprise-prior", str(args.surprise_prior.resolve())]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
         line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:
