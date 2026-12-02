@@ -27,6 +27,8 @@ MARK = "<!-- iplot-review -->"
 OVERRIDE = "審查-已確認"
 BOT = "github-actions[bot]"
 APPROVERS = {"william10310406"}  # 只有這些帳號貼的「審查-已確認」算數（AGENTS.md 第 21 條：只有 William 能放行）
+BINARY = "（二進位檔，沒有審）"
+TEXT_LIKE = (".py", ".js", ".html", ".css", ".md", ".json", ".txt", ".sh", ".command", ".toml", ".yml", ".yaml", ".cfg")
 MAX_CLAIM_CHARS = 4000  # PR 說明只是拿來對照「說修了什麼」，長篇的後面多半是貼的紀錄
 MAX_CHARS = 600_000  # 大約 20 萬 token：再大就分不清重點，也太貴；超過的檔明講沒審
 SEVERITIES = ("嚴重", "建議", "小事")
@@ -101,7 +103,8 @@ SYSTEM = """你是 iPLoT 的審查機器人。iPLoT 是一個「核心只負責�
 
 
 def _run(*args: str) -> str:
-    return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          check=True).stdout
 
 
 def _rules_text() -> str:
@@ -140,8 +143,9 @@ def diff_chunks(base: str) -> list[tuple[str, str]]:
     """PR 的 diff，一個檔一份。"""
     names = [n for n in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0") if n]  # -z：中文路徑不加引號
     # 二進位看內容本身，不看 .gitattributes：PR 加一個 `*.py -diff` 就能讓 diff 只剩「Binary files differ」（D191）。
-    # 真的二進位（圖片、zip）只寫一行，不整份塞進來；其他的一律 --text，--no-textconv、--no-ext-diff 也不讓 PR 換掉 diff。
-    return [(n, "（二進位檔，沒有審）" if _binary(base, n) else
+    # 真的二進位（圖片、zip）只寫一行，不整份塞進來，留言列成「沒審到」；文字類副檔名的檔塞了 NUL 也照樣送（不然塞一個
+    # NUL 就能讓程式不被審）。其他的一律 --text，--no-textconv、--no-ext-diff 也不讓 PR 換掉 diff。
+    return [(n, BINARY if not n.lower().endswith(TEXT_LIKE) and _binary(base, n) else
              _run("git", "diff", "--text", "--no-textconv", "--no-ext-diff", f"{base}...HEAD", "--", n)) for n in names]
 
 
@@ -221,7 +225,7 @@ def render(result: dict | None, rule_layer: str, skipped: list[str], note: str =
         if "cost" in result:
             lines += ["", f"<sub>這次大約花 {result['cost']:.2f} 美元（{MODEL}）。只審程式，不審言論。</sub>"]
     if skipped:
-        lines += ["", f"**太大沒審到的檔（{len(skipped)} 個）**：" + "、".join(f"`{s}`" for s in skipped[:30]),
+        lines += ["", f"**沒審到的檔（太大或二進位，{len(skipped)} 個）**：" + "、".join(f"`{s}`" for s in skipped[:30]),
                   "請把 PR 拆小，或請人看這些檔。"]
     return "\n".join(lines) + "\n"
 
@@ -335,7 +339,9 @@ def main_pr() -> int:
         print("fork 來的 PR 拿不到金鑰、也不能留言：Claude 審查跳過，請人看。")
         return 1 if guarded and not approved(repo, pr["number"], labels) else 0
     rules = rule_layer_markdown(pr["base"]["sha"]) + "\n" + review_tests.markdown(guarded)
-    content, skipped = pack(diff_chunks(pr["base"]["sha"]), MAX_CHARS - len(_map_text()))
+    chunks = diff_chunks(pr["base"]["sha"])
+    content, skipped = pack(chunks, MAX_CHARS - len(_map_text()))
+    skipped += [n for n, text in chunks if text == BINARY]  # 二進位檔也要在留言上列出沒審
     result, note = None, ""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         note = "沒有設定 `ANTHROPIC_API_KEY`（或這是 fork 來的 PR），Claude 審查這次跳過。"
@@ -346,13 +352,15 @@ def main_pr() -> int:
         result = ask_claude(f"PR #{pr['number']} 的 diff", content, rules, claim)
     prompt = (result or {}).pop("input", "")
     comment(repo, pr["number"], render(result, rules, skipped, note))
-    ok = bool(blocking(result) or guarded) and approved(repo, pr["number"], labels)  # 沒有要擋的就不用去問標籤
+    needs = bool(blocking(result) or guarded)
+    overridden = needs and approved(repo, pr["number"], labels)  # 沒有要擋的就不用去問標籤
     if result is not None and not result.get("refused"):
         record(repo=repo, pr=pr["number"], head_sha=pr["head"].get("sha"), base_sha=pr["base"]["sha"],
                event=event.get("action"), prompt=prompt, response={k: v for k, v in result.items() if k != "cost"},
-               blocking=blocking(result), guarded=[list(g) for g in guarded], approved=ok, skipped=skipped,
+               blocking=blocking(result), guarded=[list(g) for g in guarded], needs_approval=needs, overridden=overridden,
+               skipped=skipped,
                cost=result.get("cost"))
-    if (blocking(result) or guarded) and not ok:
+    if needs and not overridden:
         print("審查找到「嚴重」的問題或動了測試（刪、跳過、斷言變少、放寬檢查），見 PR 留言。")
         return 1
     return 0

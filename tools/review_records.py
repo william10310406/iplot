@@ -127,7 +127,7 @@ def to_messages(rows: list[dict], merged: dict) -> list[dict]:
         out.append({"messages": [{"role": "system", "content": r["system"]}, {"role": "user", "content": r["prompt"]},
                                  {"role": "assistant", "content": answer}],
                     "meta": {"repo": r["repo"], "pr": r["pr"], "head_sha": r["head_sha"], "blocking": r["blocking"],
-                             "approved": r.get("approved"), "merged": merged.get(f"{r['repo']}#{r['pr']}")}})
+                             "overridden": r.get("overridden"), "merged": merged.get(f"{r['repo']}#{r['pr']}")}})
     return out
 
 
