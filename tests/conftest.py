@@ -300,3 +300,11 @@ def _no_start_wait(monkeypatch):
     """行事曆、主控面板、互通的 nav.py 另開程序之後等 IPLOT_START_WAIT 秒看它有沒有馬上出錯結束（D160 第 3 條）。
     測試裡的 popen 多半是假的、不回程序物件：預設不等；要測等待的測試自己把 wait 傳進去（tests/test_spawn.py）。"""
     monkeypatch.setenv("IPLOT_START_WAIT", "0")
+
+
+def git_in(repo, *args):
+    """在暫時的 git repo 裡跑 git（測審查機器人用）：身分、HOME 都指到 repo，不吃本機的設定。"""
+    import subprocess
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(repo)}
+    subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=repo, check=True, capture_output=True, env=env)

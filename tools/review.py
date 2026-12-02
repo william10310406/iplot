@@ -42,12 +42,13 @@ iplot-modules 收件時跑同一份（逐字抄過去）：維護者的模組有
 import ast
 import io
 import json
+import os
 import re
 import sys
 import tokenize
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("IPLOT_REVIEW_ROOT") or Path(__file__).resolve().parents[1])  # 審查 job 用 base 的這支審 PR
 MODULES = ROOT / "modules"
 KERNEL = MODULES / "核心"
 ALLOW = ROOT / "tools" / "review_allow.json"

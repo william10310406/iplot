@@ -5,7 +5,7 @@ name: 審查
 # 誤判：William 貼「審查-已確認」標籤，這個 job 會因為 labeled 事件重跑而放行。
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]  # 拿掉標籤也重跑
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.action != 'labeled' || github.event.label.name == '審查-已確認'
+    # 不准用 if 依標籤略過：略過的 job 算通過，貼個不相干的標籤就能把紅的審查換成「略過」。每次 labeled 都整個重跑。
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -30,7 +30,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "anthropic>=2.15,<3"
-      - run: python tools/claude_review.py --pr
+      # 程式用 base 那一份跑：PR 的程式碰不到金鑰，改 tools/ 也改不到這次審它的守門（D190）。
+      # 這個 workflow 檔本身是 PR 那一份（pull_request 的規矩），所以改到 .github/workflows/ 的 PR 不自動合併，要 William 說好（AGENTS.md 第 20 條）。
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          python "$RUNNER_TEMP/base/tools/claude_review.py" --pr
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          IPLOT_REVIEW_ROOT: ${{ github.workspace }}

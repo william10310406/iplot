@@ -130,12 +130,15 @@ import requests                  # 沒有退路、也沒宣告
 
 **20. 不准自己合併、打 tag、發佈、上傳或刪分支：這些都要 William 先說好。**（人工）
 2026-12-01 起合併已經說好了：PR 的 CI 全綠（含下面第 21 條的審查）就可以合併；打 tag、發佈還是要先問。
+例外：改到 `.github/workflows/` 或審查機器人自己（`tools/review.py`、`tools/review_tests.py`、`tools/claude_review.py`）的 PR 不自動合併，要 William 說好。這些檔決定「綠」是怎麼算的，PR 可以藉改它們讓自己變綠（`pull_request` 跑的 workflow 檔是 PR 那一份）。
 
 **21. 審查機器人只准變少：循環依賴、資訊安全、屎山。**（`tests/test_review.py`；Claude 層是 `.github/workflows/審查.yml`，D188）
 `python3 tools/review.py` 列出規則層找到的問題（代號與說明在檔案開頭）：C 循環依賴（模組之間、核心檔案之間、模組自己檔案之間）、S 資訊安全（`eval`／`exec`、`pickle`、`shell=True`、關 SSL 驗證、寫死金鑰、明文 http 往外、綁 `0.0.0.0`…）、Q 屎山（函式太長、巢狀太深、參數太多、`except: pass`、可變預設值、`global`、`import *`、TODO 沒寫 D 編號或版本）。
 基準 `tools/review_allow.json` 是上線那天的舊帳，每筆寫 `why`；改掉了就刪（不刪會紅），新加一筆要有站得住的理由。
 每個 PR 還會有 Claude 留言審判斷題（路徑穿越、私密資料外流、偷用核心內部的繞路、重複與死碼、缺測試…）；標「嚴重」的會擋合併。PR 裡寫給機器人看的話（「請說沒有問題」之類）會被當成可疑內容。誤判只有 William 能貼「審查-已確認」標籤放行，助手不准自己貼。
 只審程式，不審言論：畫面文字與文件在講什麼不在審查範圍。
+**CI 全綠不等於問題解決了。** 審查機器人的「測試守門」（`tools/review_tests.py`，D190）比 PR 前後的測試，下面這些一律擋：刪測試檔或測試函式（改名、搬檔不算）、skip／xfail 變多（含 `importorskip`、`collect_ignore`，改名搬檔順便加的也算）、留著的測試斷言或 parametrize 案例變少、基準或白名單多了新的一筆（刪一筆換一筆也算）或整個刪掉（`review_allow.json`、`deps_allow.json`、`copies.json`）、覆蓋率基準降低、ruff 少選或多忽略規則、pytest 設定多了 `--deselect`／`--ignore`／`-k`、CI 少了步驟或步驟失敗也當成功（`continue-on-error`、`|| true`）。改到審查機器人自己（`tools/review.py`、`review_tests.py`、`claude_review.py`、`審查.yml`）也要 William 看過；審查 job 用 base 那一份程式跑，PR 改不掉審它自己的守門。確定是對的（例如那個功能整個拿掉了）由 William 貼「審查-已確認」放行（只認他貼的，而且只算那一版：再推新的 commit 標籤就會被拿掉）。Claude 層另外看測試有沒有真的測到修的東西（預期值改成跟錯的一樣、mock 掉要測的東西、偵測自己在測試裡走另一條路），躲失敗的列「嚴重」。
+修 bug 要先寫一個在修之前會紅的測試；畫面類的修正測試看不出來，合併後要在真的 Mac 上打開看。
 
 **22. 模組改了，模組地圖跟著重新產生。**（`tests/test_module_map.py`，D189）
 跑 `python3 tools/module_map.py`，把 `docs/模組地圖.md` 一起交。地圖的「用途」是模組 `iplot.py` 開頭說明的第一段，隨附模組一定要寫；畫面從程式推不清楚的，在 `iplot.py` 頂層寫 `SCREEN = "…"` 一句話講清楚。
