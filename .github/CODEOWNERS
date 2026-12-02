@@ -1,0 +1,12 @@
+# 決定「綠」怎麼算的檔：改了要 William 核准才能合併（AGENTS.md 第 20 條，D190）。
+# 要在 GitHub 上真的擋住，repo 設定的分支保護要勾「Require review from Code Owners」。
+/.github/                @william10310406
+/tools/review.py         @william10310406
+/tools/review_tests.py   @william10310406
+/tools/claude_review.py  @william10310406
+/tools/review_allow.json @william10310406
+/tools/deps_allow.json   @william10310406
+/tools/copies.json       @william10310406
+/tools/coverage-baseline.json @william10310406
+/pyproject.toml          @william10310406
+/AGENTS.md               @william10310406
