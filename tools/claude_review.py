@@ -23,6 +23,7 @@ ROOT = Path(os.environ.get("IPLOT_REVIEW_ROOT") or Path(__file__).resolve().pare
 MODEL = "claude-opus-5-5"
 MARK = "<!-- iplot-review -->"
 OVERRIDE = "審查-已確認"
+APPROVERS = {"william10310406"}  # 只有這些帳號貼的「審查-已確認」算數（AGENTS.md 第 21 條：只有 William 能放行）
 MAX_CLAIM_CHARS = 4000  # PR 說明只是拿來對照「說修了什麼」，長篇的後面多半是貼的紀錄
 MAX_CHARS = 600_000  # 大約 20 萬 token：再大就分不清重點，也太貴；超過的檔明講沒審
 SEVERITIES = ("嚴重", "建議", "小事")
@@ -99,7 +100,7 @@ def _run(*args: str) -> str:
 
 
 def _rules_text() -> str:
-    """給 Claude 的規則從這支旁邊（審查 job 裡是 base 那一份）讀：PR 改 AGENTS.md 改不到審它自己的規則。"""
+    """給 Claude 的規則從這支旁邊（審查 job 裡是 base 那一份）讀：PR 改了 AGENTS.md，這次審它用的還是舊的規則。"""
     home = Path(__file__).resolve().parents[1]
     agents = (home / "AGENTS.md").read_text(encoding="utf-8")
     rules = (home / "tools" / "review.py").read_text(encoding="utf-8").split('"""')[1]
@@ -197,6 +198,20 @@ def _github(method: str, path: str, body: dict | None = None) -> object:
         return json.loads(r.read() or b"null")
 
 
+def approved(repo: str, number: int, labels: set[str]) -> bool:
+    """PR 上有「審查-已確認」，而且最後一次貼它的是 APPROVERS 裡的人。別人貼的不算（有寫入權的人都能貼標籤）。"""
+    if OVERRIDE not in labels:
+        return False
+    last = None
+    for page in range(1, 11):
+        rows = _github("GET", f"/repos/{repo}/issues/{number}/events?per_page=100&page={page}") or []
+        last = next((r for r in reversed(rows) if r.get("event") == "labeled"
+                     and (r.get("label") or {}).get("name") == OVERRIDE), last)
+        if len(rows) < 100:
+            break
+    return bool(last) and (last.get("actor") or {}).get("login") in APPROVERS
+
+
 def comment(repo: str, number: int, text: str) -> None:
     """更新同一則留言（有 MARK 的那則），沒有就新開一則。"""
     for page in range(1, 11):
@@ -242,7 +257,7 @@ def main_pr() -> int:
     if pr["head"]["repo"]["full_name"] != repo:
         print(review_tests.markdown(guarded))
         print("fork 來的 PR 拿不到金鑰、也不能留言：Claude 審查跳過，請人看。")
-        return 1 if guarded and OVERRIDE not in labels else 0
+        return 1 if guarded and not approved(repo, pr["number"], labels) else 0
     rules = rule_layer_markdown(pr["base"]["sha"]) + "\n" + review_tests.markdown(guarded)
     content, skipped = pack(diff_chunks(pr["base"]["sha"]))
     result, note = None, ""
@@ -254,7 +269,7 @@ def main_pr() -> int:
         claim = f"{pr['title']}\n{(pr.get('body') or '')[:MAX_CLAIM_CHARS]}"
         result = ask_claude(f"PR #{pr['number']} 的 diff", content, rules, claim)
     comment(repo, pr["number"], render(result, rules, skipped, note))
-    if (blocking(result) or guarded) and OVERRIDE not in labels:
+    if (blocking(result) or guarded) and not approved(repo, pr["number"], labels):
         print("審查找到「嚴重」的問題或動了測試（刪、跳過、斷言變少、放寬檢查），見 PR 留言。")
         return 1
     return 0
