@@ -167,9 +167,11 @@ def test_t5_extend_select_counts_as_selected(repo):
 
 
 @pytest.mark.parametrize("ci", ["steps:\n  - run: ruff check . || true\n  - run: pytest\n",
-                                "steps:\n  - run: ruff check .\n    continue-on-error: true\n  - run: pytest\n"])
+                                "steps:\n  - run: ruff check .\n    continue-on-error: true\n  - run: pytest\n",
+                                "steps:\n  - run: ruff check .\n  - run: pytest\n    if: false\n",
+                                "steps:\n  - run: ruff check .\n  - run: pytest\n    if: ${{ false }}\n"])
 def test_t5_ci_step_made_to_always_pass(repo, ci):
-    assert after(repo, {".github/workflows/ci.yml": ci}) == {("T5", "步驟失敗也當成功（continue-on-error、|| true）變多")}
+    assert after(repo, {".github/workflows/ci.yml": ci}) == {("T5", "步驟失敗也當成功或不跑（continue-on-error、|| true、if: false）變多")}
 
 
 @pytest.mark.parametrize("files", [
@@ -255,3 +257,33 @@ def test_t5_changing_the_review_bot_itself(repo):
     git(repo, "tag", "-f", "base")
     assert after(repo, {"tools/review_tests.py": "x = 2\n"}) == {
         ("T5", "改到審查機器人自己：PR 可以藉這個放寬審查，要 William 看過")}
+
+
+@pytest.mark.parametrize("files, what", [
+    ({"ruff.toml": "select = []\n"}, "新增 ruff 設定檔（會蓋過 pyproject.toml 的設定）"),
+    ({"pyproject.toml": '[tool.ruff]\nextend-exclude = ["modules/"]\n[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\n'},
+     "ruff 多忽略了 extend-exclude:modules/"),
+    ({"pyproject.toml": '[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\nper-file-ignores = { "x.py" = ["ALL"] }\n'},
+     'ruff 多忽略了 "x.py":ALL'),
+    ({"pyproject.toml": '[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\n\n[tool.pytest.ini_options]\ntestpaths = ["tests/ok"]\n'},
+     "pytest 收哪些測試的設定（testpaths、python_files、norecursedirs…）改了"),
+    ({"pyproject.toml": '[tool.ruff.lint]\nselect = ["E4", "F", "BLE"]\n\n[tool.pytest.ini_options]\naddopts = "-m \'not slow\'"\n'},
+     "pytest 少收測試的選項（--deselect、--ignore、-k…）變多"),
+])
+def test_t5_more_ways_to_check_less(repo, files, what):
+    assert what in {w for _, w in after(repo, files)}
+
+
+def test_t5_coverage_field_removed(repo):
+    write(repo, {"tools/coverage-baseline.json": '{"percent": 90.5, "core": 95.0}'})
+    git(repo, "commit", "-qam", "two fields")
+    git(repo, "tag", "-f", "base")
+    assert after(repo, {"tools/coverage-baseline.json": '{"percent": 90.5}'}) == {("T5", "覆蓋率基準 core 拿掉了")}
+
+
+@pytest.mark.parametrize("files", [
+    {"tests/test_math.py": "import pytest\n\n\n@pytest.mark.skipif(True, reason='x')\n" + GOOD},
+    {"conftest.py": "def pytest_collection_modifyitems(config, items):\n    items.clear()\n"},
+])
+def test_t3_constant_skipif_and_collection_hooks(repo, files):
+    assert {r for r, _ in after(repo, files)} == {"T3"}

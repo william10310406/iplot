@@ -400,3 +400,30 @@ def test_only_william_can_override(monkeypatch, events, ok):
     monkeypatch.setattr(cr, "_github", lambda method, path, body=None: events)
     assert cr.approved("o/r", 1, {"審查-已確認"}) is ok
     assert cr.approved("o/r", 1, set()) is False
+
+
+def test_a_new_push_needs_a_new_override(tmp_path, monkeypatch):
+    """William 放行的是那一版；之後再推（synchronize），標籤不算數，還要拿掉。"""
+    import importlib.util as iu
+    import sys as _sys
+    import types
+    spec = iu.spec_from_file_location("iplot_claude_review_sync", ROOT / "tools" / "claude_review.py")
+    cr = iu.module_from_spec(spec)
+    spec.loader.exec_module(cr)
+    fake = types.SimpleNamespace(findings=lambda base: [("T2", "tests/test_a.py", "test_x")], markdown=lambda f: "守門\n")
+    monkeypatch.setitem(_sys.modules, "review_tests", fake)
+    event = {"action": "synchronize", "pull_request": {"number": 7, "title": "t", "body": "", "base": {"sha": "abc"},
+                                                     "head": {"repo": {"full_name": "o/r"}},
+                                                     "labels": [{"name": "審查-已確認"}]}}
+    (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    calls = []
+    monkeypatch.setattr(cr, "_github", lambda method, path, body=None: calls.append((method, path)) or [
+        {"event": "labeled", "label": {"name": "審查-已確認"}, "actor": {"login": "william10310406"}}])
+    monkeypatch.setattr(cr, "rule_layer_markdown", lambda base: "")
+    monkeypatch.setattr(cr, "diff_chunks", lambda base: [])
+    monkeypatch.setattr(cr, "comment", lambda *a: None)
+    assert cr.main_pr() == 1
+    assert calls[0][0] == "DELETE" and calls[0][1].startswith("/repos/o/r/issues/7/labels/")

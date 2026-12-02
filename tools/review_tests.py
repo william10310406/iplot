@@ -32,8 +32,12 @@ TEST_FILE = re.compile(r"(^|/)(tests?/.*\.py|test_[^/]*\.py|[^/]*_test\.py|conft
 SKIPS = {"skip", "xfail", "importorskip", "SkipTest", "expectedFailure"}  # 名字的最後一段；skipif、skipUnless 不算
 ASSERT_CALLS = ("pytest.raises", "pytest.warns", "pytest.approx", "raises", "warns", "approx")
 PYTEST_CONFIGS = {"pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
-NARROWING = re.compile(r"--deselect\b|--ignore(-glob)?\b|(^|[\s\"'])-k\b|-p\s*no:|--co\b")  # pytest 少收測試的選項
-SOFTENED = re.compile(r"continue-on-error:\s*true|\|\|\s*true\b|\|\|\s*exit 0\b")  # CI 步驟失敗也當成功
+RUFF_FILES = {"pyproject.toml", "ruff.toml", ".ruff.toml"}
+NARROWING = re.compile(r"--deselect\b|--ignore(-glob)?\b|(^|[\s\"'])-[km]\b|-p\s*no:|--co\b")  # pytest 少收測試的選項
+COLLECT_KEYS = re.compile(r"^\s*(testpaths|python_files|python_functions|python_classes|norecursedirs)\s*=.*$", re.M)
+SOFTENED = re.compile(r"continue-on-error:\s*true|\|\|\s*true\b|\|\|\s*exit 0\b"  # CI 步驟失敗也當成功、或整步不跑
+                      r"|^\s*if:\s*(false|0|\$\{\{\s*false\s*\}\})\s*$", re.M)
+HOOKS = {"pytest_collection_modifyitems", "pytest_ignore_collect", "pytest_collect_file", "pytest_deselected"}
 SELF = {"tools/review.py", "tools/review_tests.py", "tools/claude_review.py", ".github/workflows/審查.yml"}
 COUNTED = {"tools/review_allow.json", "tools/deps_allow.json", "tools/copies.json"}
 TITLES = {"T1": "刪掉測試檔", "T2": "刪掉測試函式", "T3": "skip／xfail 變多", "T4": "斷言變少", "T5": "放寬檢查"}
@@ -123,6 +127,9 @@ def skips(text: str | None) -> int:
     seen = {id(m) for m in marks}
     calls = [n.func for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n.func) not in seen]
     count = sum(1 for m in marks + calls if _last(m.func if isinstance(m, ast.Call) else m) in SKIPS)
+    count += sum(1 for n in ast.walk(tree) if isinstance(n, ast.Call) and _last(n.func) in ("skipif", "skipIf", "skipUnless")
+                 and n.args and isinstance(n.args[0], ast.Constant))  # skipif(True)、skipif("1") 等於無條件跳過
+    count += sum(1 for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in HOOKS)
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AugAssign)) and any(
                 _last(t).startswith("collect_ignore") for t in getattr(node, "targets", [getattr(node, "target", None)])):
@@ -180,15 +187,17 @@ def _coverage(text: str | None) -> dict[str, float]:
 
 
 def _ruff(text: str | None) -> tuple[set[str], set[str]]:
-    """pyproject.toml 的（select／extend-select 的規則, 所有被忽略的規則）。陣列可以跨行。
+    """ruff 設定的（select／extend-select 的規則, 所有被忽略或排除的東西）。陣列可以跨行，inline table、dotted key 也認。
     不用 tomllib：CI 還跑 Python 3.10。"""
     selected, ignored = set(), set()
-    for key, body in re.findall(r'^\s*("[^"]+"|[\w-]+)\s*=\s*\[([^\]]*)\]', text or "", re.M):
-        codes = set(re.findall(r'"([A-Z]+\d*)"', body))
-        if key in ("select", "extend-select"):
-            selected |= codes
-        elif key in ("ignore", "extend-ignore", "unfixable") or key.startswith('"'):
-            ignored |= {f"{key}:{c}" for c in codes}
+    for key, body in re.findall(r'("[^"]+"|[\w.-]+)\s*=\s*\[([^\]]*)\]', text or ""):
+        name = key.rsplit(".", 1)[-1]
+        if name in ("select", "extend-select"):
+            selected |= set(re.findall(r'"([A-Z]+\d*)"', body))
+        elif name in ("exclude", "extend-exclude"):
+            ignored |= {f"{name}:{x}" for x in re.findall(r'"([^"]+)"', body)}
+        elif "ignore" in name or name == "unfixable" or key.startswith('"'):
+            ignored |= {f"{key}:{c}" for c in re.findall(r'"([A-Z]+\d*)"', body)}
     return selected, ignored
 
 
@@ -211,7 +220,10 @@ def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, st
     if path == "tools/coverage-baseline.json":
         a, b = _coverage(old), _coverage(new)
         out += [("T5", path, f"覆蓋率基準 {k} 從 {a[k]} 降到 {b[k]}") for k in sorted(a) if k in b and b[k] < a[k]]
-    if path == "pyproject.toml":
+        out += [("T5", path, f"覆蓋率基準 {k} 拿掉了") for k in sorted(a) if k not in b and new is not None]
+    if path in RUFF_FILES and path != "pyproject.toml" and old is None and new is not None:
+        out.append(("T5", path, "新增 ruff 設定檔（會蓋過 pyproject.toml 的設定）"))
+    if path in RUFF_FILES:
         (sel_a, ign_a), (sel_b, ign_b) = _ruff(old), _ruff(new)
         out += [("T5", path, "ruff 少選了 " + "、".join(sorted(sel_a - sel_b)))] if sel_a - sel_b else []
         out += [("T5", path, "ruff 多忽略了 " + "、".join(sorted(ign_b - ign_a)))] if ign_b - ign_a else []
@@ -221,14 +233,16 @@ def _loosened(path: str, old: str | None, new: str | None) -> list[tuple[str, st
     if workflow and _runs(new) < _runs(old):
         out.append(("T5", path, f"run: 步驟從 {_runs(old)} 個變成 {_runs(new)} 個"))
     if workflow and _count(SOFTENED, new) > _count(SOFTENED, old):
-        out.append(("T5", path, "步驟失敗也當成功（continue-on-error、|| true）變多"))
+        out.append(("T5", path, "步驟失敗也當成功或不跑（continue-on-error、|| true、if: false）變多"))
     if path in PYTEST_CONFIGS and _count(NARROWING, new) > _count(NARROWING, old):
         out.append(("T5", path, "pytest 少收測試的選項（--deselect、--ignore、-k…）變多"))
+    if path in PYTEST_CONFIGS and set(COLLECT_KEYS.findall(old or "")) != set(COLLECT_KEYS.findall(new or "")):
+        out.append(("T5", path, "pytest 收哪些測試的設定（testpaths、python_files、norecursedirs…）改了"))
     return out
 
 
 def _watched(path: str) -> bool:
-    return (path in SELF or path in COUNTED or path in PYTEST_CONFIGS or path == "tools/coverage-baseline.json"
+    return (path in SELF or path in COUNTED or path in PYTEST_CONFIGS or path in RUFF_FILES or path == "tools/coverage-baseline.json"
             or path.startswith(".github/workflows/"))
 
 

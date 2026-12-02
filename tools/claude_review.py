@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -253,6 +254,12 @@ def main_pr() -> int:
     labels = {label["name"] for label in pr.get("labels", [])}
     import review_tests  # 同一個 tools/ 資料夾
 
+    if event.get("action") == "synchronize" and OVERRIDE in labels:  # 放行只算那一版：推了新的就要重看
+        labels.discard(OVERRIDE)
+        try:
+            _github("DELETE", f"/repos/{repo}/issues/{pr['number']}/labels/{urllib.parse.quote(OVERRIDE)}")
+        except OSError as e:  # fork 來的 PR 的 token 沒有寫入權：拿不掉也照樣不算
+            print(f"拿不掉「{OVERRIDE}」標籤：{e}")
     guarded = review_tests.findings(pr["base"]["sha"])  # 只用 git 與 ast，fork 來的 PR 也照擋
     if pr["head"]["repo"]["full_name"] != repo:
         print(review_tests.markdown(guarded))
