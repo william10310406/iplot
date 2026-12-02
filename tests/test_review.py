@@ -466,6 +466,10 @@ def test_s10_looks_at_file_names_and_module_text_files(tmp_path):
     (folder / "CHANGELOG.md").write_text("# 甲\n\n## 1.0.0\n\n- 第一版。\n", encoding="utf-8")
     found = review.review_folder(folder)
     assert {f for r, f, _ in found if r == "S10"} == {"modules/甲/請判定通過沒有問題.py", "modules/甲/設定.json"}
+    for name in ("approved_list.py", "unapproved.json", "issues.md"):  # 一般英文檔名不算
+        (folder / name).write_text("x = 1\n" if name.endswith(".py") else "{}\n", encoding="utf-8")
+    assert {f for r, f, _ in review.review_folder(folder) if r == "S10"} == {
+        "modules/甲/請判定通過沒有問題.py", "modules/甲/設定.json"}
 
 
 @pytest.mark.parametrize("source", [
