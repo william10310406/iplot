@@ -314,6 +314,7 @@ def main_folder(folder: Path) -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows 的主控台預設不是 UTF-8，印中文會崩
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # review_tests、review 用跟這支同一份（base 的）
     if "--folder" in sys.argv:
         sys.exit(main_folder(Path(sys.argv[sys.argv.index("--folder") + 1])))

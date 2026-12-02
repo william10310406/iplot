@@ -301,4 +301,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows 的主控台預設不是 UTF-8，印中文會崩
     sys.exit(main(sys.argv[1:]))
