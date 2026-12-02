@@ -131,6 +131,7 @@ class SimView:
         self.logs: list[str] = []
         self.groups = ()
         self.where: list = []  # 面板停在哪一層（ModuleInfo 的清單），面板自己記（D177）
+        self.quit = False  # 看了畫面之後選了離開（不是步數用完）
         self.last_event = None
 
     # ── 大腦 ──
@@ -495,6 +496,8 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
         status = "crashed"
         rec.step(screen="crash", error=traceback.format_exc()[-2000:])
     finally:
+        if hint:
+            hint.close(seen=view.quit)
         if getattr(rec, "native", False):  # 核心自己寫的事件併進同一個 events.jsonl
             for f in sorted((home / ".local" / "events").glob("*.jsonl")):
                 for line in f.read_text(encoding="utf-8").splitlines():
