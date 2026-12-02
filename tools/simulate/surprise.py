@@ -6,7 +6,7 @@
 給建議時照這份次數排前 k 名；有 eps 的機率把最後一格換成「意外位」：一個照分數不會進前 k 名的模組。
 
 三種模式（同一份程式，好做對照）：
-- off：只給前 k 名，沒有意外。等於今天的行為。
+- off：有建議那一排，但只給前 k 名、沒有意外。（真正跟以前一樣、連建議都沒有的是 sim.py 不給 --surprise，也就是 none。）
 - on：意外位依這個神經元自己的分數抽（神經元的「想法」），溫度 T 讓分數變平或變尖。
 - random：意外位在前 k 名以外隨便抽。用來對照：好的意外比亂抽多，才算神經元真的有想法。
 
@@ -33,6 +33,8 @@ class Surprise:
     def __init__(self, mode="on", k=3, eps=0.1, temperature=1.0, budget=10, seed=0, alpha=0.5):
         if mode not in MODES:
             raise ValueError(f"mode 要是 {MODES} 其中一個")
+        if temperature <= 0 or alpha <= 0:
+            raise ValueError("temperature 和 alpha 要是正數（溫度越小越接近只挑最常走的；alpha 是沒走過的也有一點機會）")
         self.mode, self.k, self.eps0, self.T, self.budget = mode, k, eps, temperature, budget
         self.seed, self.alpha = seed, alpha
         self.counts: dict[str | None, Counter] = defaultdict(Counter)
@@ -52,8 +54,6 @@ class Surprise:
         return {m: v / z for m, v in raw.items()}
 
     def _tempered(self, p: dict) -> dict:
-        if self.T <= 0:
-            return p
         w = {m: v ** (1 / self.T) for m, v in p.items()}
         z = sum(w.values()) or 1.0
         return {m: v / z for m, v in w.items()}

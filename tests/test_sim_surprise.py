@@ -1,12 +1,15 @@
 """tools/simulate/surprise.py：意外只換最後一格、off 跟今天一樣、同種子可重播、被忽略就降 eps、好的意外怎麼算。"""
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
+SIM = Path(__file__).parents[1] / "tools/simulate"
+sys.path.insert(0, str(SIM))
 import sim  # noqa: E402
 from surprise import HOME, Surprise, load_prior, main, score  # noqa: E402
 
@@ -150,7 +153,7 @@ def test_hint_wiring_keeps_n_before_aligned_with_presses_and_main_scores_it(tmp_
     shown = hint.show(mods, {"kind": "panel"})
     hint.after(shown, None)  # 這次沒按任何模組（例如進下一層）
     hint.after(hint.show(mods, {"kind": "panel"}), "zzz")  # 按了不在建議裡的
-    hint.close()
+    hint.close(seen=False)
     rows = [json.loads(x) for x in (tmp_path / "surprise.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["n_before"] for r in rows] == [0, 1, 2, 3, 3]
     assert [r["chosen"] for r in rows][-1] is None and rows[-1]["pressed"] == "zzz"
@@ -170,3 +173,29 @@ def test_merge_includes_surprise_jsonl(tmp_path):
         parts.append(d)
     sim._merge(tmp_path, parts)
     assert (tmp_path / "surprise.jsonl").read_text(encoding="utf-8") == '{"i": 0}\n{"i": 1}\n'
+
+
+@pytest.mark.parametrize("bad", [{"temperature": 0}, {"temperature": -1}, {"alpha": 0}])
+def test_temperature_and_alpha_must_be_positive(bad):
+    with pytest.raises(ValueError):
+        Surprise("on", **bad)
+
+
+def test_a_real_session_logs_one_row_per_main_panel_decision(tmp_path):
+    """sim.py 的 session 接線：只在主面板給建議、每次主面板做決定記一行、n_before 跟著按下走。用亂按的大腦，不花錢。"""
+    out = tmp_path / "out"
+    env = {**os.environ, "SIM_SANDBOX": str(tmp_path / "sb")}
+    res = subprocess.run([sys.executable, str(SIM / "sim.py"), "--brain", "random", "--steps", "25", "--out", str(out),
+                          "--only", "ang1", "--surprise", "on", "--surprise-eps", "1"],
+                         capture_output=True, text=True, timeout=300, cwd=SIM, env=env, encoding="utf-8")
+    assert res.returncode == 0, res.stderr[-2000:]
+    rows = [json.loads(x) for x in (out / "surprise.jsonl").read_text(encoding="utf-8").splitlines()]
+    steps = [json.loads(x) for x in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    top = [s for s in steps if s.get("screen") == "panel" and not s["view"].get("where")]
+    assert rows and len(rows) == len(top)
+    assert all("suggest" in s["view"] for s in top)
+    assert not any("suggest" in s["view"] for s in steps if s.get("screen") == "panel" and s["view"].get("where"))
+    n = 0
+    for r in rows:
+        assert r["n_before"] == n
+        n += 1 if r["pressed"] else 0

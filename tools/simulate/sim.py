@@ -146,6 +146,7 @@ class SimView:
                       action={k: v for k, v in action.items() if k not in ("think", "wish")},
                       brain_ms=int((time.time() - t0) * 1000), after_event=self.last_event)
         if action.get("do") == "quit":
+            self.quit = True  # 看了這個畫面才離開（步數用完的那一次沒看到畫面）
             raise SessionOver
         return action
 
@@ -399,7 +400,7 @@ class Hint:
     """主面板上的「你可能想按」：意外引擎給建議，記下顯示了什麼、人物按了什麼（設計稿第 1 階段）。"""
 
     def __init__(self, engine, out: Path, rec: Recorder):
-        self.engine, self.rec, self.prev, self.n = engine, rec, None, 0
+        self.engine, self.rec, self.prev, self.n, self.open = engine, rec, None, 0, None
         self.file = (out / "surprise.jsonl").open("a", encoding="utf-8")
 
     def show(self, mods, screen) -> dict | None:
@@ -411,9 +412,11 @@ class Hint:
         # 真人看到的是骰子記號，不是機率；人物也一樣只看得到這些
         screen["suggest"] = [{"module": s["module"], "title": titles[s["module"]], "dice": s["surprise"]}
                              for s in shown["slots"]]
+        self.open = shown  # 人物看到了、還沒做決定（他可能就這樣離開）
         return shown
 
     def after(self, shown: dict, pressed) -> None:
+        self.open = None
         chosen = pressed if pressed in {s["module"] for s in shown["slots"]} else None
         row = self.engine.feedback(shown, chosen) | {
             "run": self.rec.run_id, "persona": self.rec.persona["id"], "task": self.rec.persona.get("task"),
@@ -424,7 +427,9 @@ class Hint:
             self.engine.observe(self.prev, pressed)
             self.prev, self.n = pressed, self.n + 1
 
-    def close(self):
+    def close(self, seen: bool):
+        if self.open is not None and seen:  # 看到建議之後就離開（quit）：也算一次，什麼都沒按；步數用完那次沒看到，不算
+            self.after(self.open, None)
         self.file.close()
 
 
@@ -497,7 +502,7 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
                     rec.n_events += 1
         rec.close()
         if hint:
-            hint.close()
+            hint.close(seen=getattr(view, "quit", False))
         sys.path.remove(str(home / "modules" / "核心"))
         for name in [n for n in sys.modules if n.split(".")[0] in ("core", "ui")]:
             del sys.modules[name]
@@ -536,7 +541,7 @@ def main(argv=None):
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
     ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
     ap.add_argument("--surprise", choices=["none", "off", "on", "random"], default="none",
-                    help="主面板多一排建議：off 只給最常按的、on 有神經元自己挑的意外、random 意外隨便抽（對照）")
+                    help="none（預設）沒有建議，跟以前一樣；主面板多一排建議：off 只給最常按的、on 有神經元自己挑的意外、random 意外隨便抽（對照）")
     ap.add_argument("--surprise-prior", type=Path, help="先用這份 events.jsonl 教神經元大家通常怎麼走")
     ap.add_argument("--surprise-eps", type=float, default=0.1)
     ap.add_argument("--surprise-t", type=float, default=1.0)
