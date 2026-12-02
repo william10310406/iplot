@@ -120,10 +120,10 @@ def test_an_ignored_surprise_is_logged_and_cools_that_neuron(nr, tmp_path, monke
     plain = next(s["name"] for s in slots if not s["surprise"])
     write_events(tmp_path, [{**ev(plain, 0), "t": (NOW + timedelta(seconds=10)).isoformat()}])
     nr.Memory(tmp_path / "m").suggest(events, NAMES, NOW + timedelta(seconds=20))
-    [row] = [json.loads(x) for x in (tmp_path / "m" / ".local" / "hints.jsonl").read_text().splitlines()]
+    [row] = [json.loads(x) for x in (tmp_path / "m" / ".local" / "hints.jsonl").read_text(encoding="utf-8").splitlines()]
     assert row["cur"] == cur and row["chosen"] == plain and row["accepted"] is False
     assert any(s["name"] == surprise for s in row["slots"]) and "seed" in row
-    state = json.loads((tmp_path / "m" / ".local" / "state.json").read_text())
+    state = json.loads((tmp_path / "m" / ".local" / "state.json").read_text(encoding="utf-8"))
     assert state["eps"][cur] == pytest.approx(1.0 * nr.COOL)
 
 
@@ -138,9 +138,9 @@ def test_a_taken_surprise_is_accepted_and_warms_back_up(nr, tmp_path, monkeypatc
     mem.save()
     write_events(tmp_path, [{**ev(surprise, 0), "t": (NOW + timedelta(seconds=10)).isoformat()}])
     nr.Memory(tmp_path / "m").suggest(events, NAMES, NOW + timedelta(seconds=20))
-    row = json.loads((tmp_path / "m" / ".local" / "hints.jsonl").read_text())
+    row = json.loads((tmp_path / "m" / ".local" / "hints.jsonl").read_text(encoding="utf-8"))
     assert row["chosen"] == surprise and row["accepted"] is True
-    assert json.loads((tmp_path / "m" / ".local" / "state.json").read_text())["eps"]["B"] == pytest.approx(0.25)
+    assert json.loads((tmp_path / "m" / ".local" / "state.json").read_text(encoding="utf-8"))["eps"]["B"] == pytest.approx(0.25)
 
 
 def test_daily_budget_runs_out(nr, tmp_path, monkeypatch):
@@ -168,9 +168,9 @@ def test_switched_off_means_no_surprise_but_still_the_usual_row(nr, tmp_path, mo
 
 def test_a_broken_state_file_starts_fresh(nr, tmp_path):
     (tmp_path / "m" / ".local").mkdir(parents=True)
-    (tmp_path / "m" / ".local" / "state.json").write_text("[1, 2")
+    (tmp_path / "m" / ".local" / "state.json").write_text("[1, 2", encoding="utf-8")
     assert nr.Memory(tmp_path / "m").on is True
-    (tmp_path / "m" / ".local" / "state.json").write_text("[1, 2]")
+    (tmp_path / "m" / ".local" / "state.json").write_text("[1, 2]", encoding="utf-8")
     assert nr.Memory(tmp_path / "m").data == {}
 
 
@@ -217,7 +217,7 @@ def test_the_on_question_counts_shown_and_taken_surprises(mod, tmp_path):
     (folder / ".local").mkdir(parents=True)
     rows = [{"slots": [{"surprise": True}], "accepted": True}, {"slots": [{"surprise": True}], "accepted": False},
             {"slots": [{"surprise": False}], "accepted": False}]
-    (folder / ".local" / "hints.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n半行")
+    (folder / ".local" / "hints.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n半行", encoding="utf-8")
     app = App(tmp_path, folder, answer=False)
     mod.run(app)
     assert "出現過 2 次意外，你按了 1 次" in app.asked[-1]

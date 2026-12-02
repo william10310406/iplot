@@ -198,7 +198,9 @@
   "providers": [
    "意外"
   ],
-  "users": []
+  "users": [
+   "主控面板"
+  ]
  },
  "run.outside": {
   "version": 1,

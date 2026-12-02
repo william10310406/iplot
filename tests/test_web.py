@@ -827,7 +827,7 @@ def test_the_hint_call_is_recorded_as_a_role_call_not_a_press(panel, home):
     make_module(home / "modules", "A")
     rescan(panel)
     panel.wait()
-    rows = [json.loads(x) for f in (home / ".local" / "events").glob("*.jsonl") for x in f.read_text().splitlines()]
+    rows = [json.loads(x) for f in (home / ".local" / "events").glob("*.jsonl") for x in f.read_text(encoding="utf-8").splitlines()]
     mine = [r for r in rows if r["module"] == "提示"]
     assert mine and all(r["kind"] == "call" and r["role"] == "panel.hint" for r in mine)
 
