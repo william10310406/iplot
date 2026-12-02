@@ -222,3 +222,29 @@ def test_the_on_question_counts_shown_and_taken_surprises(mod, tmp_path):
     app = App(tmp_path, folder, answer=False)
     mod.run(app)
     assert "出現過 2 次意外，你按了 1 次" in app.asked[-1]
+
+
+def test_reads_the_events_the_real_core_writes(nr, home):
+    """記憶就是核心寫的事件（D182）：用真的核心按幾下，neuron 要讀得到。核心改了位置或欄位，這裡會紅。"""
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+
+    for name in ("甲", "乙"):
+        make_module(home / "modules", name, "def run(app):\n    return 1\n")
+    core = Core(home, DEFAULT_CONFIG, FakeView())
+    mods = {m.name: m for g in core.top() for m in g.modules}
+    for name in ("甲", "乙", "甲"):
+        core.press(mods[name])
+    now = datetime.now().astimezone()
+    steps = nr.presses(home / ".local" / "events", now)
+    assert [s[2] for s in steps] == ["甲", "乙", "甲"] and len({s[0] for s in steps}) == 1
+    assert nr.current(steps, now) == "甲" and nr.transitions(steps)["甲"] == {"乙": 1}
+
+
+def test_saving_leaves_no_half_written_state(nr, tmp_path):
+    mem = nr.Memory(tmp_path / "m")
+    mem.set_on(False)
+    assert [p.name for p in (tmp_path / "m" / ".local").iterdir()] == ["state.json"]
+    assert nr.Memory(tmp_path / "m").on is False

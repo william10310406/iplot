@@ -9,6 +9,7 @@
 """
 
 import json
+import os
 import random
 import secrets
 from collections import Counter, defaultdict
@@ -123,7 +124,9 @@ class Memory:
 
     def save(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.file.write_text(json.dumps(self.data, ensure_ascii=False), encoding="utf-8")
+        part = self.file.with_name(self.file.name + ".part")  # 先寫好再換上去：中途被打斷也不會留下半份，把「關掉」讀成開
+        part.write_text(json.dumps(self.data, ensure_ascii=False), encoding="utf-8")
+        os.replace(part, self.file)
 
     def log(self, row: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
