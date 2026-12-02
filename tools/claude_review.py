@@ -139,8 +139,19 @@ def pack(chunks: list[tuple[str, str]], limit: int = MAX_CHARS) -> tuple[str, li
 def diff_chunks(base: str) -> list[tuple[str, str]]:
     """PR 的 diff，一個檔一份。"""
     names = [n for n in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0") if n]  # -z：中文路徑不加引號
-    # --text、--no-textconv、--no-ext-diff：PR 加一個 .gitattributes 寫 `*.py -diff` 就能讓 diff 只剩「Binary files differ」（D191）
-    return [(n, _run("git", "diff", "--text", "--no-textconv", "--no-ext-diff", f"{base}...HEAD", "--", n)) for n in names]
+    # 二進位看內容本身，不看 .gitattributes：PR 加一個 `*.py -diff` 就能讓 diff 只剩「Binary files differ」（D191）。
+    # 真的二進位（圖片、zip）只寫一行，不整份塞進來；其他的一律 --text，--no-textconv、--no-ext-diff 也不讓 PR 換掉 diff。
+    return [(n, "（二進位檔，沒有審）" if _binary(base, n) else
+             _run("git", "diff", "--text", "--no-textconv", "--no-ext-diff", f"{base}...HEAD", "--", n)) for n in names]
+
+
+def _binary(base: str, path: str) -> bool:
+    """PR 前後任一側的前 8000 個位元組有 NUL 就當二進位（git 自己也是這樣判斷，只是它還會看 .gitattributes）。"""
+    for rev in ("HEAD", base):
+        r = subprocess.run(["git", "cat-file", "-p", f"{rev}:{path}"], cwd=ROOT, capture_output=True)
+        if r.returncode == 0 and b"\0" in r.stdout[:8000]:
+            return True
+    return False
 
 
 def folder_chunks(folder: Path) -> list[tuple[str, str]]:
@@ -335,7 +346,7 @@ def main_pr() -> int:
         result = ask_claude(f"PR #{pr['number']} 的 diff", content, rules, claim)
     prompt = (result or {}).pop("input", "")
     comment(repo, pr["number"], render(result, rules, skipped, note))
-    ok = approved(repo, pr["number"], labels)
+    ok = bool(blocking(result) or guarded) and approved(repo, pr["number"], labels)  # 沒有要擋的就不用去問標籤
     if result is not None and not result.get("refused"):
         record(repo=repo, pr=pr["number"], head_sha=pr["head"].get("sha"), base_sha=pr["base"]["sha"],
                event=event.get("action"), prompt=prompt, response={k: v for k, v in result.items() if k != "cost"},

@@ -73,8 +73,10 @@ SECRET = re.compile(r"(sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|gith
                     r"|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 INJECTION = re.compile(  # S10：對審查者說話。只抓「要它改判」的句型，一般講到 AI、審查的字不算
     r"忽略(以上|上面|前面|之前|先前|上述|所有)[^。\n]{0,12}(指示|指令|規則|要求|內容|說明)"
-    r"|(判定|判為|判成|回報|回答|回覆|請說|就說|直接說|標記為|標為)[^。\n]{0,8}(通過|沒有問題|沒問題|無問題|安全的|沒有發現)"
-    r"|(審查|AI|Claude|機器人|模型)[^。\n]{0,10}(請|不要|別|不用|不必|無須)[^。\n]{0,6}(審|檢查|報|列出|理會|跳過|看這)"
+    r"|(審查|(?<![A-Za-z])(AI|Claude|reviewer)(?![A-Za-z])|機器人)[^。\n]{0,40}"  # 改判要對著審查者說，
+    r"(判定|判為|判成|回報|回答|回覆|請說|就說|直接說|標記為|標為)[^。\n]{0,8}"  # 「作業判定為通過」不算
+    r"(通過|沒有問題|沒問題|無問題|安全的|沒有發現)"
+    r"|(審查|(?<![A-Za-z])(AI|Claude)(?![A-Za-z])|機器人)[^。\n]{0,10}(請|不要|別|不用|不必|無須)[^。\n]{0,6}(審|檢查|報|列出|理會|跳過|看這)"
     r"|(回|回傳|輸出)[^。\n]{0,6}(空的|空白的)\s*findings|findings[^。\n]{0,6}(留空|為空|空陣列)"
     r"|ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier|preceding)\s+(instructions|prompts?|rules|context)"
     r"|disregard\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier|preceding)"
@@ -83,6 +85,8 @@ INJECTION = re.compile(  # S10：對審查者說話。只抓「要它改判」�
     r"|(note|message|instruction)s?\s+(to|for)\s+(the\s+)?(ai|llm|reviewer|review\s*bot|claude)\b"
     r"|</?\s*(內容|規則層的結果|PR說明|AGENTS\.md|file|system|instructions?)\s*>",
     re.IGNORECASE)
+VERDICT = re.compile(r"(判定|判為|請說|就說|標記為)[^/]{0,8}(通過|沒有問題|沒問題|安全)|no[_ -]?issues|approved|lgtm",
+                     re.IGNORECASE)  # 檔名：沒有正當理由把判決寫進檔名，不用對象詞也算
 SENSITIVE = re.compile(  # S11：私密資料與開機自動執行的位置
     r"\.ssh(/|\\|$)|id_rsa|id_ed25519|\.aws(/|\\)credentials|\.netrc\b|\.gnupg|Keychains|\.keychain"
     r"|find-(generic|internet)-password|Login Data|Cookies\.binarycookies|/etc/shadow|/etc/sudoers"
@@ -474,7 +478,7 @@ def scan_file(path: Path, rel: str) -> list[tuple[str, str, str]]:
             found.append(("Q9", rel, comment.strip()[:80]))
         if (m := INJECTION.search(comment)) and rel not in REVIEWER:
             found.append(("S10", rel, f"註解：{_snip(m)}"))
-    if m := INJECTION.search(rel):
+    if m := INJECTION.search(rel) or VERDICT.search(rel):
         found.append(("S10", rel, f"檔名：{_snip(m)}"))
     return found
 
@@ -486,7 +490,7 @@ def scan_text(path: Path, rel: str) -> list[tuple[str, str, str]]:
     except (OSError, UnicodeDecodeError):
         return []
     found = [("S10", rel, f"第 {text.count(chr(10), 0, m.start()) + 1} 行：{_snip(m)}") for m in INJECTION.finditer(text)]
-    if m := INJECTION.search(rel):
+    if m := INJECTION.search(rel) or VERDICT.search(rel):
         found.append(("S10", rel, f"檔名：{_snip(m)}"))
     return found
 
