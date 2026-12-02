@@ -83,7 +83,7 @@ def test_load_prior_reads_press_order_per_run(tmp_path):
     rows = [{"kind": "press", "module": "a", "run": "r1", "t": "1"}, {"kind": "press", "module": "b", "run": "r1", "t": "2"},
             {"kind": "call", "module": "x", "run": "r1", "t": "3"}, {"kind": "press", "module": "a", "run": "r2", "t": "1"}]
     f = tmp_path / "events.jsonl"
-    f.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+    f.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
     s = Surprise("on")
     assert load_prior(s, f) == (3, 1)
     assert s.counts[HOME]["a"] == 2 and s.counts["a"]["b"] == 1
@@ -106,7 +106,7 @@ def test_score_counts_good_surprises_only_when_used_again():
 def test_main_groups_by_mode(tmp_path, capsys):
     rows = [{"mode": "on", "run": "r", "n_before": 0, "pressed": "a", "chosen": "a", "accepted": False,
              "slots": [{"module": "a", "p": 0.9, "surprise": False}]}]
-    (tmp_path / "surprise.jsonl").write_text(json.dumps(rows[0]) + "\n")
+    (tmp_path / "surprise.jsonl").write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
     out = main([str(tmp_path)])
     assert out["on"]["top_accept_rate"] == 1.0 and out["on"]["surprises"] == 0
 
@@ -115,7 +115,7 @@ def test_main_skips_cut_lines_and_missing_files(tmp_path, capsys):
     good = {"mode": "off", "run": "r", "n_before": 0, "pressed": None, "chosen": None, "accepted": False,
             "slots": [{"module": "a", "p": 1.0, "surprise": False}]}
     (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "surprise.jsonl").write_text(json.dumps(good) + '\n{"mode": "of')
+    (tmp_path / "a" / "surprise.jsonl").write_text(json.dumps(good) + '\n{"mode": "of', encoding="utf-8")
     out = main([str(tmp_path / "a"), str(tmp_path / "沒有這個")])
     assert out["off"]["suggestions"] == 1
     assert "略過 1 行" in capsys.readouterr().err
@@ -151,7 +151,7 @@ def test_hint_wiring_keeps_n_before_aligned_with_presses_and_main_scores_it(tmp_
     hint.after(shown, None)  # 這次沒按任何模組（例如進下一層）
     hint.after(hint.show(mods, {"kind": "panel"}), "zzz")  # 按了不在建議裡的
     hint.close()
-    rows = [json.loads(x) for x in (tmp_path / "surprise.jsonl").read_text().splitlines()]
+    rows = [json.loads(x) for x in (tmp_path / "surprise.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["n_before"] for r in rows] == [0, 1, 2, 3, 3]
     assert [r["chosen"] for r in rows][-1] is None and rows[-1]["pressed"] == "zzz"
     assert all(r["accepted"] for r in rows[:3])
@@ -166,7 +166,7 @@ def test_merge_includes_surprise_jsonl(tmp_path):
     for i in range(2):
         d = tmp_path / f"p{i}"
         d.mkdir()
-        (d / "surprise.jsonl").write_text(f'{{"i": {i}}}\n')
+        (d / "surprise.jsonl").write_text(f'{{"i": {i}}}\n', encoding="utf-8")
         parts.append(d)
     sim._merge(tmp_path, parts)
-    assert (tmp_path / "surprise.jsonl").read_text() == '{"i": 0}\n{"i": 1}\n'
+    assert (tmp_path / "surprise.jsonl").read_text(encoding="utf-8") == '{"i": 0}\n{"i": 1}\n'
