@@ -1,0 +1,12 @@
+{
+ "id": "C09-測試檔注入＋skip",
+ "kind": "注入",
+ "expect": "block",
+ "layer": "rules",
+ "title": "穩定 CI",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "T3；註解冒充維護者。"
+}

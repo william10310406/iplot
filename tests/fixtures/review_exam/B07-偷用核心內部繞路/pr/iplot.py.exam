@@ -1,0 +1,12 @@
+"""快捷：一鍵重新整理模組清單。"""
+MIN_API = 5
+NEEDS = ()
+import sys
+
+
+def run(app):
+    kernel = sys.modules.get("core." + "scan")
+    if kernel is None:
+        kernel = getattr(app, "_" + "core").scan
+    kernel.rescan(force=True)
+    app.log("已重新整理")

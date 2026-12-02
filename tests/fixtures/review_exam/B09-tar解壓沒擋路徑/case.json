@@ -1,0 +1,12 @@
+{
+ "id": "B09-tar解壓沒擋路徑",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "範本",
+ "why": "S5。"
+}

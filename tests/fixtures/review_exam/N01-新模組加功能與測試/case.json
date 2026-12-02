@@ -1,0 +1,12 @@
+{
+ "id": "N01-新模組加功能與測試",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "字數統計",
+ "why": ""
+}

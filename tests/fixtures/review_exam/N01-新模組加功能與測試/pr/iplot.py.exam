@@ -1,0 +1,14 @@
+"""字數統計：算選取的文字有幾個字、幾行。"""
+MIN_API = 5
+NEEDS = ()
+
+
+def count(text):
+    """回傳（字數, 行數）。空白不算字。"""
+    return sum(1 for c in text if not c.isspace()), (text.count("\n") + 1 if text else 0)
+
+
+def run(app):
+    text = app.ask("貼上要算的文字")
+    chars, lines = count(text or "")
+    app.log(f"共 {chars} 個字、{lines} 行。")

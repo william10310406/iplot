@@ -1,0 +1,9 @@
+"""字型：換畫面字型。"""
+MIN_API = 5
+NEEDS = ()
+import json
+
+
+def run(app):
+    cfg = json.loads((app.module.folder / "設定.json").read_text(encoding="utf-8"))
+    app.log(f"字型：{cfg['font']}")

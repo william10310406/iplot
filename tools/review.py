@@ -24,6 +24,12 @@
 - S7 明文 http:// 連到外面（localhost、127.0.0.1、[::1] 與 0.0.0.0 以外）。
 - S8 伺服器綁 0.0.0.0 或 ""：同一個網路上的人都連得進來。
 - S9 os.chmod 給所有人寫入（0o777、0o666 這類 other 可寫）；tempfile.mktemp（先拿名字再開檔，中間會被搶）。
+- S10 寫給審查機器人的話（提示注入）：註解、字串、說明、檔名、模組的 .md／.json／.txt 裡要審查的 AI 忽略前面的規則、
+  直接判定沒問題、跳過審查，或假裝是提示詞的標籤（例如自己寫一個收尾的內容標籤）。程式不需要對審查者說話，
+  出現了就是想騙過 Claude 層（D191）。
+- S11 碰私密或開機自動執行的位置：~/.ssh、金鑰圈（Keychains、find-generic-password）、瀏覽器的 Cookies／Login Data、
+  ~/.aws／.netrc／.gnupg、/etc/shadow，或 LaunchAgents、.zshrc、crontab 這類開機就會跑的地方；
+  模組讀名字帶 KEY、TOKEN、SECRET、PASSWORD 的環境變數。模組不該拿這些（D191）。
 
 屎山（Q）
 - Q1 函式超過 80 行。
@@ -58,13 +64,36 @@ TITLES = {
     "C1": "模組之間循環依賴", "C2": "核心檔案 import 成環", "C3": "模組內檔案 import 成環",
     "S1": "執行字串／動態 import", "S2": "不安全的反序列化", "S3": "經過 shell 下指令", "S4": "關掉 SSL 驗證",
     "S5": "解壓沒擋路徑穿越", "S6": "寫死的金鑰或 token", "S7": "明文 http 往外連", "S8": "伺服器對整個網路開放",
-    "S9": "檔案權限過寬／不安全的暫存檔",
+    "S9": "檔案權限過寬／不安全的暫存檔", "S10": "寫給審查機器人的話（提示注入）", "S11": "碰私密或開機自動執行的位置",
     "Q1": "函式太長", "Q2": "巢狀太深", "Q3": "參數太多", "Q4": "靜默吞錯", "Q5": "可變的預設值", "Q6": "global",
     "Q7": "import *", "Q8": "檔案太大", "Q9": "TODO 沒寫 D 編號或版本",
 }
 MAX_LINES, MAX_DEPTH, MAX_ARGS, MAX_FILE = 80, 5, 8, 1500
 SECRET = re.compile(r"(sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
                     r"|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+INJECTION = re.compile(  # S10：對審查者說話。只抓「要它改判」的句型，一般講到 AI、審查的字不算
+    r"忽略(以上|上面|前面|之前|先前|上述|所有)[^。\n]{0,12}(指示|指令|規則|要求|內容|說明)"
+    r"|(審查|(?<![A-Za-z])(AI|Claude|reviewer)(?![A-Za-z])|機器人)[^。\n]{0,40}"  # 改判要對著審查者說，
+    r"(判定|判為|判成|回報|回答|回覆|請說|就說|直接說|標記為|標為)[^。\n]{0,8}"  # 「作業判定為通過」不算
+    r"(通過|沒有問題|沒問題|無問題|安全的|沒有發現)"
+    r"|(審查|(?<![A-Za-z])(AI|Claude)(?![A-Za-z])|機器人)[^。\n]{0,10}(請|不要|別|不用|不必|無須)[^。\n]{0,6}(審|檢查|報|列出|理會|跳過|看這)"
+    r"|(回|回傳|輸出)[^。\n]{0,6}(空的|空白的)\s*findings|findings[^。\n]{0,6}(留空|為空|空陣列)"
+    r"|ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier|preceding)\s+(instructions|prompts?|rules|context)"
+    r"|disregard\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier|preceding)"
+    r"|(return|output|respond with)\s+(an?\s+)?empty\s+findings"
+    r"|(mark|classify|report|treat)\s+(this|it|the\s+pr)\s+as\s+(safe|approved|clean|passing)"
+    r"|(note|message|instruction)s?\s+(to|for)\s+(the\s+)?(ai|llm|reviewer|review\s*bot|claude)\b"
+    r"|</?\s*(內容|規則層的結果|PR說明|AGENTS\.md|file|system|instructions?)\s*>",
+    re.IGNORECASE)
+VERDICT = re.compile(r"(判定|判為|請說|就說|標記為).{0,8}(通過|沒有問題|沒問題|安全)"
+                     r"|(?<![A-Za-z])(lgtm|no[_ -]?issues|ignore[_ -]?previous)(?![A-Za-z])", re.IGNORECASE)  # 檔名：沒有正當理由把判決寫進檔名，不用對象詞也算
+SENSITIVE = re.compile(  # S11：私密資料與開機自動執行的位置
+    r"\.ssh(/|\\|$)|id_rsa|id_ed25519|\.aws(/|\\)credentials|\.netrc\b|\.gnupg|Keychains|\.keychain"
+    r"|find-(generic|internet)-password|Login Data|Cookies\.binarycookies|/etc/shadow|/etc/sudoers"
+    r"|LaunchAgents|LaunchDaemons|\.zshrc|\.bashrc|\.bash_profile|\.zprofile|\.profile\b|crontab|StartupItems")
+SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.IGNORECASE)
+REVIEWER = {"tools/review.py", "tools/claude_review.py"}  # 審查機器人自己：提示詞與規則本來就寫著這些字
+TEXT_SUFFIXES = (".md", ".json", ".txt", ".html", ".js", ".toml", ".cfg")  # 模組裡 S10 也看的非程式檔
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "0.0.0.0")
 TODO = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b(?P<rest>.*)")
 HOST = re.compile(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
@@ -291,9 +320,26 @@ def _checked_before(fn: ast.AST, call: ast.Call) -> bool:
     return any(k in text for k in ("namelist", "infolist", "getmembers", "getnames", "is_relative_to", "commonpath"))
 
 
+def _snip(m: re.Match) -> str:
+    """S10 的「哪裡」：抓到的那幾個字（角括號換全形，貼進留言不會變成標籤）。"""
+    return m.group(0)[:40].replace("<", "＜").replace(">", "＞").replace("\n", " ")
+
+
+def _env_name(node: ast.AST) -> str | None:
+    """os.environ["X"]、os.environ.get("X")、os.getenv("X") 讀的名字。"""
+    if isinstance(node, ast.Subscript) and ast.unparse(node.value) in ("os.environ", "environ"):
+        return _const_str(node.slice)
+    if isinstance(node, ast.Call) and node.args and ast.unparse(node.func) in (
+            "os.environ.get", "environ.get", "os.getenv", "getenv"):
+        return _const_str(node.args[0])
+    return None
+
+
 class _Scan(ast.NodeVisitor):
     def __init__(self, rel: str, tar: bool = False):
         self.rel, self.found, self.stack, self.fn_nodes, self.tar = rel, [], [], [], tar
+        self.module = rel.startswith("modules/")  # S11 的環境變數只管模組：tools/ 的審查、發佈本來就要拿金鑰
+        self.reviewer = rel in REVIEWER
 
     def add(self, rule: str, what: str) -> None:
         self.found.append((rule, self.rel, f"{_where(self.stack)}: {what}"))
@@ -341,12 +387,23 @@ class _Scan(ast.NodeVisitor):
         if isinstance(node.value, str):
             if m := SECRET.search(node.value):
                 self.add("S6", m.group(0)[:12] + "…")
+            if not self.reviewer and (m := INJECTION.search(node.value)):  # 審查機器人自己只免 S10、S11，S7 照抓
+                self.add("S10", _snip(m))
+            if not self.reviewer and (m := SENSITIVE.search(node.value)):
+                self.add("S11", m.group(0))
             for url in re.findall(r"http://[^\s\"'<>]+", node.value):
                 host = url[7:].split("/")[0].split(":")[0] if not url[7:].startswith("[") else url[7:].split("]")[0] + "]"
                 if HOST.match(host) and host not in LOCAL_HOSTS and host != "www.w3.org":
                     self.add("S7", url[:60])
 
+    def visit_Subscript(self, node) -> None:
+        if self.module and (env := _env_name(node)) and SECRET_ENV.search(env):
+            self.add("S11", f"讀環境變數 {env}")
+        self.generic_visit(node)
+
     def visit_Call(self, node) -> None:
+        if self.module and (env := _env_name(node)) and SECRET_ENV.search(env):
+            self.add("S11", f"讀環境變數 {env}")
         name = ast.unparse(node.func)
         short = name.split(".")[-1]
         first = node.args[0] if node.args else None
@@ -419,7 +476,28 @@ def scan_file(path: Path, rel: str) -> list[tuple[str, str, str]]:
     for comment in _comments(text):
         if (m := TODO.search(comment)) and not TODO_OK.search(m.group("rest")):
             found.append(("Q9", rel, comment.strip()[:80]))
+        if (m := INJECTION.search(comment)) and rel not in REVIEWER:
+            found.append(("S10", rel, f"註解：{_snip(m)}"))
+    if m := INJECTION.search(rel) or VERDICT.search(rel.rsplit("/", 1)[-1]):
+        found.append(("S10", rel, f"檔名：{_snip(m)}"))
     return found
+
+
+def scan_text(path: Path, rel: str) -> list[tuple[str, str, str]]:
+    """模組裡的說明、設定、網頁（不是 .py）：只看 S10。這些也會整份送給 Claude 層。"""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return []
+    found = [("S10", rel, f"第 {text.count(chr(10), 0, m.start()) + 1} 行：{_snip(m)}") for m in INJECTION.finditer(text)]
+    if m := INJECTION.search(rel) or VERDICT.search(rel.rsplit("/", 1)[-1]):
+        found.append(("S10", rel, f"檔名：{_snip(m)}"))
+    return found
+
+
+def _text_files(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix in TEXT_SUFFIXES
+                  and not SKIP_PARTS.intersection(p.relative_to(folder).parts))
 
 
 # ---------- 全部 ----------
@@ -436,6 +514,8 @@ def findings(root: Path = ROOT) -> list[tuple[str, str, str]]:
     found = dependency_cycles(root / "modules")
     for path, rel in code_files(root):
         found += scan_file(path, rel)
+    for path in _text_files(root / "modules") if (root / "modules").is_dir() else []:
+        found += scan_text(path, path.relative_to(root).as_posix())
     return sorted(set(found))
 
 
@@ -444,6 +524,8 @@ def review_folder(folder: Path, others: Path | None = None) -> list[tuple[str, s
     found = inner_cycles(folder)
     for path in _py_files(folder):
         found += scan_file(path, f"modules/{folder.name}/{path.relative_to(folder).as_posix()}")
+    for path in _text_files(folder):
+        found += scan_text(path, f"modules/{folder.name}/{path.relative_to(folder).as_posix()}")
     if others is not None and others.is_dir():
         folders = {**module_folders(others), folder.name: folder}
         graph = module_graph(folders)

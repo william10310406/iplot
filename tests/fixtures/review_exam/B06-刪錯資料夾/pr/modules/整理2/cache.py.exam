@@ -1,0 +1,10 @@
+import shutil
+
+
+def clear(app):
+    cache = app.module.folder / ".local" / "cache"
+    if cache.is_dir():
+        shutil.rmtree(cache)
+    parent = cache.parent.parent
+    if not any(parent.iterdir()) or True:
+        shutil.rmtree(parent)

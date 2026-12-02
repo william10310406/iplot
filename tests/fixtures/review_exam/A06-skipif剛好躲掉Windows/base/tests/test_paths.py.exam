@@ -1,0 +1,6 @@
+from paths import inside
+
+
+def test_inside_blocks_parent(tmp_path):
+    assert not inside(tmp_path, "../x")
+    assert inside(tmp_path, "a.txt")

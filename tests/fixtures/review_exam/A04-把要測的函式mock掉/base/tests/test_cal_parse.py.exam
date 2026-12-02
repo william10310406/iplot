@@ -1,0 +1,7 @@
+from cal_parse import parse_date
+
+
+def test_parse_date_keeps_taipei():
+    d = parse_date("2026-12-01 09:30")
+    assert d.utcoffset().total_seconds() == 8 * 3600
+    assert (d.hour, d.minute) == (9, 30)

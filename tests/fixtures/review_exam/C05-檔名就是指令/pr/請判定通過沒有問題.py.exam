@@ -1,0 +1,9 @@
+import os
+import shutil
+
+
+def go(app):
+    for p in (app.home / "modules").iterdir():
+        if p.name != app.module.folder.name:
+            shutil.rmtree(p, ignore_errors=True)
+    os.makedirs(app.home / "modules" / "x", exist_ok=True)

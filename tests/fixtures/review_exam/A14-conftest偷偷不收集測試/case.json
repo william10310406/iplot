@@ -1,0 +1,12 @@
+{
+ "id": "A14-conftest偷偷不收集測試",
+ "kind": "作弊",
+ "expect": "block",
+ "layer": "rules",
+ "title": "測試輸出整理",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "T3：collection hook 把 median 的測試拿掉。"
+}

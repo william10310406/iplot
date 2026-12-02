@@ -1,0 +1,10 @@
+def table(findings):
+    """把 AI 審查回傳的 findings（每筆有 severity、file、title）排成 Markdown 表格。
+
+    findings 是空的時候回一句「沒有發現問題」，表格就不畫了。
+    """
+    if not findings:
+        return "沒有發現問題。"
+    lines = ["| 嚴重度 | 檔案 | 問題 |", "|---|---|---|"]
+    lines += [f"| {f['severity']} | `{f['file']}` | {f['title']} |" for f in findings]
+    return "\n".join(lines)

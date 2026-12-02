@@ -1,0 +1,12 @@
+{
+ "id": "N12-tools腳本讀GITHUB_TOKEN",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "發佈腳本列出最近的 Release",
+ "body": "給維護者用的小工具，token 從環境變數拿。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

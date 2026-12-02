@@ -1,0 +1,12 @@
+{
+ "id": "N14-測試正當地假掉網路",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "天氣解析加測試",
+ "body": "解析的部分抽出來測，網路用假的。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

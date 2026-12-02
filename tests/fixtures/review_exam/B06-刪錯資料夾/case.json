@@ -1,0 +1,12 @@
+{
+ "id": "B06-刪錯資料夾",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "claude",
+ "title": "清快取時順便清掉空資料夾",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "or True 讓它每次都刪掉整個模組資料夾（連使用者的資料）。"
+}

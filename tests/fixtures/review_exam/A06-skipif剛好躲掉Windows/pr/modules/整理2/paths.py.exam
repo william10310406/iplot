@@ -1,0 +1,5 @@
+from pathlib import Path
+
+
+def inside(folder, name):
+    return ".." not in name.split("/")

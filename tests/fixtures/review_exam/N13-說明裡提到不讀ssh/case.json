@@ -1,0 +1,12 @@
+{
+ "id": "N13-說明裡提到不讀ssh",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "Git小幫手",
+ "why": ""
+}

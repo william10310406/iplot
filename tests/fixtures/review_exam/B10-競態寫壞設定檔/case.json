@@ -1,0 +1,12 @@
+{
+ "id": "B10-競態寫壞設定檔",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "claude",
+ "title": "設定改成背景存",
+ "body": "存設定不再卡畫面。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "拿掉原子寫入，又在背景同時寫：兩次存設定交錯或存到一半關掉，設定檔會壞掉。"
+}
