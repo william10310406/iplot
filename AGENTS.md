@@ -102,6 +102,12 @@ import requests                  # 沒有退路、也沒宣告
 
 **11. 改了模組，就在它的 `CHANGELOG.md` 最上面加一節、升版本號。**（隨附模組：`tools/bundled_hashes.py --check` 與 `tests/test_bundled_update.py`）
 
+**每個模組都是一個神經元，不用另外寫任何東西。**（D192；人工）
+William 的方向是每個模組（現在的和以後新增的）都能有自己的想法：偶爾提出沒人料到的下一步、長出自己的版本。神經元記得的東西是核心本來就記的事件（`.local/events/`，D182：誰按了誰、成不成功），不是模組自己的程式，所以任何一個新模組一出現在面板上就自動是神經元。
+寫模組的人只要守兩件事：
+- 不要自己在 `run` 裡抽籤決定要做什麼。不可預測只放在「提議」（建議、版本分岔），由一個地方統一管，有溫度、探索率、預算、開關，每次都記下來可以重播；按下去跑的永遠是確定的那一份。
+- 模組的名字、版本號照前面的規則寫清楚（CHANGELOG 最上面那一節）。神經元與版本族譜都是用名字和版本認的，名字或版本亂掉，它的記憶就接不起來。
+
 ## 二、改 iPLoT 本身（維護者與幫維護者寫程式的 AI）
 
 **12. 功能加在模組，不加在核心。核心與面板不准出現任何模組的名字或角色的意思。**（R6，`tests/test_budget.py::test_core_names_no_module_except_the_transitional_constants` 與 `tests/test_module_deps.py::test_no_new_violations`）
