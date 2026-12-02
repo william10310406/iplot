@@ -191,7 +191,8 @@ class App:
 def test_hint_gives_the_panel_names_dice_and_why(mod, tmp_path, monkeypatch):
     nr = mod.neuron
     monkeypatch.setattr(nr, "EPS", 1.0)
-    write_events(tmp_path, [{**e, "t": (datetime.now().astimezone() - timedelta(minutes=10)).isoformat()} for e in HISTORY])
+    now = datetime.now().astimezone()  # hint 用真的現在時間，檔名也要是今天，不然一個月後整份被當成太舊
+    write_events(tmp_path, [{**e, "t": (now - timedelta(minutes=10)).isoformat()} for e in HISTORY], day=now.date().isoformat())
     rows = mod.hint(App(tmp_path, tmp_path / "m"), NAMES)
     assert [set(r) for r in rows] == [{"name", "dice", "why"}] * 3
     dice = [r for r in rows if r["dice"]]
