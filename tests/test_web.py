@@ -870,3 +870,22 @@ def test_removing_the_provider_clears_the_old_row(panel, window, home):
     rescan(panel)
     panel.wait()
     assert window.calls("hint")[-1] == [[]]
+
+
+def test_the_hint_is_asked_again_only_after_a_press_or_a_new_list(panel, bridge, window, home):
+    make_module(home.parent, "提示", HINTER)
+    b = make_module(home / "modules", "B").resolve()
+    rescan(panel)
+    panel.wait()
+    rescan(panel)  # 視窗拿到焦點：名單沒變、沒按東西，不再問
+    panel.wait()
+    assert len(window.calls("hint")) == 1
+    bridge.press(str(b))
+    panel.wait()
+    rescan(panel)
+    panel.wait()
+    assert len(window.calls("hint")) == 2
+    make_module(home / "modules", "C")
+    rescan(panel)
+    panel.wait()
+    assert len(window.calls("hint")) == 3
