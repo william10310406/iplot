@@ -553,7 +553,9 @@ def main(argv=None):
             engine = Surprise(args.surprise, eps=args.surprise_eps, temperature=args.surprise_t,
                               seed=int(hashlib.sha256(f"{args.one}-{args.task}".encode()).hexdigest()[:8], 16))
             if args.surprise_prior:
-                load_prior(engine, args.surprise_prior)
+                _, bad = load_prior(engine, args.surprise_prior)
+                if bad:
+                    print(f"--surprise-prior 略過 {bad} 行讀不懂的事件", file=sys.stderr)
         result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps, engine)
         print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
         return

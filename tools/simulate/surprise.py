@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -78,7 +79,7 @@ class Surprise:
             else:
                 pick = rng.choice(rest)
             self.budget -= 1
-        shown = top[:-1] + [pick] if pick and len(top) == self.k else top + ([pick] if pick else [])
+        shown = top[:-1] + [pick] if pick else top  # 有 pick 表示候選多於 k 個，top 一定滿 k 格
         slots = [{"module": m, "p": round(p[m], 6), "rank": rank[m], "surprise": m == pick} for m in shown]
         return {"cur": cur, "mode": self.mode, "seed": seed, "eps": round(eps, 6), "T": self.T, "k": self.k,
                 "n_candidates": len(candidates), "slots": slots}
@@ -94,26 +95,35 @@ class Surprise:
         return record | {"chosen": chosen, "accepted": accepted}
 
 
-def load_prior(engine: Surprise, events: Path, weight=1.0) -> int:
-    """用別的批次的 events.jsonl（按下的順序）先教神經元大家通常怎麼走。回讀進來幾步。"""
-    runs: dict[str, list] = defaultdict(list)
-    bad = 0
-    for line in events.read_text(encoding="utf-8").splitlines():
+def read_jsonl(path: Path) -> tuple[list[dict], int]:
+    """讀 JSON Lines：檔案不存在回空的；解析失敗的行（子程序被砍斷時的半行）略過。回 (資料, 略過幾行)。"""
+    if not path.exists():
+        return [], 0
+    rows, bad = [], 0
+    for line in path.read_text(encoding="utf-8").splitlines():
         try:
-            e = json.loads(line)
+            rows.append(json.loads(line))
         except json.JSONDecodeError:
-            bad += 1  # 被砍斷的最後一行之類；略過，回報裡看得到
-            continue
+            bad += 1
+    return rows, bad
+
+
+def load_prior(engine: Surprise, events: Path, weight=1.0) -> tuple[int, int]:
+    """用別的批次的 events.jsonl（按下的順序）先教神經元大家通常怎麼走。回 (讀進來幾步, 略過幾行壞的)。
+
+    照檔案裡的順序讀：events.jsonl 本來就是依寫入順序存的，同一個 run 的按下不會亂。"""
+    rows, bad = read_jsonl(events)
+    runs: dict[str, list] = defaultdict(list)
+    for e in rows:
         if e.get("kind") == "press" and e.get("module"):
-            runs[str(e.get("run"))].append((e.get("t") or "", e["module"]))
+            runs[str(e.get("run"))].append(e["module"])
     n = 0
     for steps in runs.values():
         prev = HOME
-        for _, m in sorted(steps):
+        for m in steps:
             engine.observe(prev, m, weight)
             prev, n = m, n + 1
-    engine.prior_skipped = bad
-    return n
+    return n, bad
 
 
 def score(records: list[dict], presses: dict, again=1, window=10) -> dict:
@@ -156,12 +166,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
     by_mode: dict[str, list] = defaultdict(list)
     presses: dict[str, list] = defaultdict(list)
+    skipped = 0
     for d in args.dirs:
-        for line in (d / "surprise.jsonl").read_text(encoding="utf-8").splitlines():
-            r = json.loads(line)
+        rows, bad = read_jsonl(d / "surprise.jsonl")
+        skipped += bad
+        for r in rows:
             by_mode[r["mode"]].append(r)
             if r.get("pressed"):
                 presses[r["run"]].append(r["pressed"])
+    if skipped:
+        print(f"略過 {skipped} 行讀不懂的紀錄（多半是被砍斷的最後一行）", file=sys.stderr)
     out = {mode: score(recs, presses, args.again, args.window) for mode, recs in by_mode.items()}
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return out

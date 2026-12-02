@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
+import sim  # noqa: E402
 from surprise import HOME, Surprise, load_prior, main, score  # noqa: E402
 
 MODS = [f"m{i}" for i in range(8)]
@@ -84,7 +85,7 @@ def test_load_prior_reads_press_order_per_run(tmp_path):
     f = tmp_path / "events.jsonl"
     f.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
     s = Surprise("on")
-    assert load_prior(s, f) == 3
+    assert load_prior(s, f) == (3, 1)
     assert s.counts[HOME]["a"] == 2 and s.counts["a"]["b"] == 1
 
 
@@ -108,3 +109,64 @@ def test_main_groups_by_mode(tmp_path, capsys):
     (tmp_path / "surprise.jsonl").write_text(json.dumps(rows[0]) + "\n")
     out = main([str(tmp_path)])
     assert out["on"]["top_accept_rate"] == 1.0 and out["on"]["surprises"] == 0
+
+
+def test_main_skips_cut_lines_and_missing_files(tmp_path, capsys):
+    good = {"mode": "off", "run": "r", "n_before": 0, "pressed": None, "chosen": None, "accepted": False,
+            "slots": [{"module": "a", "p": 1.0, "surprise": False}]}
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "surprise.jsonl").write_text(json.dumps(good) + '\n{"mode": "of')
+    out = main([str(tmp_path / "a"), str(tmp_path / "沒有這個")])
+    assert out["off"]["suggestions"] == 1
+    assert "略過 1 行" in capsys.readouterr().err
+
+
+class _Mod:
+    def __init__(self, name, has_run=True):
+        self.name, self.title, self.has_run = name, name.upper(), has_run
+
+
+class _Rec:
+    run_id, persona = "r1", {"id": "p1", "task": "做事"}
+
+
+def test_hint_wiring_keeps_n_before_aligned_with_presses_and_main_scores_it(tmp_path):
+    """sim.py 的 Hint 記下的 n_before 要跟 surprise.main 拼出來的按下序列對得上，好意外才算得對。"""
+    engine = Surprise("on", eps=1.0, budget=100, seed=1)
+    for m in ("a", "b", "c"):  # a、b、c 是前三名，d、e 只會以意外出現
+        for _ in range(5):
+            engine.observe(HOME, m)
+    hint = sim.Hint(engine, tmp_path, _Rec())
+    mods = [_Mod(x) for x in "abcde"] + [_Mod("folder", has_run=False)]
+    picked = []
+    for _ in range(3):
+        screen = {"kind": "panel"}
+        shown = hint.show(mods, screen)
+        assert [s["module"] for s in screen["suggest"]] == [s["module"] for s in shown["slots"]]
+        assert "p" not in screen["suggest"][0] and "folder" not in {s["module"] for s in shown["slots"]}
+        pick = next(s["module"] for s in shown["slots"] if s["surprise"])
+        picked.append(pick)
+        hint.after(shown, pick)  # 每次都按意外
+    shown = hint.show(mods, {"kind": "panel"})
+    hint.after(shown, None)  # 這次沒按任何模組（例如進下一層）
+    hint.after(hint.show(mods, {"kind": "panel"}), "zzz")  # 按了不在建議裡的
+    hint.close()
+    rows = [json.loads(x) for x in (tmp_path / "surprise.jsonl").read_text().splitlines()]
+    assert [r["n_before"] for r in rows] == [0, 1, 2, 3, 3]
+    assert [r["chosen"] for r in rows][-1] is None and rows[-1]["pressed"] == "zzz"
+    assert all(r["accepted"] for r in rows[:3])
+    out = main([str(tmp_path)])["on"]
+    seq = picked + ["zzz"]
+    expect_good = sum(1 for i, m in enumerate(picked) if m in seq[i + 1:i + 11])
+    assert out["accepted"] == 3 and out["good"] == expect_good
+
+
+def test_merge_includes_surprise_jsonl(tmp_path):
+    parts = []
+    for i in range(2):
+        d = tmp_path / f"p{i}"
+        d.mkdir()
+        (d / "surprise.jsonl").write_text(f'{{"i": {i}}}\n')
+        parts.append(d)
+    sim._merge(tmp_path, parts)
+    assert (tmp_path / "surprise.jsonl").read_text() == '{"i": 0}\n{"i": 1}\n'
