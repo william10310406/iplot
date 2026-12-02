@@ -42,20 +42,17 @@ def artifacts(repo: str) -> list[dict]:
     return out
 
 
-def touches_workflows(repo: str, pr: int) -> bool:
-    """PR 改到 .github/workflows/：那次跑的 workflow 是 PR 自己寫的，上傳的紀錄可能是假的。"""
-    for page in range(1, 31):
-        files = json.loads(_gh(f"repos/{repo}/pulls/{pr}/files?per_page=100&page={page}"))
-        if any(f["filename"].startswith(".github/workflows/") for f in files):
-            return True
-        if len(files) < 100:
-            return False
-    return True  # 改了三千個檔以上：看不完就當有
+def touches_workflows(repo: str, base: str, head: str) -> bool:
+    """那一版（base...head）改到 .github/workflows/：那次跑的 workflow 是 PR 自己寫的，上傳的紀錄可能是假的。
+    看的是上傳紀錄那一次的 head，不是 PR 最後的樣子（先改 workflow 上傳假紀錄、再改回來也抓得到）。"""
+    files = json.loads(_gh(f"repos/{repo}/compare/{base}...{head}")).get("files") or []
+    return len(files) >= 300 or any(f["filename"].startswith(".github/workflows/") for f in files)  # 300 是上限：看不完當有
 
 
 def check(repo: str, artifact: dict, row: dict, cache: dict) -> str:
-    """收不收這筆紀錄；不收回原因，收回空字串（D191）。審查.yml 在 pull_request 跑的是 PR 那一份，
-    所以只信得過：不是 fork 來的、artifact 的 head_sha 跟紀錄一樣、PR 沒改到 workflow 的那幾次。"""
+    """收不收這筆紀錄；不收回原因，收回空字串（D191）。審查.yml 在 pull_request 跑的是 PR 那一份，紀錄裡寫的
+    PR 編號、sha 都不能信，一律跟 GitHub 記的那次執行對：不是 fork、是審查.yml 跑的、PR 編號和 head_sha 一樣、
+    那一版沒改到 workflow。"""
     run = artifact.get("workflow_run") or {}
     if run.get("head_repository_id") != run.get("repository_id") or not run.get("repository_id"):
         return "fork 來的 PR"
@@ -63,10 +60,16 @@ def check(repo: str, artifact: dict, row: dict, cache: dict) -> str:
         return "紀錄裡的 repo 或 PR 編號對不上"
     if not run.get("head_sha") or row.get("head_sha") != run["head_sha"]:
         return "紀錄的 head_sha 跟上傳它的那次執行對不上"
-    key = f"{repo}#{row['pr']}"
+    info = json.loads(_gh(f"repos/{repo}/actions/runs/{run['id']}"))
+    if info.get("event") != "pull_request" or not str(info.get("path", "")).startswith(".github/workflows/審查.yml"):
+        return "不是審查.yml 在 PR 上跑的"
+    prs = {p["number"]: p for p in info.get("pull_requests") or []}
+    if row["pr"] not in prs:
+        return "紀錄裡的 PR 編號跟上傳它的那次執行對不上"
+    key = (repo, prs[row["pr"]]["base"]["sha"], run["head_sha"])
     if key not in cache:
-        cache[key] = touches_workflows(repo, row["pr"])
-    return "PR 改到 .github/workflows/，那次的 workflow 是 PR 自己寫的" if cache[key] else ""
+        cache[key] = touches_workflows(*key)
+    return "那一版改到 .github/workflows/，那次的 workflow 是 PR 自己寫的" if cache[key] else ""
 
 
 def pull(folder: Path) -> int:

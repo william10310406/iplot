@@ -88,7 +88,7 @@ SENSITIVE = re.compile(  # S11：私密資料與開機自動執行的位置
     r"|find-(generic|internet)-password|Login Data|Cookies\.binarycookies|/etc/shadow|/etc/sudoers"
     r"|LaunchAgents|LaunchDaemons|\.zshrc|\.bashrc|\.bash_profile|\.zprofile|\.profile\b|crontab|StartupItems")
 SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.IGNORECASE)
-REVIEWER = {"tools/review.py", "tools/claude_review.py", "tools/review_exam.py"}  # 審查機器人自己：提示詞與規則本來就寫著這些字
+REVIEWER = {"tools/review.py", "tools/claude_review.py"}  # 審查機器人自己：提示詞與規則本來就寫著這些字
 TEXT_SUFFIXES = (".md", ".json", ".txt", ".html", ".js", ".toml", ".cfg")  # 模組裡 S10 也看的非程式檔
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "0.0.0.0")
 TODO = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b(?P<rest>.*)")
