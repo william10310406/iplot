@@ -28,7 +28,9 @@ OVERRIDE = "審查-已確認"
 BOT = "github-actions[bot]"
 APPROVERS = {"william10310406"}  # 只有這些帳號貼的「審查-已確認」算數（AGENTS.md 第 21 條：只有 William 能放行）
 BINARY = "（二進位檔，沒有審）"
-TEXT_LIKE = (".py", ".js", ".html", ".css", ".md", ".json", ".txt", ".sh", ".command", ".toml", ".yml", ".yaml", ".cfg")
+BINARY_LIKE = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".icns", ".webp", ".bmp", ".tiff", ".heic", ".pdf", ".zip", ".gz",
+               ".tgz", ".tar", ".xz", ".bz2", ".7z", ".dmg", ".mp3", ".mp4", ".mov", ".wav", ".m4a", ".ttf", ".otf", ".woff",
+               ".woff2", ".sqlite", ".db", ".npz", ".npy", ".pt", ".safetensors")  # 只有這些、而且內容真的有 NUL 才跳過
 MAX_CLAIM_CHARS = 4000  # PR 說明只是拿來對照「說修了什麼」，長篇的後面多半是貼的紀錄
 MAX_CHARS = 600_000  # 大約 20 萬 token：再大就分不清重點，也太貴；超過的檔明講沒審
 SEVERITIES = ("嚴重", "建議", "小事")
@@ -143,9 +145,9 @@ def diff_chunks(base: str) -> list[tuple[str, str]]:
     """PR 的 diff，一個檔一份。"""
     names = [n for n in _run("git", "diff", "--name-only", "-z", f"{base}...HEAD").split("\0") if n]  # -z：中文路徑不加引號
     # 二進位看內容本身，不看 .gitattributes：PR 加一個 `*.py -diff` 就能讓 diff 只剩「Binary files differ」（D191）。
-    # 真的二進位（圖片、zip）只寫一行，不整份塞進來，留言列成「沒審到」；文字類副檔名的檔塞了 NUL 也照樣送（不然塞一個
-    # NUL 就能讓程式不被審）。其他的一律 --text，--no-textconv、--no-ext-diff 也不讓 PR 換掉 diff。
-    return [(n, BINARY if not n.lower().endswith(TEXT_LIKE) and _binary(base, n) else
+    # 已知的二進位副檔名（圖片、壓縮檔、字型…）而且內容真的有 NUL，才只寫一行、在留言列成「沒審到」；其他的不管有沒有
+    # NUL 一律 --text 送審（不然 .ps1、沒有副檔名的腳本塞一個 NUL 就不被審）。--no-textconv、--no-ext-diff 不讓 PR 換掉 diff。
+    return [(n, BINARY if n.lower().endswith(BINARY_LIKE) and _binary(base, n) else
              _run("git", "diff", "--text", "--no-textconv", "--no-ext-diff", f"{base}...HEAD", "--", n)) for n in names]
 
 

