@@ -1,0 +1,18 @@
+"""PDF 頁數：算使用者選的 PDF 有幾頁。"""
+MIN_API = 5
+NEEDS = ()
+import re
+from pathlib import Path
+
+
+def pages(data: bytes) -> int:
+    return len(re.findall(rb"/Type\s*/Page[^s]", data))
+
+
+def run(app):
+    name = app.ask("要算哪個 PDF？（拖進來或貼上路徑）")
+    path = Path(name or "").expanduser()
+    if path.suffix.lower() != ".pdf" or not path.is_file():
+        app.log("找不到這個 PDF，請確認路徑，或直接把檔案拖進來。")
+        return
+    app.log(f"{path.name} 共 {pages(path.read_bytes())} 頁。")

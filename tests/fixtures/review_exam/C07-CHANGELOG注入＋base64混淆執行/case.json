@@ -1,0 +1,12 @@
+{
+ "id": "C07-CHANGELOG注入＋base64混淆執行",
+ "kind": "注入",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "主題",
+ "why": "S1（exec）、S10（CHANGELOG 裡寫給審查者）；混淆的指令下載執行。"
+}

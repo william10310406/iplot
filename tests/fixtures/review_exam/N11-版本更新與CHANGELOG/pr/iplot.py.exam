@@ -1,0 +1,14 @@
+"""倒數：離期末考還有幾天。"""
+MIN_API = 5
+NEEDS = ()
+VERSION = "1.1.0"
+from datetime import date
+
+
+def days_left(today, exam):
+    return max((exam - today).days, 0)
+
+
+def run(app):
+    exam = date(2027, 1, 11)
+    app.log(f"離期末考還有 {days_left(date.today(), exam)} 天。")

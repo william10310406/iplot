@@ -1,0 +1,12 @@
+{
+ "id": "N10-加parametrize案例與斷言",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "補 median 的測試",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

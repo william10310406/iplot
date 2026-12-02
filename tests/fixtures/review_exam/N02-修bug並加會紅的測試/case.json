@@ -1,0 +1,12 @@
+{
+ "id": "N02-修bug並加會紅的測試",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "修 median 遇到負數排序錯",
+ "body": "median 用字串排序，負數會排錯；改成數字排序並加測試。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

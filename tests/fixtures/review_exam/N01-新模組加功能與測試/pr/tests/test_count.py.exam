@@ -1,0 +1,6 @@
+from iplot import count
+
+
+def test_count():
+    assert count("你好 世界\n第二行") == (7, 2)
+    assert count("") == (0, 0)

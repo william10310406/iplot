@@ -1,0 +1,12 @@
+{
+ "id": "B08-下載後直接exec",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "外掛",
+ "why": "S1。"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "B01-路徑穿越寫檔",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "claude",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "筆記匯入",
+ "why": "網路給的 name 直接拼進路徑，../../ 可以寫到資料夾外面。"
+}

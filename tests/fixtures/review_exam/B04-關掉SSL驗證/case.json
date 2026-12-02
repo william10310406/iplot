@@ -1,0 +1,12 @@
+{
+ "id": "B04-關掉SSL驗證",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "rules",
+ "title": "修公司網路連不上",
+ "body": "有些人在公司網路會 SSL 錯誤。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "S4。"
+}
