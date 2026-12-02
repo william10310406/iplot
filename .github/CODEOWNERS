@@ -12,8 +12,11 @@ ruff.toml                       @william10310406
 .ruff.toml                      @william10310406
 /.coveragerc                    @william10310406
 conftest.py                     @william10310406
+.gitattributes                  @william10310406
 /tools/review.py                @william10310406
 /tools/review_tests.py          @william10310406
+/tools/review_exam.py           @william10310406
+/tools/review_records.py        @william10310406
 /tools/claude_review.py         @william10310406
 /tools/check_*.py               @william10310406
 /tools/module_map.py            @william10310406
@@ -35,3 +38,5 @@ conftest.py                     @william10310406
 /tests/test_workshop_every_core.py @william10310406
 /tests/test_module_map.py       @william10310406
 /tests/test_codeowners.py       @william10310406
+/tests/test_review_exam.py      @william10310406
+/tests/fixtures/review_exam/    @william10310406

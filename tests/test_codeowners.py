@@ -25,7 +25,8 @@ def test_every_check_and_its_baseline_needs_william():
              for p in (ROOT / "tools").glob(g)]
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     guards = sorted(set(re.findall(r"`(tests/test_\w+\.py)", agents)))
-    missing = [f for f in tools + guards + [".github/workflows/審查.yml", "pyproject.toml", "tests/conftest.py"]
+    missing = [f for f in tools + guards + [".github/workflows/審查.yml", "pyproject.toml", "tests/conftest.py",
+                                                     ".gitattributes", "modules/甲/.gitattributes"]
                if not owned(f, patterns)]
     assert not missing, f"這些檔決定「綠」怎麼算，要加進 .github/CODEOWNERS：{missing}"
     assert not owned("tests/test_scan.py", patterns)  # 一般測試不用等 William
