@@ -130,7 +130,7 @@ import requests                  # 沒有退路、也沒宣告
 
 **20. 不准自己合併、打 tag、發佈、上傳或刪分支：這些都要 William 先說好。**（人工）
 2026-12-01 起合併已經說好了：PR 的 CI 全綠（含下面第 21 條的審查）就可以合併；打 tag、發佈還是要先問。
-例外：改到 `.github/workflows/` 或審查機器人自己（`tools/review.py`、`tools/review_tests.py`、`tools/claude_review.py`）的 PR 不自動合併，要 William 說好。這些檔決定「綠」是怎麼算的，PR 可以藉改它們讓自己變綠（`pull_request` 跑的 workflow 檔是 PR 那一份）。
+例外：改到 `.github/CODEOWNERS` 列的檔（CI 流程、審查機器人、各檢查程式與白名單、守門測試、conftest、pytest／ruff 設定）的 PR 不自動合併，要 William 核准；分支保護會擋。這些檔決定「綠」是怎麼算的，PR 可以藉改它們讓自己變綠（`pull_request` 跑的 workflow 檔是 PR 那一份）。
 
 **21. 審查機器人只准變少：循環依賴、資訊安全、屎山。**（`tests/test_review.py`；Claude 層是 `.github/workflows/審查.yml`，D188）
 `python3 tools/review.py` 列出規則層找到的問題（代號與說明在檔案開頭）：C 循環依賴（模組之間、核心檔案之間、模組自己檔案之間）、S 資訊安全（`eval`／`exec`、`pickle`、`shell=True`、關 SSL 驗證、寫死金鑰、明文 http 往外、綁 `0.0.0.0`…）、Q 屎山（函式太長、巢狀太深、參數太多、`except: pass`、可變預設值、`global`、`import *`、TODO 沒寫 D 編號或版本）。

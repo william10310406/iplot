@@ -1,5 +1,6 @@
 # 決定「綠」怎麼算的檔：檢查程式、它們的基準與白名單、CI 流程、規則本身。改了要 William 核准才能合併（AGENTS.md 第 20 條，D190）。
-# 測試檔不在這裡：刪測試、跳過、斷言變少由測試守門（tools/review_tests.py）擋，加測試不用等人。
+# 一般測試不列：刪測試、跳過、斷言變少由測試守門（tools/review_tests.py）擋，加測試不用等人。執行規則的守門測試算檢查程式，列在最後。
+# contracts.json、limits.json、exceptions.json 不列：一般模組 PR 照規矩就會動到，由 test_contracts、test_budget 看著。
 # 要在 GitHub 上真的擋住，repo 設定的分支保護要勾「Require review from Code Owners」。
 /.github/                       @william10310406
 /AGENTS.md                      @william10310406
@@ -22,7 +23,13 @@ conftest.py                     @william10310406
 /tools/check_coverage.py        @william10310406
 /tools/coverage-baseline.json   @william10310406
 /tools/contracts.py             @william10310406
-/tools/contracts.json           @william10310406
-/tools/limits.json              @william10310406
-/tools/exceptions.json          @william10310406
 /tools/bundled_hashes.py        @william10310406
+/tests/test_budget.py           @william10310406
+/tests/test_module_deps.py      @william10310406
+/tests/test_contracts.py        @william10310406
+/tests/test_copies.py           @william10310406
+/tests/test_boundaries.py       @william10310406
+/tests/test_frozen_boot.py      @william10310406
+/tests/test_bundled_update.py   @william10310406
+/tests/test_review.py           @william10310406
+/tests/test_review_tests.py     @william10310406
