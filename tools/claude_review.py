@@ -299,7 +299,7 @@ def record(**fields: object) -> None:
         return
     from datetime import datetime, timezone
 
-    row = {"schema": 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model": MODEL,
+    row = {"schema": 1, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model": MODEL,  # noqa: UP017  3.10 沒有 UTC
            "system": SYSTEM, **fields}
     Path(folder).mkdir(parents=True, exist_ok=True)
     (Path(folder) / "record.json").write_text(json.dumps(_mask(row), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
