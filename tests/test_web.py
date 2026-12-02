@@ -3,6 +3,7 @@
 
 import base64
 import dataclasses
+import json
 import os
 import shutil
 import sys
@@ -802,3 +803,58 @@ def test_restart_closes_the_window_and_start_reexecs_with_the_same_arguments(hom
                  execv=lambda exe, argv: seen.append((os.getcwd(), argv)))
     assert core.view.restarting and core.view.window.destroyed
     assert seen == [(str(home), [sys.executable, str(home / "main.py"), "--某個參數"])]
+
+
+# 最上面「你可能想按」那一排（D193）：面板只問提供 panel.hint 的模組、把名字換回這一層的模組；挑什麼面板不知道
+
+HINTER = ('PROVIDES = {"panel.hint": "hint"}\n\ndef hint(app, names):\n'
+          '    return [{"name": "B", "dice": True, "why": "試試看"}, {"name": "不在"}, "亂", {"name": "A", "dice": 1}]\n')
+
+
+def test_hint_row_maps_the_providers_names_back_to_modules(panel, window, home):
+    make_module(home.parent, "提示", HINTER)
+    a, b = (make_module(home / "modules", n).resolve() for n in "AB")
+    rescan(panel)
+    panel.wait()
+    [row] = window.calls("hint")[-1]
+    assert [m["name"] for m in row] == ["B", "A"]
+    assert set(row[0]) == MODULE_KEYS | {"dice", "why"} and row[0]["id"] == str(b)
+    assert (row[0]["dice"], row[0]["why"], row[1]["dice"], row[1]["why"]) == (True, "試試看", False, "")
+
+
+def test_the_hint_call_is_recorded_as_a_role_call_not_a_press(panel, home):
+    make_module(home.parent, "提示", HINTER)
+    make_module(home / "modules", "A")
+    rescan(panel)
+    panel.wait()
+    rows = [json.loads(x) for f in (home / ".local" / "events").glob("*.jsonl") for x in f.read_text().splitlines()]
+    mine = [r for r in rows if r["module"] == "提示"]
+    assert mine and all(r["kind"] == "call" and r["role"] == "panel.hint" for r in mine)
+
+
+def test_no_provider_no_hint_row(panel, window, home):
+    make_module(home / "modules", "A")
+    rescan(panel)
+    panel.wait()
+    assert window.calls("hint") == []
+
+
+def test_a_broken_provider_gives_an_empty_row(panel, window, home):
+    make_module(home.parent, "提示", 'PROVIDES = {"panel.hint": "hint"}\n\ndef hint(app, names):\n    raise ValueError\n')
+    make_module(home / "modules", "A")
+    rescan(panel)
+    panel.wait()
+    assert window.calls("hint")[-1] == [[]]
+
+
+def test_no_hint_row_inside_a_module(panel, bridge, window, home):
+    make_module(home.parent, "提示", HINTER)
+    folder = make_module(home / "modules", "A").resolve()
+    make_module(folder, "kid")
+    rescan(panel)
+    panel.wait()
+    before = len(window.calls("hint"))
+    bridge.enter(str(folder))
+    panel.wait()
+    panel.wait()
+    assert len(window.calls("hint")) == before

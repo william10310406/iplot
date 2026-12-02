@@ -11,6 +11,7 @@ T = {
     "module_cancelled": "模組『{module}』已取消",
     "empty_group": "尚無模組，按 ＋ 新增",
     "add_tile": "新模組",
+    "hint_label": "你可能想按",
     "ask_name": "新模組的名稱",
     "bad_name": '名稱不能是空白、以 . 開頭、結尾是 . 或空白、含 / \\ : * ? " < > |，也不能是 CON、NUL 這類 Windows 保留字（模組要能複製到任何系統）',
     "ok": "確定",

@@ -1,12 +1,12 @@
 // iPLoT 的面板。Python 那一頭是 ui/web.py：
-//   Python → 頁面：iplot.init／show／log／report／ask／confirm／offer／busy（這個檔的最下面）
+//   Python → 頁面：iplot.init／show／hint／log／report／ask／confirm／offer／busy（這個檔的最下面）
 //   頁面 → Python：api().press(id) 這類呼叫，名字就是 ui/web.py 裡 Bridge 的方法
 // 畫面上的字全部在 core/text.py，啟動時由 iplot.init 整份送進來放在 T；這個檔只用 key，不寫任何文字。
 "use strict";
 
 let T = {};                                                       // 畫面文字（core/text.py 的 T）
 // 範圍、它的 JSON、選到的模組 id、正在執行的模組的名稱
-const state = { scope: { crumbs: [], groups: [] }, shown: "", selected: null, busy: null };
+const state = { scope: { crumbs: [], groups: [] }, shown: "", selected: null, busy: null, hint: [] };
 let armed = null;            // 雙擊的第一下按在哪個模組上；第二下還在同一個模組上才算雙擊
 const badIcons = new Set();  // 讀不出來的圖示檔（它的 data URI）：改用預設圖示，訊息區只說一次
 const iplot = window.iplot = {};
@@ -36,7 +36,7 @@ function render() {
     if (!last) b.onclick = () => api().back(i);
     bar.append(b);
   });
-  $("area").replaceChildren(...groups.map(groupEl));
+  $("area").replaceChildren(...hintEl(), ...groups.map(groupEl));
   renderStatus();
 }
 
@@ -51,6 +51,20 @@ function groupEl(g) {
   if (g.note == null || g.level === "here") tiles.append(addTile(g));  // 其他根目錄讀不到時沒有地方可以建，不給 ＋；modules/ 被刪掉 create 會重建
   section.append(tiles);
   return section;
+}
+
+// 最上面「你可能想按」那一排（D193）：Python 那邊問提供 panel.hint 的模組，用 iplot.hint 送來；只在最上層
+function hintEl() {
+  if (state.scope.crumbs.length > 1 || !state.hint.length) return [];
+  const section = el("section", "group hints"), head = el("div", "ghead"), tiles = el("div", "tiles");
+  head.append(el("i", "dot hint"), el("span", "name", T.hint_label));
+  tiles.append(...state.hint.map((m) => {
+    const tile = tileEl(m);
+    if (m.dice) { tile.querySelector(".iconwrap").append(el("span", "badge dice", "🎲")); tile.title = m.why; }
+    return tile;
+  }));
+  section.append(head, tiles);
+  return [section];
 }
 
 // 一個模組一格：單擊選取、雙擊執行、右鍵選單、▸ 進入下一層
@@ -293,7 +307,7 @@ window.addEventListener("blur", closeMenu);
 // 視窗取得焦點就重掃：在檔案總管新增、刪掉、改了模組，點回來就看得到（D11）
 window.addEventListener("pywebviewready", () => window.addEventListener("focus", () => api().rescan()));
 
-// ── Python 呼叫進來的八個入口（ui/web.py 的 WebPanel） ──
+// ── Python 呼叫進來的九個入口（ui/web.py 的 WebPanel） ──
 
 // 啟動時第一個收到：畫面文字、版本、是不是安全模式
 iplot.init = (data) => {
@@ -302,6 +316,13 @@ iplot.init = (data) => {
   $("dlgOk").textContent = T.ok;
   $("dlgCancel").textContent = T.cancel;
   $("dlgMuteText").textContent = T.offer_mute;
+  render();
+};
+
+// 最上面那一排（D193）：內容一樣就不動
+iplot.hint = (list) => {
+  if (JSON.stringify(list) === JSON.stringify(state.hint)) return;
+  state.hint = list;
   render();
 };
 

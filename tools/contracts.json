@@ -190,6 +190,16 @@
    "主控面板"
   ]
  },
+ "panel.hint": {
+  "version": 1,
+  "shape": "names",
+  "kind": "value",
+  "meaning": "面板最上面「你可能想按」那一排",
+  "providers": [
+   "意外"
+  ],
+  "users": []
+ },
  "run.outside": {
   "version": 1,
   "shape": "core, info, files, problem, config_error",

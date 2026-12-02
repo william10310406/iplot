@@ -25,6 +25,7 @@ import panel_menu
 from panel_text import T
 
 Core = ModuleInfo = ErrorInfo = Group = Any  # 核心交來的物件：這裡只讀欄位、呼叫公開方法，不 import 核心
+HINT_ROLE = "panel.hint"  # 最上面「你可能想按」那一排交給提供它的模組（D193）；沒有人提供就沒有那一排
 ERROR_ROLE = "panel.error"  # 錯誤那一列的「回報這個問題」與自動問「要回報嗎？」交給提供它的模組（D110、D150）
 HERE = Path(__file__).resolve().parent  # index.html、app.js、style.css 在這裡
 RECENT = 40          # 最近的訊息留幾行
@@ -73,9 +74,13 @@ def scope_json(crumbs: list[str], groups: tuple, icon_for: Callable[[ModuleInfo]
     return {"crumbs": list(crumbs), "groups": [{
         "label": g.label, "level": "child" if nested else g.level,
         "path": g.root.name + "/" if nested else PATHS.get(g.level, g.label), "root": str(g.root), "note": g.note,
-        "modules": [{"id": str(m.folder), "name": m.name, "title": m.title, "description": m.description,
-                     "icon": icon_for(m), "has_children": m.has_children, "error": m.error}
-                    for m in g.modules]} for g in groups]}
+        "modules": [module_json(m, icon_for) for m in g.modules]} for g in groups]}
+
+
+def module_json(m: ModuleInfo, icon_for: Callable[[ModuleInfo], dict | None]) -> dict:
+    """一個模組變成頁面上一格的 JSON。"""
+    return {"id": str(m.folder), "name": m.name, "title": m.title, "description": m.description,
+            "icon": icon_for(m), "has_children": m.has_children, "error": m.error}
 
 
 def error_json(error: ErrorInfo, sentence: str) -> dict:
@@ -371,6 +376,18 @@ class WebPanel:
             groups = (SimpleNamespace(label=here.title, level="child", root=here.folder, modules=kids, note=None),)
         self.groups = groups
         self._js("show", self.state())
+        self.submit(self.hint)
+
+    def hint(self) -> None:
+        """最上面那一排（D193）：把這一層的模組名字交給提供 panel.hint 的模組，它回的名字換回這一層的模組。
+        只在最上層；誰提供、裡面怎麼挑，面板不知道。它出錯或回了看不懂的東西，就不畫那一排。"""
+        found, mods = self.core.providers(HINT_ROLE), {m.name: m for g in self.groups for m in g.modules}
+        if self.stack or not found or not mods:
+            return
+        result = self.core.press(found[0], dict(found[0].provides)[HINT_ROLE], (list(mods),), quiet=True, role=HINT_ROLE)
+        rows = result.value if result.ok and isinstance(result.value, list) else []
+        self._js("hint", [module_json(mods[r["name"]], self.icon) | {"dice": r.get("dice") is True, "why": str(r.get("why", ""))}
+                          for r in rows if isinstance(r, dict) and r.get("name") in mods])
 
     def state(self) -> dict:
         """面板上現在這一層的 JSON。"""
