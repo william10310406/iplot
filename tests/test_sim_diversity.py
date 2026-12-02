@@ -14,3 +14,8 @@ def test_first_any_and_distinct():
             ['{"do": "quit"}', '{"do": "quit"}', '{"do": "back"}']]
     r = diversity.measure(GOLD, outs)
     assert r == {"n": 2, "first_acc": 0.5, "any_acc": 1.0, "distinct": 2.0, "json_valid": round(5 / 6, 3)}
+
+
+def test_empty_input_does_not_divide_by_zero():
+    assert diversity.measure([], []) == {"n": 0, "first_acc": None, "any_acc": None, "distinct": None,
+                                         "json_valid": None}

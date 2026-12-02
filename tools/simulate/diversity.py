@@ -25,7 +25,7 @@ def sample(m, tok, msgs: list[dict], k: int, temp: float) -> list[str]:
     import torch  # noqa: PLC0415
 
     text = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
-    enc = tok(text, return_tensors="pt", add_special_tokens=False).to("cuda")
+    enc = tok(text, return_tensors="pt", add_special_tokens=False).to(m.device)
     with torch.no_grad():
         gen = m.generate(**enc, max_new_tokens=300, do_sample=True, temperature=temp, top_p=1.0,
                          num_return_sequences=k, pad_token_id=tok.pad_token_id)
@@ -46,8 +46,10 @@ def measure(gold: list[dict], outs: list[list[str]]) -> dict:
         total += len(raws)
         distinct += len(set(keys))
     n = len(gold)
+    if not n:
+        return {"n": 0, "first_acc": None, "any_acc": None, "distinct": None, "json_valid": None}
     return {"n": n, "first_acc": round(first / n, 3), "any_acc": round(anyc / n, 3),
-            "distinct": round(distinct / n, 2), "json_valid": round(valid / total, 3)}
+            "distinct": round(distinct / n, 2), "json_valid": round(valid / total, 3) if total else None}
 
 
 def main(argv=None):
@@ -62,6 +64,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     f = a.data / "test.jsonl"
     rows = [(g, p) for g, p in zip(answers(f), prompts(f), strict=True) if "need" not in g][:a.n]
+    if not rows:
+        raise SystemExit(f"{f} 沒有下一步題（或 --n 是 0），沒有東西可以量。")
     gold, msgs = [g for g, _ in rows], [p for _, p in rows]
     m, tok = load_hf(a.hf_model, a.adapter, a.q4)
     report = {"k": a.k, "by_temp": {}}
