@@ -242,7 +242,7 @@ class WebPanel:
         self._busy, self._pages = [], []  # 還在跑的模組、頁面開著的模組（標題），按下的順序
         self._warned: set[Path] = set()
         self.recent, self.offer, self.name = Recent(), Offer(), "網頁"  # 最近的訊息；要回報嗎的節流（D150）；app.panel（D164）
-        self.restarting = False  # app.restart（D166）：視窗關掉之後 start 重新啟動
+        self.restarting = self._hinted = False  # app.restart（D166）：視窗關掉之後 start 重新啟動；畫過最上面那一排沒有（D193）
         self.stack: list[ModuleInfo] = []  # 進到了哪一層（麵包屑）：面板自己記，核心不知道（D177）
         self.groups: tuple = ()  # 面板上現在這一層的每一組
 
@@ -382,12 +382,13 @@ class WebPanel:
         """最上面那一排（D193）：把這一層的模組名字交給提供 panel.hint 的模組，它回的名字換回這一層的模組。
         只在最上層；誰提供、裡面怎麼挑，面板不知道。它出錯或回了看不懂的東西，就不畫那一排。"""
         found, mods = self.core.providers(HINT_ROLE), {m.name: m for g in self.groups for m in g.modules}
-        if self.stack or not found or not mods:
+        if self.stack or not (found and mods or self._hinted):
             return
-        result = self.core.press(found[0], dict(found[0].provides)[HINT_ROLE], (list(mods),), quiet=True, role=HINT_ROLE)
-        rows = result.value if result.ok and isinstance(result.value, list) else []
+        self._hinted = bool(found and mods)  # 提供的模組拿掉了：送一次空的，清掉頁面上舊的那一排
+        result = self._hinted and self.core.press(found[0], dict(found[0].provides)[HINT_ROLE], (list(mods),), quiet=True, role=HINT_ROLE)
+        rows = result.value if result and result.ok and isinstance(result.value, list) else []
         self._js("hint", [module_json(mods[r["name"]], self.icon) | {"dice": r.get("dice") is True, "why": str(r.get("why", ""))}
-                          for r in rows if isinstance(r, dict) and r.get("name") in mods])
+                          for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"] in mods])
 
     def state(self) -> dict:
         """面板上現在這一層的 JSON。"""

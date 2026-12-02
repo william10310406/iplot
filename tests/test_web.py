@@ -808,7 +808,7 @@ def test_restart_closes_the_window_and_start_reexecs_with_the_same_arguments(hom
 # 最上面「你可能想按」那一排（D193）：面板只問提供 panel.hint 的模組、把名字換回這一層的模組；挑什麼面板不知道
 
 HINTER = ('PROVIDES = {"panel.hint": "hint"}\n\ndef hint(app, names):\n'
-          '    return [{"name": "B", "dice": True, "why": "試試看"}, {"name": "不在"}, "亂", {"name": "A", "dice": 1}]\n')
+          '    return [{"name": "B", "dice": True, "why": "試試看"}, {"name": "不在"}, "亂", {"name": "A", "dice": 1}, {"name": ["B"]}]\n')
 
 
 def test_hint_row_maps_the_providers_names_back_to_modules(panel, window, home):
@@ -858,3 +858,15 @@ def test_no_hint_row_inside_a_module(panel, bridge, window, home):
     panel.wait()
     panel.wait()
     assert len(window.calls("hint")) == before
+
+
+def test_removing_the_provider_clears_the_old_row(panel, window, home):
+    hinter = make_module(home.parent, "提示", HINTER)
+    make_module(home / "modules", "B")
+    rescan(panel)
+    panel.wait()
+    assert window.calls("hint")[-1] != [[]]
+    (hinter / "iplot.py").write_text("def run(app):\n    pass\n", encoding="utf-8")
+    rescan(panel)
+    panel.wait()
+    assert window.calls("hint")[-1] == [[]]

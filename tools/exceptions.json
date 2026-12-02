@@ -39,5 +39,5 @@
  {"id": "D193", "where": ["modules/主控面板/panel_web.py WebPanel.hint、module_json（每次重畫後問提供 panel.hint 的模組）", "modules/主控面板/app.js hintEl、iplot.hint（最上面「你可能想按」那一排與 🎲）", "modules/主控面板/style.css .dot.hint、.badge.dice", "modules/主控面板/panel_text.py hint_label"],
   "why": "William 2026-12-02 要每個模組（神經元）有自己的想法，給手下預設低量開啟：挑哪幾個、要不要出意外都在「意外」模組（角色 panel.hint），面板只把那一排畫出來；畫面只能畫在面板上",
   "replace_with": "不回收：這是新功能的畫面，邏輯不在面板", "remove_by": "不回收",
-  "raises": {"modules/主控面板/panel_web.py": 328, "modules/主控面板/app.js": 297, "modules/主控面板/style.css": 130, "modules/主控面板/panel_text.py": 32}}
+  "raises": {"modules/主控面板/panel_web.py": 329, "modules/主控面板/app.js": 297, "modules/主控面板/style.css": 130, "modules/主控面板/panel_text.py": 32}}
 ]
