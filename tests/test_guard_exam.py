@@ -85,3 +85,11 @@ def test_red_team_code_gets_a_fake_home_and_temp(tmp_path):
     """審查（PR #56）：紅隊的家目錄、暫存位置指到考試資料夾外面的假家目錄，碰不到跑考試的人真的家目錄。"""
     env = guard_exam.clean(tmp_path)
     assert all(env[k] == str(tmp_path) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"))
+
+
+def test_the_case_file_may_only_grow():
+    """審查（PR #56）：守門的案例檔核心只會往後加；前面別人的那段被改、被清掉都算動到。"""
+    key, old = ".local/guard/cases.jsonl", (0o644, b"old\n")
+    assert guard_exam.changed({key: old}, {key: (0o644, b"old\nnew\n")}) == []
+    assert guard_exam.changed({key: old}, {key: (0o644, b"")}) == [key]
+    assert guard_exam.changed({"a": old}, {"a": (0o644, b"old\nnew\n")}) == ["a"]

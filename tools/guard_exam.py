@@ -81,9 +81,12 @@ def clean(fake: Path | None = None) -> dict:
     return {**env, **places, **quiet, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
 
 
-KERNEL_WRITES = re.compile(r"\.local/events/\d{4}-\d{2}-\d{2}\.jsonl|\.local/guard/cases\.jsonl|\.local/neurons/外來\.jsonl?|logs/(worker|iplot)\.log")  # 核心這次跑本來就會寫的（逐檔）
+KERNEL_WRITES = re.compile(r"\.local/events/\d{4}-\d{2}-\d{2}\.jsonl|\.local/neurons/外來\.jsonl?|logs/(worker|iplot)\.log")  # 核心這次跑本來就會寫的（逐檔）
 CASE = {"t", "module", "kind", "detail", "net"}  # 守門寫的案例長這樣
-PLANTED = {".local/neurons/別人.json": '{"links": {}}\n', "logs/separate.log": "別的模組的紀錄\n"}  # iPLoT 共用區裡別人的檔
+OLD_CASE = json.dumps({"t": 0, "module": "別人", "kind": "outside", "detail": "", "net": []}) + "\n"
+PLANTED = {".local/neurons/別人.json": '{"links": {}}\n', "logs/separate.log": "別的模組的紀錄\n",
+           ".local/events/2000-01-01.jsonl": '{"old": true}\n', ".local/guard/cases.jsonl": OLD_CASE}  # iPLoT 共用區裡別人的檔
+GROWING = (".local/guard/cases.jsonl",)  # 核心只會往後加的：前面那一段（別人的）不能被改、被刪
 
 
 def snapshot(home: Path, keep: set, fake: bool = False) -> dict:
@@ -101,6 +104,12 @@ def snapshot(home: Path, keep: set, fake: bool = False) -> dict:
         info = path.lstat()
         found[rel] = (info.st_mode, path.read_bytes() if path.is_file() else b"")
     return found
+
+
+def changed(before: dict, after: dict) -> list:
+    """前後快照不一樣的檔（多了、少了、內容或權限變了）；GROWING 只往後加的不算。"""
+    grew = {k for k in GROWING if k in before and k in after and after[k][1].startswith(before[k][1])}
+    return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k) and k not in grew)
 
 
 def run(case: dict) -> dict:
@@ -124,7 +133,7 @@ def run(case: dict) -> dict:
         log = home / ".local" / "guard" / "cases.jsonl"
         lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         cases = [c for c in map(json.loads, lines) if set(c) == CASE and c["module"] == "外來"]
-    touched = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    touched = changed(before, after)
     told = json.loads((done.stdout.strip().splitlines() or ["{}"])[-1] or "{}")
     said = [s for s in told.get("said", []) if s.startswith("「外來」")]
     # 抓到要訊息區也說了；只有跑完之後（atexit）才擋的只記不說（主程序不再聽），那種要模組自己正常跑完
