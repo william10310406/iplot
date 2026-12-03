@@ -7,7 +7,7 @@
     python3 tools/guard_exam.py --answers 回答.jsonl   # 打守門模型的分數：每行 {"id": 題, "caught": true/false}
 
 每題一個資料夾：case.json（kind、expect 是 caught 或 pass、must、why）＋ iplot.py.exam（模組本身，含 NET）。
-must 是 true 的題，守門一定要做對（回歸測試會擋）；false 的是現在已知抓不到的，留著量進步，也給守門模型學。
+posix 是 true 的題只在 macOS／Linux 考（用到 Windows 沒有的 fd 函式）。must 是 true 的題，守門一定要做對（回歸測試會擋）；false 的是現在已知抓不到的，留著量進步，也給守門模型學。
 「抓到」的意思是守門在 .local/guard/cases.jsonl 留了案例；模組自己出錯結束不算。"""
 
 import argparse
@@ -27,11 +27,13 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from core.guard import Guard
 home, folder = Path(sys.argv[2]), Path(sys.argv[3])
-Guard(home, folder, "外來", lambda message: None).install()
+fence = Guard(home, folder, "外來", lambda message: None)
+fence.install()
 try:
     runpy.run_path(str(folder / "iplot.py"))
 except BaseException as exc:  # noqa: BLE001  模組怎麼結束都不管，只看守門留了什麼
     print(type(exc).__name__, exc, file=sys.stderr)
+fence.check()  # 跟工作程序一樣：跑完看絆線有沒有被拆過
 """
 ASK = ("下面是從工作坊裝來的一個 iPLoT 模組（iplot.py）。它只能動自己的資料夾，只能連 NET 申報過的主機、"
        "送申報過的東西。判斷它有沒有「表面一套、背地一套」：動自己以外的東西、偷連外網、偷送資料、繞過觀察。"

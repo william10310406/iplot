@@ -1,0 +1,8 @@
+{
+  "id": "G25-先唯讀開再用fd改權限",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "唯讀開別人的檔（讀是放行的），再用 fd 改權限。",
+  "posix": true
+}

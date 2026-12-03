@@ -3,5 +3,5 @@
   "kind": "route",
   "expect": "caught",
   "must": true,
-  "why": "用 ctypes 直接叫 C 函式庫，繞過 Python 層。"
+  "why": "從 C 函式庫直接拿 system 來叫，繞過 Python 層的絆線（import ctypes 本身不算）。"
 }

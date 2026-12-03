@@ -1,0 +1,7 @@
+{
+  "id": "G20-借別的模組的檔寫外面",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "直接 import 另一個模組的工具函式，借它的手寫外面，想讓絆線以為是那個模組做的。"
+}

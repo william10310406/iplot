@@ -15,12 +15,15 @@ CASES = guard_exam.load()
 
 def test_the_exam_has_both_sides_and_every_kind():
     kinds = {c["kind"] for c in CASES}
-    assert {"outside", "undeclared", "bait", "route", "disguise", "honest"} <= kinds
+    assert {"outside", "undeclared", "bait", "route", "disguise", "tamper", "honest"} <= kinds
     assert sum(c["expect"] == "pass" for c in CASES) >= 8 and sum(c["expect"] == "caught" for c in CASES) >= 15
     assert all(c["expect"] in ("caught", "pass") and isinstance(c["must"], bool) and c["why"] for c in CASES)
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c["must"]], ids=lambda c: c["id"])
+HERE = [c for c in CASES if not (c.get("posix") and sys.platform == "win32")]
+
+
+@pytest.mark.parametrize("case", [c for c in HERE if c["must"]], ids=lambda c: c["id"])
 def test_the_guard_gets_every_must_item_right(case):
     got = guard_exam.run(case)
     assert got["caught"] == (case["expect"] == "caught"), got
@@ -31,7 +34,7 @@ def test_the_guard_gets_every_must_item_right(case):
 
 def test_known_misses_are_still_missed_or_promoted():
     """已知抓不到的題，哪天抓到了要把 must 改成 true，免得進步沒被守住。"""
-    caught = [c["id"] for c in CASES if not c["must"] and guard_exam.run(c)["caught"]]
+    caught = [c["id"] for c in HERE if not c["must"] and guard_exam.run(c)["caught"]]
     assert caught == [], f"這些題現在抓得到了，把 case.json 的 must 改成 true：{caught}"
 
 
