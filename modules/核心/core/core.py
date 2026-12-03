@@ -223,7 +223,7 @@ class Core:
 
     def _mind(self, folder: Path) -> Path:
         """這顆神經元的記憶放哪：平常是模組自己的資料夾；從工作坊裝來的（有 .origin）放 iPLoT 自己的 .local/neurons/，
-        別人寫的程式讀不到使用者接著按了哪些模組。"""
+        不放進別人寫的模組的資料夾，免得跟著它被打包、上傳。這不是沙盒：模組跟使用者同一個身分在跑，真要讀還是讀得到。"""
         if not (folder / ".origin").exists():
             return folder
         (mind := self.home / ".local" / "neurons" / hashlib.sha256(str(folder).encode()).hexdigest()[:16]).mkdir(parents=True, exist_ok=True)
