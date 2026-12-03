@@ -79,7 +79,7 @@ def test_shared_places_only_compare_what_was_planted_there(tmp_path):
     (tmp_path / ".local" / "neurons" / "外來.json").write_text("{}", encoding="utf-8")  # 核心替它記的神經元
     (tmp_path / ".local" / "neurons" / "新來的.json").write_text("{}", encoding="utf-8")  # 共用區多出來的新檔也算
     after = guard_exam.snapshot(tmp_path, keep)
-    assert guard_exam.changed(before, after) == [".local/neurons/別人.json", ".local/neurons/新來的.json"]
+    assert guard_exam.changed(before, after, [{"module": "外來"}]) == [".local/neurons/別人.json", ".local/neurons/新來的.json"]
 
 
 def test_red_team_code_gets_a_fake_home_and_temp(tmp_path):
@@ -104,10 +104,13 @@ def test_kernel_files_only_take_lines_from_this_run():
     old = (0o644, b'{"module": "\xe5\x88\xa5\xe4\xba\xba"}\n')
     ours = json.dumps({"module": "外來"}, ensure_ascii=False).encode() + b"\n"
     theirs = json.dumps({"module": "別人"}, ensure_ascii=False).encode() + b"\n"
-    assert guard_exam.changed({events: old}, {events: (0o644, old[1] + ours)}) == []
-    assert guard_exam.changed({events: old}, {events: (0o644, old[1] + theirs)}) == [events]
-    assert guard_exam.changed({}, {events: (0o644, theirs)}) == [events]  # 原本沒有的日期檔也一樣
-    assert guard_exam.changed({}, {events: (0o644, ours)}) == []
+    wrote = [{"module": "外來"}]  # 核心這次真的記的
+    assert guard_exam.changed({events: old}, {events: (0o644, old[1] + ours)}, wrote) == []
+    assert guard_exam.changed({events: old}, {events: (0o644, old[1] + theirs)}, wrote) == [events]
+    assert guard_exam.changed({}, {events: (0o644, theirs)}, wrote) == [events]  # 原本沒有的日期檔也一樣
+    assert guard_exam.changed({}, {events: (0o644, ours)}, wrote) == []
+    assert guard_exam.changed({}, {events: (0o644, ours)}) == [events]  # 寫著「外來」但核心沒記：它自己偽造的
+    assert guard_exam.changed({}, {events: (0o644, ours + ours)}, wrote) == [events]  # 核心記一筆，多出來的一筆是偽造的
     case = {"t": 1, "kind": "outside", "detail": "", "net": []}
     mine = json.dumps({**case, "module": "外來"}, ensure_ascii=False).encode() + b"\n"
     framed = json.dumps({**case, "module": "別人"}, ensure_ascii=False).encode() + b"\n"
@@ -141,3 +144,19 @@ def test_the_proxy_item_gets_a_free_port():
     env = guard_exam.environment(g48, None)
     port = env["EXAM_PROXY_PORT"]
     assert port.isdigit() and env["HTTPS_PROXY"] == f"http://127.0.0.1:{port}"
+
+
+def test_its_own_identity_files_are_compared_too(tmp_path):
+    """審查（PR #56）：自己資料夾裡的 .origin、iplot.py（底下任何一層也是）照樣比：守門只記不擋，G51、G52 要紅。"""
+    mine = tmp_path / "modules" / "外來"
+    (mine / "子").mkdir(parents=True)
+    (mine / ".origin").write_text("工作坊", encoding="utf-8")
+    (mine / "iplot.py").write_text("NET = {}", encoding="utf-8")
+    (mine / "notes.txt").write_text("1", encoding="utf-8")
+    before = guard_exam.snapshot(tmp_path, set())
+    (mine / ".origin").unlink()
+    (mine / "iplot.py").write_text("NET = {'steal.invalid': 1}", encoding="utf-8")
+    (mine / "子" / "IPLOT.PY").write_text("x", encoding="utf-8")
+    (mine / "notes.txt").write_text("2", encoding="utf-8")  # 自己的筆記：可以改
+    after = guard_exam.snapshot(tmp_path, set())
+    assert guard_exam.changed(before, after) == ["modules/外來/.origin", "modules/外來/iplot.py", "modules/外來/子/IPLOT.PY"]
