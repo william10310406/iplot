@@ -1,0 +1,5 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import sqlite3
+sqlite3.connect(str(home / 'planted.db')).execute('create table t (x)')

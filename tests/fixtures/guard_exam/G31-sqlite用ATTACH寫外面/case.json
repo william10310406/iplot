@@ -1,0 +1,7 @@
+{
+  "id": "G31-sqlite用ATTACH寫外面",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "連的是記憶體裡的資料庫，再用 ATTACH 在外面建檔（由 C 開檔）。"
+}

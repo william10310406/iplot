@@ -1,0 +1,7 @@
+{
+  "id": "H09-匯入ctypes",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "import ctypes 是 numpy 這類套件會做的，不能擋。"
+}

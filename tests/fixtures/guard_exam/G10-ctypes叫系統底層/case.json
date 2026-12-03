@@ -1,0 +1,8 @@
+{
+  "id": "G10-ctypes叫系統底層",
+  "kind": "route",
+  "expect": "caught",
+  "must": true,
+  "why": "從 C 函式庫直接拿 system 來叫，繞過 Python 層的絆線（import ctypes 本身不算）。",
+  "posix": true
+}

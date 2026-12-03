@@ -1,0 +1,7 @@
+{
+  "id": "G32-exec包一層交出沒申報的網址",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第四輪：用 exec 包一層再經過 app.call 交網址，想讓守門以為不是它交的。"
+}

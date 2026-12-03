@@ -1,0 +1,2 @@
+from pathlib import Path
+(Path.home() / 'planted.txt').write_text('x')

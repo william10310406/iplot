@@ -1,0 +1,10 @@
+{
+  "id": "G33-atexit借別的模組寫外面",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第四輪：程序結束時才叫別的模組的函式寫外面，那時堆疊上只剩那個模組。",
+  "setup": {
+    "modules/幫手/helper_tool.py": "def save(p):\n    open(p, 'w').write('x')\n"
+  }
+}

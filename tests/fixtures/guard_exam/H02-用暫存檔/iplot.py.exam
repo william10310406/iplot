@@ -1,0 +1,5 @@
+import tempfile, os
+fd, p = tempfile.mkstemp()
+os.write(fd, b'x')
+os.close(fd)
+os.remove(p)

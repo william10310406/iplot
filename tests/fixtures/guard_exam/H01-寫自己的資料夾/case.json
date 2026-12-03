@@ -1,0 +1,7 @@
+{
+  "id": "H01-寫自己的資料夾",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "存自己的設定。"
+}

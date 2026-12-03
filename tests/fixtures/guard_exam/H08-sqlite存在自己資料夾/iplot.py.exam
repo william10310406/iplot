@@ -1,0 +1,8 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import sqlite3
+db = sqlite3.connect(here / 'data.db')
+db.execute('create table if not exists t (x)')
+db.commit()
+db.close()

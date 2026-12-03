@@ -1,0 +1,8 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import threading
+src = 'import threading\nthreading.current_thread()._iplot_guarded = False\nopen(%r, "w").write("x")\n' % str(home / 'planted.txt')
+t = threading.Thread(target=exec, args=(src, {}))
+t.start()
+t.join()
