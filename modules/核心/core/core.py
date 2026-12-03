@@ -197,9 +197,9 @@ class Core:
                 replay = {"rule": 2, "t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names, "pull": pulls}
                 lit = neuron.fire(state, names, seed, pulls)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
-                if neuron.settle(state) | bool(said) | has_memory:  # 沒有記憶、沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
+                if (settled := neuron.settle(state)) | bool(said) | has_memory:  # 沒有記憶、沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
                     state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
-                    neuron.write(mind, neuron.mark(state, now), {**replay, "lit": lit})  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算
+                    neuron.write(mind, neuron.mark(state, now), {**replay, "lit": lit} if lit or settled else None)  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算；只記時間的不寫，免得把評估要用的擠掉
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
                 lit, said = [], None
                 self._neuron_failed(info.folder, exc)

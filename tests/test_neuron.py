@@ -602,6 +602,15 @@ def test_an_empty_memory_is_not_a_memory(two):
     assert "seen" not in memory_of(two, "甲")
 
 
+def test_a_press_that_only_marks_the_time_leaves_no_replay_line(two):
+    """只記時間（還沒有想法、沒有要結算的）不寫重播紀錄：不然常用的模組很快把評估要用的紀錄輪掉（審查 PR #54）。"""
+    seed(two / "modules" / "甲", {"out": {"乙": 1}, "seen": 1.0})
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "甲")
+    assert sum(memory_of(two, "甲")["hours"]) == 2 and not (two / "modules" / "甲" / ".local" / "neuron.jsonl").exists()
+
+
 def test_a_seen_stuck_in_the_future_does_not_freeze_the_tendency():
     now = at_hour(9, 5)
     state = neuron.mark({"seen": now + 365 * DAY}, now)  # 時鐘曾經被調到未來

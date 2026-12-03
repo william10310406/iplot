@@ -266,27 +266,43 @@ def test_kernel_has_no_role_names_except_registered():
 
 
 def _neuron_users(src: str, name: str) -> set:
-    """一個核心檔裡用到 neuron 規則的函式：先找出 import 進來指到 neuron 的名字（含 as 別名、from .neuron import x），再看哪些函式用到它們。"""
+    """一個核心檔裡用到 neuron 規則的函式：先找出指到 neuron 的名字（import、as 別名、from .neuron import x、
+    模組頂層 `x = neuron` 這種再取一個名字），再看哪些函式（含巢狀類別的方法）用到它們。"""
     tree = ast.parse(src)
-    names = set()
+    modules, functions = set(), set()  # 指到 neuron 這個模組的名字；從 neuron 拿出來的函式名字
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "neuron":
-            names |= {a.asname or a.name for a in node.names}
+            functions |= {a.asname or a.name for a in node.names}
         elif isinstance(node, (ast.ImportFrom, ast.Import)):
-            names |= {a.asname or a.name.split(".")[0] for a in node.names if a.name.split(".")[-1] == "neuron"}
+            modules |= {a.asname or a.name.split(".")[0] for a in node.names if a.name.split(".")[-1] == "neuron"}
+    for node in tree.body:  # 模組頂層再取的別名：_rules = neuron、_fire = neuron.fire
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) and node.value else []
+        value = getattr(node, "value", None)
+        if isinstance(value, ast.Name) and value.id in modules | functions:
+            modules |= {t.id for t in targets if isinstance(t, ast.Name)} if value.id in modules else set()
+            functions |= {t.id for t in targets if isinstance(t, ast.Name)} if value.id in functions else set()
+        elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name) and value.value.id in modules:
+            functions |= {t.id for t in targets if isinstance(t, ast.Name)}
     found = set()
-    scopes = [(c.name + ".", c.body) for c in tree.body if isinstance(c, ast.ClassDef)] + [("", tree.body)]
-    for prefix, body in scopes:
-        for fn in (n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-            used = {x.id for x in ast.walk(fn) if isinstance(x, ast.Name)} | {x.attr for x in ast.walk(fn) if isinstance(x, ast.Attribute)}
-            if used & names:
-                found.add(f"{name} {prefix}{fn.name}")
+
+    def visit(body: list, prefix: str) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                visit(node.body, prefix + node.name + ".")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                parts = list(ast.walk(node))
+                if any(isinstance(x, ast.Name) and x.id in modules | functions for x in parts):
+                    found.add(f"{name} {prefix}{node.name}")
+
+    visit(tree.body, "")
     return found
 
 
 def test_neuron_scope_check_sees_aliases():
     src = "from . import neuron as nr\nfrom .neuron import pull\nclass C:\n    def a(self):\n        nr.fire()\n    def b(self):\n        pull()\n    def c(self):\n        pass\n"
     assert _neuron_users(src, "x.py") == {"x.py C.a", "x.py C.b"}
+    src = "from . import neuron\n_rules = neuron\n_f = neuron.fire\nclass C:\n    class D:\n        def a(self):\n            _rules.fire()\n    def b(self):\n        _f()\n    def c(self):\n        self.pull()\n"
+    assert _neuron_users(src, "x.py") == {"x.py C.D.a", "x.py C.b"}  # 頂層別名、巢狀類別都看得到；別的東西的 .pull 不算
 
 
 def test_neuron_rules_only_reach_the_kernel_through_the_registered_functions():
