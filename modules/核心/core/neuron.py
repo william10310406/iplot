@@ -17,18 +17,30 @@ FRESH = timedelta(minutes=30)  # 上一次按下比這更早，就不算「接�
 
 
 def read(folder: Path) -> dict:
-    """這一顆的記憶；沒有或讀不懂就是剛出生（空的）。"""
+    """這一顆的記憶；沒有或讀不懂就是剛出生（空的）。值不對的那一項丟掉（.local 是模組自己能寫的，不能讓一個怪值卡住按下）。"""
     try:
         data = json.loads(Path(folder, ".local", "neuron.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    return clean(data) if isinstance(data, dict) else {}
+
+
+def clean(data: dict) -> dict:
+    """out 只留文字名字與正整數次數；eps 是 0 到 1 的數字；said 要像自己寫出去的樣子。其他的鍵照留。"""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    out, eps, said = data.get("out"), data.get("eps"), data.get("said")
+    data["out"] = {k: v for k, v in out.items() if isinstance(k, str) and type(v) is int and v > 0} if isinstance(out, dict) else {}
+    if not (num(eps) and 0 <= eps <= 1):
+        data.pop("eps", None)
+    if said is not None and not (isinstance(said, dict) and isinstance(said.get("to"), str) and isinstance(said.get("dice"), bool)):
+        data.pop("said")
+    return data
 
 
 def write(folder: Path, data: dict, fired: dict | None = None) -> None:
     """先寫暫存檔再換上去，中途被打斷也不會留下半份；fired 另外接在 neuron.jsonl 後面。寫不了丟 OSError。"""
     local = Path(folder, ".local")
-    local.mkdir(parents=True, exist_ok=True)
+    local.mkdir(exist_ok=True)  # 不帶 parents：模組資料夾已經不在（剛被移走、改名）就丟錯，不把它建回來
     part = local / f"neuron.json.{os.getpid()}.part"
     part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     os.replace(part, local / "neuron.json")

@@ -176,3 +176,34 @@ def test_a_press_that_fails_does_not_count(home):
     press(core, "甲")
     press(core, "壞")
     assert core.last[0].name == "甲" and not (home / "modules" / "甲" / ".local").exists()
+
+
+def test_a_module_removed_right_after_its_press_is_not_brought_back(two):
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    for p in sorted((two / "modules" / "甲").rglob("*"), reverse=True):
+        p.unlink() if p.is_file() else p.rmdir()
+    (two / "modules" / "甲").rmdir()
+    assert press(core, "乙").ok
+    assert not (two / "modules" / "甲").exists()
+
+
+@pytest.mark.parametrize("bad", [{"out": {"乙": "x"}}, {"out": {"乙": -9, "丙": 9}}, {"eps": None, "out": {"乙": 9}},
+                                 {"eps": "很多"}, {"said": "乙"}, {"said": {"to": 3, "dice": "yes"}}, {"out": {"乙": 1e400}}])
+def test_a_memory_with_odd_values_does_not_break_the_press(two, bad):
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps(bad), encoding="utf-8")
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    assert press(core, "甲").ok and press(core, "乙").ok
+    state = neuron.read(two / "modules" / "甲")
+    assert all(isinstance(v, int) and v >= 0 for v in state.get("out", {}).values())
+
+
+def test_a_module_that_is_gone_is_never_suggested(two):
+    view = SignalView()
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"舊的": 50, "乙": 5}, "eps": 0.0}), encoding="utf-8")
+    press(Core(two, DEFAULT_CONFIG, view), "甲")
+    assert [x["name"] for x in view.signals[-1][1]] == ["乙"]
+    assert "舊的" not in view.logs[-1]
+    assert memory_of(two, "甲")["out"]["舊的"] == 50  # 只是不提，記憶不丟（暫時沒掃到的根目錄回來還在）

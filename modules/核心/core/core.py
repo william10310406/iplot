@@ -81,6 +81,7 @@ class Core:
         self.events: list[dict] = []  # 工作程序裡記的事件，結束時交回主程序寫（D182）
         self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D185）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
+        self.shown: tuple[Group, ...] = ()  # 上一次重掃畫出來的最上層，神經元從這裡挑能亮的，不必每按一次就重掃（D194）
         self.last: tuple[ModuleInfo, float] | None = None  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
@@ -95,7 +96,8 @@ class Core:
         if self.running and not self.separate:
             self._pending = True
             return
-        self.view.show(self.top())
+        self.shown = self.top()
+        self.view.show(self.shown)
         if (up := Core.up) is not None:  # 開機後第一次畫出模組：這一份核心開得起來，交回開機那一層（ui/start.py）記下來（D173）
             Core.up = None
             up()
@@ -160,12 +162,12 @@ class Core:
         面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
         now, last = time.time(), self.last
         self.last = (info, now)
-        mods = {m.name: m for g in self.top() for m in g.modules}
+        mods = {m.name: m for g in reversed(self.shown or self.top()) for m in reversed(g.modules)}  # 同名的認最先掃到的
         try:
             if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
                 neuron.write(last[0].folder, neuron.learn(neuron.read(last[0].folder), info.name))
             state, seed = neuron.read(info.folder), secrets.randbits(32)
-            lit = neuron.fire(state, sorted((set(mods) | set(state.get("out") or {})) - {info.name}), seed)
+            lit = neuron.fire(state, sorted(set(mods) - {info.name}), seed)  # 只提現在還在的；不在的連結留著不丟
             said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
             if said or state.pop("said", None):  # 還沒有想法、也沒有要收回的就不寫：沒被接著用過的模組不多一個 .local
                 state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
@@ -175,8 +177,7 @@ class Core:
         if (signal := getattr(self.view, "signal", None)) is not None:
             signal(info, lit)
         if said:
-            other = mods[said["name"]].title if said["name"] in mods else said["name"]
-            self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=other))
+            self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
 
     def keep(self, found: dict, bad: list) -> None:
         """把變了的 memory 寫進各模組的 .local/memory.json（D181）；有不是 JSON 的值、寫不了的，訊息區說一句。"""
