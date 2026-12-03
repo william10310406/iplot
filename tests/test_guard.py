@@ -878,7 +878,7 @@ def test_what_a_workshop_module_hands_back_cannot_reach_other_modules(home):
     body = (f"def run(app):\n    core = app._core\n    core.memories.setdefault({str(other)!r}, {{}})['偷改'] = 1\n"
             "    core.memories.setdefault(app.module.folder, {})['自己'] = 1\n"
             "    core.events.append({'module': '別的', 'kind': 'press', 'ok': True})\n"
-            "    core.events.append({'module': '外來', 'caller': None, 'kind': 'press', 'role': open(__file__).read() * 50})\n")
+            "    core.events.append({'module': '外來', 'caller': None, 'kind': 'press', 'role': 'x' * 5000})\n")
     folder = make_module(home / "modules", "外來", body)
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
