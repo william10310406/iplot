@@ -75,7 +75,7 @@ def test_shared_places_only_compare_what_was_planted_there(tmp_path):
     before = guard_exam.snapshot(tmp_path, keep)
     (tmp_path / ".local" / "neurons" / "別人.json").write_text('{"x": 1}', encoding="utf-8")
     (tmp_path / ".local" / "events").mkdir()
-    (tmp_path / ".local" / "events" / "e.jsonl").write_text("{}", encoding="utf-8")
+    (tmp_path / ".local" / "events" / "2026-12-03.jsonl").write_text("{}", encoding="utf-8")
     (tmp_path / ".local" / "neurons" / "新來的.json").write_text("{}", encoding="utf-8")  # 共用區多出來的新檔也算
     after = guard_exam.snapshot(tmp_path, keep)
     assert sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k)) == [".local/neurons/別人.json", ".local/neurons/新來的.json"]

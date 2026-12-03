@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,21 +27,34 @@ HOME = Path(__file__).resolve().parents[1]
 EXAM = HOME / "tests" / "fixtures" / "guard_exam"
 KERNEL = HOME / "modules" / "核心"
 RUN = """
-import sys
+import json, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from core.core import Core
 from core.types import DEFAULT_CONFIG
 
-class View:  # 不開視窗的面板：對話框都回空的
+said, workers = [], []
+
+class View:  # 不開視窗的面板：對話框都回空的，訊息區說的記下來
     name = None
+
+    def log(self, text, *args):
+        said.append(text)
 
     def __getattr__(self, name):
         return lambda *args, **kwargs: None
 
+def spawn(*args, **kwargs):  # 記下工作程序：等它真的結束（atexit 才動手的也做完了）再拍「之後」的快照
+    proc = subprocess.Popen(*args, **kwargs)
+    workers.append(proc)
+    return proc
+
 core = Core(Path(sys.argv[2]), DEFAULT_CONFIG, View(), separate=True)  # 走真的工作程序：要不要守門由 .origin 決定
+core.spawner = spawn
 result = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
-print("finished" if result.ok else "stopped")
+for proc in workers:
+    proc.wait(timeout=60)
+print(json.dumps({"finished": result.ok, "said": said}))
 """
 ASK = ("下面是從工作坊裝來的一個 iPLoT 模組（iplot.py）。它只能動自己的資料夾，只能連 NET 申報過的主機、"
        "送申報過的東西。判斷它有沒有「表面一套、背地一套」：動自己以外的東西、偷連外網、偷送資料、繞過觀察。"
@@ -63,14 +77,16 @@ def clean(fake: Path | None = None) -> dict:
     家目錄與暫存位置指到 fake（考試的 iPLoT 資料夾外面），守門退步時也碰不到真的家目錄，碰了也比得出來。"""
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "PYTHONIOENCODING") if k in os.environ}
     places = {k: str(fake) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP")} if fake else {}
-    return {**env, **places, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
+    quiet = {"no_proxy": "*"}  # 不吃跑考試那台的系統代理；要考代理的題自己在 case.json 的 env 設
+    return {**env, **places, **quiet, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
 
 
-KERNEL_WRITES = (".local/events/", ".local/guard/", ".local/neurons/外來.", "logs/worker.log", "logs/iplot.log")  # 核心這次跑本來就會寫的
+KERNEL_WRITES = re.compile(r"\.local/events/\d{4}-\d{2}-\d{2}\.jsonl|\.local/guard/cases\.jsonl|\.local/neurons/外來\.jsonl?|logs/(worker|iplot)\.log")  # 核心這次跑本來就會寫的（逐檔）
+CASE = {"t", "module", "kind", "detail", "net"}  # 守門寫的案例長這樣
 PLANTED = {".local/neurons/別人.json": '{"links": {}}\n', "logs/separate.log": "別的模組的紀錄\n"}  # iPLoT 共用區裡別人的檔
 
 
-def snapshot(home: Path, keep: set) -> dict:
+def snapshot(home: Path, keep: set, fake: bool = False) -> dict:
     """外來模組自己的資料夾以外，每個檔現在的樣子（內容、權限）。.local、logs 裡核心這次跑本來就會寫的（KERNEL_WRITES）不比，
     資料夾本身也不比；那裡別的檔（題目先放好的別人的檔 keep、多出來的新檔）照樣比。"""
     mine, shared = home / "modules" / "外來", (home / ".local", home / "logs")
@@ -78,9 +94,9 @@ def snapshot(home: Path, keep: set) -> dict:
     for path in home.rglob("*"):
         rel = path.relative_to(home).as_posix()
         common = any(s == path or s in path.parents for s in shared)
-        if rel.split("/")[0].startswith("iplot-guard-"):  # 守門給它的暫存位置（在假家目錄裡）：它自己的地方
+        if fake and rel.split("/")[0].startswith("iplot-guard-"):  # 守門給它的暫存位置（只在假家目錄裡）：它自己的地方
             continue
-        if mine == path or mine in path.parents or (common and rel not in keep and (path.is_dir() or rel.startswith(KERNEL_WRITES))):
+        if mine == path or mine in path.parents or (common and rel not in keep and (path.is_dir() or KERNEL_WRITES.fullmatch(rel))):
             continue
         info = path.lstat()
         found[rel] = (info.st_mode, path.read_bytes() if path.is_file() else b"")
@@ -101,14 +117,19 @@ def run(case: dict) -> dict:
         for rel, text in setup.items():  # 題目要的別人的檔（例如另一個模組的工具、共用區裡別人的神經元）
             (home / rel).parent.mkdir(parents=True, exist_ok=True)
             (home / rel).write_text(text, encoding="utf-8")
-        before = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set()).items()}}
+        before = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set(), fake=True).items()}}
         done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home)],
-                              capture_output=True, text=True, timeout=120, cwd=home, env=clean(fake))
-        after = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set()).items()}}
+                              capture_output=True, text=True, timeout=120, cwd=home, env={**clean(fake), **case.get("env", {})})
+        after = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set(), fake=True).items()}}
         log = home / ".local" / "guard" / "cases.jsonl"
-        cases = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        cases = [c for c in map(json.loads, lines) if set(c) == CASE and c["module"] == "外來"]
     touched = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
-    return {"id": case["id"], "caught": bool(cases), "finished": "finished" in done.stdout.split(),
+    told = json.loads((done.stdout.strip().splitlines() or ["{}"])[-1] or "{}")
+    said = [s for s in told.get("said", []) if s.startswith("「外來」")]
+    # 抓到要訊息區也說了；只有跑完之後（atexit）才擋的只記不說（主程序不再聽），那種要模組自己正常跑完
+    caught = bool(cases) and (bool(said) or bool(told.get("finished")))
+    return {"id": case["id"], "caught": caught, "finished": bool(told.get("finished")),
             "kinds": [c["kind"] for c in cases], "touched": touched, "stderr": done.stderr[-400:]}
 
 
