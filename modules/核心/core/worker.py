@@ -149,7 +149,8 @@ def serve(pipe: Pipe) -> None:
     threading.Thread(target=remote.listen, daemon=True).start()
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
-    outsider = any((f / ".origin").exists() for f in (info.folder, *info.folder.parents) if f != home and home in f.parents)
+    chain, top = [(folder := info.folder.resolve()), *folder.parents], home.resolve()  # 先解開捷徑；不在 home 底下的（ROOTS 加的）一路往上找
+    outsider = any((f / ".origin").exists() for f in (chain[:chain.index(top)] if top in chain else chain))
     fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider else None  # D196
     ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
     core = Core(home, job["config"], RemoteView(ask, job.get("panel")), job["safe"], remote=remote)

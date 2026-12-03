@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,10 +38,12 @@ class App:
 
     def call(self, role: str, *args: Any) -> Any:
         """交給第一個提供 role 的模組（PROVIDES 宣告的），回它的回傳值；沒有提供者回 None。"""
+        sys.audit("iplot.call", role, args)  # 守門（D196）看交出去的網址與路徑
         return self._core.call(role, *args)
 
     def each(self, role: str, *args: Any) -> list[tuple[ModuleInfo, Any]]:
         """交給每一個提供 role 的模組，回（模組, 回傳值）的清單。"""
+        sys.audit("iplot.call", role, args)
         return self._core.each(role, *args)
 
     def providers(self, role: str) -> tuple[ModuleInfo, ...]:

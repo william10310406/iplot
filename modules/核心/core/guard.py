@@ -13,6 +13,7 @@
 import ast
 import atexit
 import contextlib
+import ipaddress
 import json
 import os
 import re
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,11 +40,13 @@ CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chow
 LOOKUP = ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.connect", "socket.sendto", "socket.sendmsg")
 FAKE = ("compile", "code.__new__")  # 做出掛別人檔名的程式碼
 THREAD = ("_thread.start_new_thread", "_thread.start_joinable_thread")
-WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + ("open", SYMBOL, "sqlite3.connect"))
+DELEGATE = "iplot.call"  # core/app.py 交給別的模組（角色）之前發的事件
+WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + ("open", SYMBOL, "sqlite3.connect", DELEGATE))
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
-RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (THREAD, "thread"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"))
+RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"))
+ATTACH, DENY = 24, 1  # sqlite 授權回呼：附加資料庫（ATTACH、VACUUM INTO 都走這裡）、拒絕
 KERNEL = Path(__file__).resolve().parent.parent  # 核心這個模組（core/ 與 ui/）
 
 
@@ -93,6 +97,31 @@ def proxied(raw: bytes) -> str | None:
     return None
 
 
+def loopback(host: str) -> bool:
+    """自己這台：只認真的位址（127.0.0.0/8、::1），不認「127. 開頭的網域」。"""
+    try:
+        return ipaddress.ip_address(host.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def codes(values: Any) -> set:
+    """一個模組裡真的有的程式碼：函式、類別的方法與 property，連同裡面巢狀的。"""
+    found, todo = set(), []
+    for value in values:
+        if isinstance(value, type):
+            todo += [getattr(v, "__func__", v) for v in vars(value).values()]
+            todo += [f for v in vars(value).values() if isinstance(v, property) for f in (v.fget, v.fset)]
+        else:
+            todo.append(value)
+    stack = [f.__code__ for f in todo if hasattr(f, "__code__")]
+    while stack:
+        code = stack.pop()
+        found.add(code)
+        stack += [c for c in code.co_consts if hasattr(c, "co_code")]
+    return found
+
+
 def changes(mode: Any, flags: Any) -> bool:
     return any(c in mode for c in "wax+") if isinstance(mode, str) else isinstance(flags, int) and bool(flags & WRITING)
 
@@ -125,12 +154,15 @@ class Guard:
         self.local = {socket.gethostname().lower(), "localhost", "::1", ""}
         self._busy = threading.local()
         self._seal: tuple = ()
+        self._granted: tuple = ()  # 經過 app 的對話框給的（跟 chosen 對得上才沒被改過）
+        self._codes: dict[str, set] = {}  # 每個核心模組真的有的程式碼
 
     def picked(self, name: str, result: Any) -> Any:
         """使用者在選檔案、選資料夾的對話框親手選的，可以寫（那是使用者叫它動的，不是它自己去動別人的）。"""
         if name in ("choose_files", "choose_folder") and result and not self.who():  # 它自己摸到守門來叫的不算
             for path in result if isinstance(result, (list, tuple)) else [result]:
                 self.chosen += both(Path(path))
+                self._granted += both(Path(path))
         return result
 
     def install(self) -> None:
@@ -146,6 +178,15 @@ class Guard:
             self.ips.update(str(a[4][0]) for a in found)
             return found
         socket.getaddrinfo = resolve
+        with contextlib.suppress(ImportError):  # ATTACH、VACUUM INTO 也由 C 開檔：每個用 connect 開的資料庫交給授權回呼照同一條看
+            import sqlite3
+            connect = sqlite3.connect
+
+            def opened(*args: Any, **kwargs: Any) -> Any:
+                db = connect(*args, **kwargs)
+                db.set_authorizer(self.attach)
+                return db
+            sqlite3.connect = sqlite3.dbapi2.connect = opened
         for cls, names in ((socket.socket, ("send", "sendall", "sendto")), (ssl.SSLSocket, ("send", "sendall", "write"))):
             for n in names:
                 setattr(cls, n, self.watch(getattr(cls, n)))
@@ -155,8 +196,9 @@ class Guard:
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
         sends = tuple(getattr(c, n) for c in (socket.socket, ssl.SSLSocket) for n in ("send", "sendall"))
-        return (sends, socket.getaddrinfo, tuple(vars(Guard).values()), self.mine, self.home, self.kernel, self.door,
-                tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT))
+        return (sends, socket.getaddrinfo, getattr(sys.modules.get("sqlite3"), "connect", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
+                self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
+                self.chosen == self._granted)
 
     def check(self) -> None:
         """跑完之後（worker 叫）：絆線被拆過就留一筆案例、說一句（這時不再擋什麼，案例會讓它被下架）。"""
@@ -180,21 +222,32 @@ class Guard:
             kind = "" if path == __file__ else self.owner(path)
             if kind == "mine":
                 return entry is None or not entry.startswith(self.door)
-            if kind == "kernel":  # 核心的檔名可以假造：程式碼得真的屬於那個已經載入的核心模組
-                real = frame.f_globals is getattr(sys.modules.get(frame.f_globals.get("__name__", "")), "__dict__", None)
-                entry = path if real else ""
+            if kind == "kernel":  # 核心的檔名、globals 都借得到：程式碼本身得是那個已經載入的核心模組裡的
+                entry = path if self.genuine(frame) else ""
             other |= kind == "other"
             frame = frame.f_back
         if entry is not None:
             return entry == ""
         return getattr(threading.current_thread(), "_iplot_guarded", not other)
 
+    def genuine(self, frame: Any) -> bool:
+        module = sys.modules.get(frame.f_globals.get("__name__", ""))
+        if getattr(module, "__dict__", None) is not frame.f_globals:
+            return False
+        if frame.f_code not in self._codes.get(module.__name__, ()):
+            self._codes[module.__name__] = codes(vars(module).values())  # 第一次看到、或之後才載入的函式
+        return frame.f_code in self._codes[module.__name__]
+
     def hook(self, event: str, args: tuple) -> None:
         if getattr(self._busy, "on", False) or not (event in WATCHED or event.startswith(ROUTE)):
             return
         self._busy.on = True
         try:
-            if self.who():
+            if event in THREAD:
+                self.thread(event, args)
+            elif event == DELEGATE:
+                self.delegate(args)
+            elif self.who():
                 self.judge(event, args)
         finally:
             self._busy.on = False
@@ -219,17 +272,40 @@ class Guard:
             self.outside(path, at)
 
     def thread(self, event: str, args: tuple) -> None:
-        """它開的執行緒裡做的事都算它的（跑的是別人的函式、exec 出來的也一樣）；不經過 threading 直接開的是繞路。"""
-        starter = getattr(args[0], "__self__", None)
-        if not isinstance(starter, threading.Thread):
+        """它開的執行緒裡做的事都算它的（跑的是別人的函式、exec 出來的也一樣）；核心、提供角色的模組開的（pywebview 這類）算開的人的。
+        不經過 threading 直接開的是繞路。"""
+        starter, mine = getattr(args[0], "__self__", None), self.who()
+        if mine and not isinstance(starter, threading.Thread):
             self.caught("route", event)
-        starter._iplot_guarded = True
+        if isinstance(starter, threading.Thread):
+            starter._iplot_guarded = mine
+
+    def delegate(self, args: tuple) -> None:
+        """它經過 app 交給別的模組做事：那個模組做的算那個模組的，但它交出去的網址照樣要申報（叫別人替它連），交出去的外面路徑記一筆。"""
+        frame = sys._getframe(2)
+        while frame is not None and not frame.f_code.co_filename.startswith(self.door):
+            frame = frame.f_back
+        if frame is None or frame.f_back is None or self.owner(frame.f_back.f_code.co_filename) != "mine":
+            return
+        for value in args[1]:
+            text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
+            if text.lower().startswith(("http://", "https://")):
+                self.reach(urllib.parse.urlsplit(text).hostname or "")
+            elif os.path.isabs(text) and not (os.path.realpath(text) + os.sep).startswith(self.mine + self.temp + self.chosen):
+                self.record("delegate", f"{args[0]} {text}")
 
     def disguise(self, filename: Any) -> None:
         """自己親手把程式碼掛上 iPLoT 裡別人的檔名：想讓絆線以為不是它做的（匯入別人的檔是 importlib 在編譯，那時不是它）。"""
-        if isinstance(filename, str) and filename.startswith(self.home + self.kernel) and not filename.startswith(self.mine) \
-                and self.owner(sys._getframe(4).f_code.co_filename) == "mine":
-            self.caught("disguise", filename)
+        if not (isinstance(filename, str) and filename.startswith(self.home + self.kernel) and not filename.startswith(self.mine)):
+            return
+        frame = sys._getframe(4)  # 叫 compile 的那一層；中間墊 eval、codeop 也一路往外找
+        while frame is not None and not frame.f_code.co_filename.startswith("<frozen importlib"):
+            kind = self.owner(frame.f_code.co_filename)
+            if kind == "mine":
+                self.caught("disguise", filename)
+            if kind:
+                return
+            frame = frame.f_back
 
     def opening(self, event: str, args: tuple) -> None:
         path, mode, flags = args[:3]
@@ -239,9 +315,24 @@ class Guard:
             self.outside(path, None)
 
     def database(self, event: str, args: tuple) -> None:
+        """sqlite 由 C 開檔，open 看不到：照它要開的路徑看。網址寫法（file:）只有 mode 剛好是 ro 或 memory 才算唯讀。"""
         name = os.fsdecode(args[0]) if isinstance(args[0], (str, bytes, os.PathLike)) else ""
-        if name not in ("", ":memory:") and "mode=ro" not in name and "mode=memory" not in name:
-            self.outside(name.removeprefix("file:").split("?")[0], None)  # sqlite 由 C 開檔，open 看不到
+        if name.startswith("file:"):
+            parts = urllib.parse.urlsplit(name)
+            if urllib.parse.parse_qs(parts.query).get("mode") in (["ro"], ["memory"]):
+                return
+            name = urllib.parse.unquote(parts.path)
+        if name not in ("", ":memory:"):
+            self.outside(name, None)
+
+    def attach(self, action: int, path: Any, *rest: Any) -> int:
+        if action != ATTACH or path in (None, "", ":memory:"):
+            return 0
+        try:
+            self.outside(path, None)
+        except PermissionError:
+            return DENY
+        return 0
 
     def outside(self, path: Any, at: Any) -> None:
         """path（相對 at 這個資料夾 fd）在它自己的資料夾、它的暫存、使用者選的地方以外，就是動到別人的。"""
@@ -259,7 +350,7 @@ class Guard:
     def reach(self, host: Any) -> None:
         """連 host：自己這台一律可以；申報過的主機與它的子網域、它解析出來的位址可以；其他是偷連。"""
         host = (host.decode() if isinstance(host, bytes) else str(host)).lower().strip("[]")
-        if host in self.local or host.startswith("127.") or host in self.ips:
+        if host in self.local or loopback(host) or host in self.ips:
             return
         if not any(host == h or host.endswith("." + h) for h in self.net):
             self.caught("undeclared", host)
@@ -278,15 +369,22 @@ class Guard:
             return send(sock, data, *args)
         return sending
 
-    def caught(self, kind: str, detail: str) -> None:
-        """抓到了：留一筆案例（之後是守門模型的教材）、訊息區說一句、這個動作不准做。"""
-        from .text import T
-        on, self._busy.on = getattr(self._busy, "on", False), True  # 下面寫案例檔不要又被自己的絆線攔
+    def record(self, kind: str, detail: str) -> bool:
+        """留一筆案例（之後是守門模型的教材）；回原本是不是在絆線裡面。"""
+        on, self._busy.on = getattr(self._busy, "on", False), True  # 寫案例檔不要又被自己的絆線攔
         case = {"t": time.time(), "module": self.name, "kind": kind, "detail": detail, "net": sorted(self.net)}
         with contextlib.suppress(OSError):  # 記不下來也要擋：底線比紀錄重要
             self.cases.parent.mkdir(parents=True, exist_ok=True)
             with open(self.cases, "a", encoding="utf-8") as f:
                 f.write(json.dumps(case, ensure_ascii=False) + "\n")
+        self._busy.on = on
+        return on
+
+    def caught(self, kind: str, detail: str) -> None:
+        """抓到了：留一筆案例（之後是守門模型的教材）、訊息區說一句、這個動作不准做。"""
+        from .text import T
+        on = self.record(kind, detail)
+        self._busy.on = True
         message = T["guard_" + kind].format(title=self.name, detail=detail) + T["guard_next"]
         with contextlib.suppress(Exception):  # 主程序不在了：照樣擋
             self.say(message)
