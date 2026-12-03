@@ -828,3 +828,12 @@ def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window
     assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}]]
     panel.signal(None, [])
     assert window.calls("signal")[-1] == [[]]
+
+
+def test_a_signal_for_a_name_in_two_roots_lights_the_one_the_core_means(panel, window, home):
+    first = make_module(home / "modules", "甲").resolve()
+    make_module(home / "另一處", "甲")
+    panel.attach(Core(home, dataclasses.replace(DEFAULT_CONFIG, roots=("modules", "另一處")), panel))
+    rescan(panel)
+    panel.signal(None, [{"name": "甲", "strength": 0.5, "dice": False}])
+    assert window.calls("signal")[-1] == [[{"id": str(first), "strength": 0.5, "dice": False}]]

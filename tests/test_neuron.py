@@ -242,3 +242,50 @@ def test_the_replay_log_is_rotated_before_it_grows_without_end(tmp_path, monkeyp
     names = sorted(p.name for p in (tmp_path / ".local").iterdir())
     assert names == ["neuron.json", "neuron.jsonl", "neuron.jsonl.1"]
     assert (tmp_path / ".local" / "neuron.jsonl").stat().st_size <= 100
+
+
+def test_a_module_that_another_module_runs_is_not_a_press(two):
+    make_module(two / "modules", "叫", "def run(app):\n    app.run('乙')\n")
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "叫")
+    core.start(next(m for g in core.top() for m in g.modules if m.name == "丙"))
+    import time
+    time.sleep(0.5)
+    assert memory_of(two, "甲")["out"] == {"叫": 1} and core.last[0].name == "叫"
+    assert not (two / "modules" / "叫" / ".local").exists()
+
+
+def test_two_presses_ending_together_do_not_lose_a_link(two, monkeypatch):
+    import threading
+    import time
+    real = neuron.write
+
+    def slow(folder, data, fired=None):
+        time.sleep(0.2)
+        real(folder, data, fired)
+
+    monkeypatch.setattr(neuron, "write", slow)
+    (two / "modules" / "乙" / ".local").mkdir()
+    (two / "modules" / "乙" / ".local" / "neuron.json").write_text(json.dumps({"out": {"甲": 5}, "eps": 0.0}), encoding="utf-8")
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    mods = {m.name: m for g in core.top() for m in g.modules}
+    core.last = (mods["甲"], time.time())
+    first = threading.Thread(target=core.fire, args=(mods["乙"],))
+    first.start()
+    time.sleep(0.05)
+    core.fire(mods["丙"])
+    first.join()
+    assert memory_of(two, "乙")["out"] == {"甲": 5, "丙": 1}
+
+
+def test_a_neuron_that_cannot_write_says_why_in_the_log_once(two, monkeypatch):
+    def fail(*a, **k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(neuron, "write", fail)
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    for name in ["甲", "乙", "甲", "乙"]:
+        assert press(core, name).ok
+    text = (two / "logs" / "iplot.log").read_text(encoding="utf-8")
+    assert text.count("neuron ") == 2 and "Permission denied" in text  # 甲、乙各一次，不是每按一次就記
