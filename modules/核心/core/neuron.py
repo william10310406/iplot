@@ -19,7 +19,8 @@ EPS, FLOOR, COOL = 0.1, 0.02, 0.8  # 好奇心起始值、最低值；提的意�
 ALPHA = 0.5  # 沒走過的連結也有一點點機會
 MIN_OUT = 5  # 往外連的次數不到這麼多，還沒有想法，不亮也不說
 FRESH = timedelta(minutes=30)  # 上一次按下比這更早，就不算「接著按」
-TAU, HUNGER = 2 * 86400, 0.5  # 多久沒被用就開始想被用（時間常數，秒）、最多多想幾成
+DAY = 86400  # 一天的秒數
+TAU, HUNGER = 2 * DAY, 0.5  # 多久沒被用就開始想被用（時間常數，秒）、最多多想幾成
 LOW, HIGH = 0.5, 2.0  # 一顆再熱切、再冷淡，回應的強度也只在這之間：誰都不能霸佔畫面
 MIN_HOURS = 10  # 被按過的次數不到這麼多，還看不出偏好哪個鐘點
 CAP = 200  # out 或 hours 加起來超過這麼多就全部減半：舊的搭檔、舊的習慣慢慢淡掉，檔案也不會一直長
@@ -87,10 +88,10 @@ def halve(counts: dict) -> dict:
 
 def mark(state: dict, t: float) -> dict:
     """記下我自己在 t 被按了一次（照使用者這台電腦的鐘點）。同一次按下可能記兩次（自己亮的時候、被接著用的時候），比上次晚才算。"""
-    if t > (seen := float(state.get("seen", -1))) or seen > t + 86400:  # 比現在晚一天以上的 seen 是時鐘曾被調到未來，不能讓它卡住
-        hours = list(state.get("hours") or [0] * 24)
-        hours[time.localtime(t).tm_hour] += 1
-        state["seen"], state["hours"] = t, (hours if sum(hours) <= CAP else [h // 2 for h in hours])
+    if t > (seen := float(state.get("seen", -1))) or seen > t + DAY:  # 比現在晚一天以上的 seen 是時鐘曾被調到未來，不能讓它卡住
+        hours, now = list(state.get("hours") or [0] * 24), time.localtime(t).tm_hour
+        hours[now] += 1
+        state["seen"], state["hours"] = t, (hours if sum(hours) <= CAP else [max(1, h // 2) if i == now else h // 2 for i, h in enumerate(hours)])
     return state
 
 

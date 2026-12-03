@@ -36,12 +36,8 @@
   "why": "同一個角色有兩個以上的模組提供時，D185 只說用哪一個；使用者要能自己換、換了要記住（.local/roles.json），只用滑鼠就能選。誰被用是執行的事，記住的選擇要放在排順序的那一處（providers），面板只畫選項",
   "replace_with": "不回收：這是 D185 預留的位置", "remove_by": "不回收",
   "raises": {"modules/核心/core": 1059, "modules/主控面板/panel_web.py": 317, "modules/主控面板/panel_text.py": 31}},
- {"id": "D194", "where": ["modules/核心/core/neuron.py 每顆神經元的規則（記在模組自己的 .local/neuron.json、learn、fire）", "modules/核心/core/core.py Core.fire、Core.last，press 成功之後交接；load_config 的 NEURONS", "modules/核心/core/types.py Config.neurons", "modules/主控面板/panel_web.py WebPanel.signal", "modules/主控面板/app.js iplot.signal、tileEl 的亮與 🎲", "modules/主控面板/style.css .tile.glow、.badge.dice"],
+ {"id": "D194", "where": ["modules/核心/core/neuron.py 每顆神經元的規則（記在模組自己的 .local/neuron.json、learn、fire）", "modules/核心/core/core.py Core.fire、Core.last，press 成功之後交接；load_config 的 NEURONS", "modules/核心/core/types.py Config.neurons", "modules/主控面板/panel_web.py WebPanel.signal", "modules/主控面板/app.js iplot.signal、tileEl 的亮與 🎲", "modules/主控面板/style.css .tile.glow、.badge.dice", "modules/核心/core/neuron.py mark、pull、halve：每顆自己的傾向（上次被按的時間、常被按的鐘點）與舊連結減半（D195，神經元的一部分，併在這一筆）", "modules/核心/core/core.py Core.fire 問同一層每一顆多想回應、記下自己被按的時間；_mind 的 make（D195）"],
   "why": "William 2026-12-03：「每個模組本身就是神經元，不會有一個模組專門在猜」。所以不能做成一個看全部紀錄替大家挑的模組（#49 不合）。每顆的記憶放在它自己的資料夾，規則每顆都一樣（像每個細胞帶同一份 DNA），只能放在每次按下都會經過的地方，也就是核心的 press；核心只照規則交接、不看內容。面板只把每顆自己算出來的亮度畫在原位",
   "replace_with": "不回收：這就是神經元本身；不要的人在 config.py 寫 NEURONS = False", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1204, "modules/主控面板/panel_web.py": 321, "modules/主控面板/app.js": 291, "modules/主控面板/style.css": 133}},
- {"id": "D195", "where": ["modules/核心/core/neuron.py mark、pull、halve：每顆自己的傾向（上次被按的時間、常被按的鐘點）與舊連結減半", "modules/核心/core/core.py Core.fire 問同一層每一顆多想回應、記下自己被按的時間；_mind 的 make"],
-  "why": "William 2026-12-03 選「自己的傾向」：每個模組要有會隨經驗改變的傾向（越久沒被用越想被用、常被用的鐘點比較想回應、舊搭檔淡掉）。收到訊號的那一顆照自己的記憶決定回應多熱切，送的那一顆不替它猜；這是 D194 神經元規則的一部分，只能跟它放在同一處",
-  "replace_with": "不回收：跟 D194 一樣是神經元本身；不要的人在 config.py 寫 NEURONS = False", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1244}}
+  "raises": {"modules/核心/core": 1245, "modules/主控面板/panel_web.py": 321, "modules/主控面板/app.js": 291, "modules/主控面板/style.css": 133}}
 ]

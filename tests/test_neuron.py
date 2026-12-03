@@ -449,7 +449,7 @@ def test_a_start_asked_by_a_worker_is_not_a_press(two, monkeypatch):
 
 # ── 每顆自己的傾向（D195）：想被用的程度、時段偏好、舊搭檔淡掉；亮不亮由收到訊號的那一顆自己的記憶決定 ──
 
-DAY = 86400.0
+DAY = float(neuron.DAY)
 
 
 def at_hour(hour, day=0):
@@ -485,6 +485,7 @@ def test_the_hours_halve_instead_of_growing_forever():
     state = {"hours": [0] * 23 + [neuron.CAP]}
     neuron.mark(state, at_hour(9))
     assert sum(state["hours"]) <= neuron.CAP // 2 + 1 and state["hours"][23] == neuron.CAP // 2
+    assert state["hours"][9] == 1  # 剛被按的這一格不跟著減成 0（跟 learn 留住剛學到的連結一樣，審查 PR #54）
 
 
 def test_old_partners_fade_once_the_links_add_up_too_much():
