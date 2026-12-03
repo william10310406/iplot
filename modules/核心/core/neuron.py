@@ -6,6 +6,7 @@ out：「按完我之後，接著按了誰、幾次」（往外的連結）；ep
 import json
 import os
 import random
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -14,13 +15,14 @@ EPS, FLOOR, COOL = 0.1, 0.02, 0.8  # 好奇心起始值、最低值；提的意�
 ALPHA = 0.5  # 沒走過的連結也有一點點機會
 MIN_OUT = 5  # 往外連的次數不到這麼多，還沒有想法，不亮也不說
 FRESH = timedelta(minutes=30)  # 上一次按下比這更早，就不算「接著按」
+LOG_MAX = 256 * 1024  # neuron.jsonl 超過這麼大就換成 .1（只留上一份），不會一直長
 
 
 def read(folder: Path) -> dict:
     """這一顆的記憶；沒有或讀不懂就是剛出生（空的）。值不對的那一項丟掉（.local 是模組自己能寫的，不能讓一個怪值卡住按下）。"""
     try:
         data = json.loads(Path(folder, ".local", "neuron.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return clean(data) if isinstance(data, dict) else {}
 
@@ -29,7 +31,7 @@ def clean(data: dict) -> dict:
     """out 只留文字名字與正整數次數；eps 是 0 到 1 的數字；said 要像自己寫出去的樣子。其他的鍵照留。"""
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
     out, eps, said = data.get("out"), data.get("eps"), data.get("said")
-    data["out"] = {k: v for k, v in out.items() if isinstance(k, str) and type(v) is int and v > 0} if isinstance(out, dict) else {}
+    data["out"] = {k: v for k, v in out.items() if isinstance(k, str) and type(v) is int and 0 < v < 10 ** 9} if isinstance(out, dict) else {}
     if not (num(eps) and 0 <= eps <= 1):
         data.pop("eps", None)
     if said is not None and not (isinstance(said, dict) and isinstance(said.get("to"), str) and isinstance(said.get("dice"), bool)):
@@ -41,11 +43,13 @@ def write(folder: Path, data: dict, fired: dict | None = None) -> None:
     """先寫暫存檔再換上去，中途被打斷也不會留下半份；fired 另外接在 neuron.jsonl 後面。寫不了丟 OSError。"""
     local = Path(folder, ".local")
     local.mkdir(exist_ok=True)  # 不帶 parents：模組資料夾已經不在（剛被移走、改名）就丟錯，不把它建回來
-    part = local / f"neuron.json.{os.getpid()}.part"
+    part = local / f"neuron.json.{os.getpid()}.{threading.get_ident()}.part"
     part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     os.replace(part, local / "neuron.json")
     if fired is not None:
-        with open(local / "neuron.jsonl", "a", encoding="utf-8") as f:
+        if (log := local / "neuron.jsonl").exists() and log.stat().st_size > LOG_MAX:
+            os.replace(log, local / "neuron.jsonl.1")
+        with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(fired, ensure_ascii=False) + "\n")
 
 
@@ -54,11 +58,17 @@ def learn(state: dict, name: str) -> dict:
     out = state.get("out") if isinstance(state.get("out"), dict) else {}
     out[name] = int(out.get(name, 0)) + 1
     state["out"] = out
+    settle(state, name)
+    return state
+
+
+def settle(state: dict, name: str | None = None) -> bool:
+    """結算上次發出的訊號：提的意外被按了（name 就是它）好奇心調回去，沒人理就收斂一點。有東西結算回 True。"""
     said = state.pop("said", None)
     if isinstance(said, dict) and said.get("dice"):
         eps = float(state.get("eps", EPS))
         state["eps"] = min(EPS, eps / COOL) if said.get("to") == name else max(FLOOR, eps * COOL)
-    return state
+    return said is not None
 
 
 def fire(state: dict, names: list[str], seed: int) -> list[dict]:

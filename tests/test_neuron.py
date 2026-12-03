@@ -207,3 +207,38 @@ def test_a_module_that_is_gone_is_never_suggested(two):
     assert [x["name"] for x in view.signals[-1][1]] == ["乙"]
     assert "舊的" not in view.logs[-1]
     assert memory_of(two, "甲")["out"]["舊的"] == 50  # 只是不提，記憶不丟（暫時沒掃到的根目錄回來還在）
+
+
+def test_inside_a_module_it_lights_its_neighbours_on_that_level(two):
+    for name in "子丑":
+        make_module(two / "modules" / "甲", name, "def run(app):\n    pass\n")
+    (two / "modules" / "甲" / "子" / ".local").mkdir()
+    (two / "modules" / "甲" / "子" / ".local" / "neuron.json").write_text(json.dumps({"out": {"丑": 5}, "eps": 0.0}), encoding="utf-8")
+    view = SignalView()
+    core = Core(two, DEFAULT_CONFIG, view)
+    core.press(next(m for m in core.children_of(next(m for g in core.top() for m in g.modules if m.name == "甲")) if m.name == "子"))
+    assert [x["name"] for x in view.signals[-1][1]] == ["丑"] and view.logs[-1] == "「子」想到：接下來要不要試試「丑」？"
+
+
+def test_a_dice_nobody_followed_still_cools_when_the_same_module_is_pressed_again(two):
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps(
+        {"out": {"乙": 5}, "eps": 0.05, "said": {"to": "丙", "dice": True}}), encoding="utf-8")
+    press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
+    assert memory_of(two, "甲")["eps"] == pytest.approx(0.04)
+
+
+@pytest.mark.parametrize("text", [json.dumps({"out": {"乙": 10 ** 400, "丙": 5}}), "[" * 100000 + "]" * 100000], ids=["huge", "deep"])
+def test_extreme_memories_do_not_turn_a_good_press_into_a_core_error(two, text):
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(text, encoding="utf-8")
+    assert press(Core(two, DEFAULT_CONFIG, SignalView()), "甲").ok
+
+
+def test_the_replay_log_is_rotated_before_it_grows_without_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(neuron, "LOG_MAX", 50)
+    for seed in range(5):
+        neuron.write(tmp_path, {"out": {}}, {"seed": seed, "pad": "x" * 20})
+    names = sorted(p.name for p in (tmp_path / ".local").iterdir())
+    assert names == ["neuron.json", "neuron.jsonl", "neuron.jsonl.1"]
+    assert (tmp_path / ".local" / "neuron.jsonl").stat().st_size <= 100

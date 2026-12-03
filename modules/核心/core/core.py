@@ -82,7 +82,8 @@ class Core:
         self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D185）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.shown: tuple[Group, ...] = ()  # 上一次重掃畫出來的最上層，神經元從這裡挑能亮的，不必每按一次就重掃（D194）
-        self.last: tuple[ModuleInfo, float] | None = None  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
+        self.last: tuple[ModuleInfo, float] | None = None
+        self._neuron_lock = threading.Lock()  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
     def roots(self) -> list[Root]:
@@ -160,20 +161,23 @@ class Core:
     def fire(self, info: ModuleInfo) -> None:
         """每顆神經元自己記、自己發訊號（D194）：上一顆通往 info 的連結加強，info 照它自己的記憶亮起別的模組，
         面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
-        now, last = time.time(), self.last
-        self.last = (info, now)
-        mods = {m.name: m for g in reversed(self.shown or self.top()) for m in reversed(g.modules)}  # 同名的認最先掃到的
-        try:
-            if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
-                neuron.write(last[0].folder, neuron.learn(neuron.read(last[0].folder), info.name))
-            state, seed = neuron.read(info.folder), secrets.randbits(32)
-            lit = neuron.fire(state, sorted(set(mods) - {info.name}), seed)  # 只提現在還在的；不在的連結留著不丟
-            said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
-            if said or state.pop("said", None):  # 還沒有想法、也沒有要收回的就不寫：沒被接著用過的模組不多一個 .local
-                state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
-                neuron.write(info.folder, state, {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "lit": lit})
-        except OSError:
-            return
+        with self._neuron_lock:  # 兩個按下同時結束：一次只交接一個，連結次數不會掉
+            now, last = time.time(), self.last
+            self.last = (info, now)
+            parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
+            here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
+            mods = {m.name: m for m in reversed(here)}  # 同名的認最先掃到的
+            try:
+                if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
+                    neuron.write(last[0].folder, neuron.learn(neuron.read(last[0].folder), info.name))
+                state, seed = neuron.read(info.folder), secrets.randbits(32)
+                lit = neuron.fire(state, sorted(set(mods) - {info.name}), seed)  # 只提這一層現在還在的；不在的連結留著不丟
+                said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
+                if neuron.settle(state) | bool(said):  # 還沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
+                    state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
+                    neuron.write(info.folder, state, {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "lit": lit})
+            except (OSError, ValueError, ArithmeticError):
+                return
         if (signal := getattr(self.view, "signal", None)) is not None:
             signal(info, lit)
         if said:
