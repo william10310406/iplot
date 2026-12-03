@@ -166,7 +166,7 @@ def test_a_memory_that_cannot_be_written_does_not_stop_the_module(two, monkeypat
 
     monkeypatch.setattr(neuron, "write", fail)
     assert press(core, "甲").ok and press(core, "乙").ok
-    assert view.signals == [("甲", [])]  # 第一下沒有東西要寫，照常發一個空的訊號（清掉上一次亮的）；第二下寫不了就不發
+    assert view.signals == [("甲", []), ("乙", [])]  # 寫不了這次就不亮，但照樣發空的訊號，把上一次亮的熄掉
 
 
 def test_a_press_that_fails_does_not_count(home):
@@ -186,6 +186,7 @@ def test_a_module_removed_right_after_its_press_is_not_brought_back(two):
     (two / "modules" / "甲").rmdir()
     assert press(core, "乙").ok
     assert not (two / "modules" / "甲").exists()
+    assert core.view.signals[-1][0] == "乙"  # 上一顆不在了，這一顆照樣發訊號
 
 
 @pytest.mark.parametrize("bad", [{"out": {"乙": "x"}}, {"out": {"乙": -9, "丙": 9}}, {"eps": None, "out": {"乙": 9}},
@@ -244,14 +245,22 @@ def test_the_replay_log_is_rotated_before_it_grows_without_end(tmp_path, monkeyp
     assert (tmp_path / ".local" / "neuron.jsonl").stat().st_size <= 100
 
 
-def test_a_module_that_another_module_runs_is_not_a_press(two):
+def test_a_module_that_another_module_runs_is_not_a_press(two, monkeypatch):
+    class Now:  # core.start 另開的執行緒改成當場跑完，不靠 sleep 等
+        def __init__(self, target, args=(), kwargs=None, daemon=None):
+            self.go = lambda: target(*args, **(kwargs or {}))
+
+        def start(self):
+            self.go()
+
     make_module(two / "modules", "叫", "def run(app):\n    app.run('乙')\n")
+    make_module(two / "modules", "丁", "def run(app):\n    (app.module.folder / 'ran').write_text('1')\n")
     core = Core(two, DEFAULT_CONFIG, SignalView())
     press(core, "甲")
     press(core, "叫")
-    core.start(next(m for g in core.top() for m in g.modules if m.name == "丙"))
-    import time
-    time.sleep(0.5)
+    monkeypatch.setattr("core.core.threading.Thread", Now)
+    core.start(next(m for g in core.top() for m in g.modules if m.name == "丁"))
+    assert (two / "modules" / "丁" / "ran").exists()
     assert memory_of(two, "甲")["out"] == {"叫": 1} and core.last[0].name == "叫"
     assert not (two / "modules" / "叫" / ".local").exists()
 
@@ -261,7 +270,10 @@ def test_two_presses_ending_together_do_not_lose_a_link(two, monkeypatch):
     import time
     real = neuron.write
 
+    inside = threading.Event()
+
     def slow(folder, data, fired=None):
+        inside.set()  # 第一條已經拿到鎖、正在寫
         time.sleep(0.2)
         real(folder, data, fired)
 
@@ -273,7 +285,7 @@ def test_two_presses_ending_together_do_not_lose_a_link(two, monkeypatch):
     core.last = (mods["甲"], time.time())
     first = threading.Thread(target=core.fire, args=(mods["乙"],))
     first.start()
-    time.sleep(0.05)
+    assert inside.wait(5)
     core.fire(mods["丙"])
     first.join()
     assert memory_of(two, "乙")["out"] == {"甲": 5, "丙": 1}

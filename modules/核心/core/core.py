@@ -82,8 +82,8 @@ class Core:
         self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D185）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.shown: tuple[Group, ...] = ()  # 上一次重掃畫出來的最上層，神經元從這裡挑能亮的，不必每按一次就重掃（D194）
-        self.last: tuple[ModuleInfo, float] | None = None
-        self._neuron_lock, self._mute = threading.Lock(), set()  # _mute：神經元讀寫出過錯、已經記過的模組資料夾  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
+        self.last: tuple[ModuleInfo, float] | None = None  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
+        self._neuron_lock, self._mute = threading.Lock(), set()  # _mute：神經元讀寫出過錯、已經記過的模組資料夾
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
     def roots(self) -> list[Root]:
@@ -115,9 +115,10 @@ class Core:
     def press(self, info: ModuleInfo, handler: str = "run", args: tuple = (),
               quiet: bool = False, role: str | None = None) -> Result:
         """面板或使用者按下 info（見 _press）；別的模組用 app.run／app.start 叫的走 _press(user=False)，不算進神經元的連結（D194）。"""
-        return self._press(info, handler, args, quiet, role, True)
+        return self._press(info, handler, args, quiet, role)
 
-    def _press(self, info: ModuleInfo, handler: str, args: tuple, quiet: bool, role: str | None, user: bool) -> Result:
+    def _press(self, info: ModuleInfo, handler: str = "run", args: tuple = (),
+               quiet: bool = False, role: str | None = None, *, user: bool = True) -> Result:
         """執行模組：先存快照再交給 runner，結果寫進訊息區；執行中收到的重掃延到結束才做。
         quiet 只省掉「完成」那一行，快照、輸出、錯誤照舊。role：因為哪個角色被叫的（記進事件，D182）。
         模組資料夾裡有空檔案 .unconfirmed（裝它進來的模組放的，例如工作坊）時先問一次：取消就不執行，確定就拿掉標記（D59）。核心不管是誰放的。"""
@@ -171,24 +172,32 @@ class Core:
             parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
             here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
             mods = {m.name: m for m in reversed(here)}  # 同名的認最先掃到的
-            try:
-                if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
+            if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
+                try:  # 上一顆寫不了（唯讀的位置、剛被移走）不連累這一顆
                     neuron.write(last[0].folder, neuron.learn(neuron.read(last[0].folder), info.name))
+                except (OSError, ValueError, ArithmeticError) as exc:
+                    self._neuron_failed(last[0].folder, exc)
+            lit, said = [], None
+            try:
                 state, seed = neuron.read(info.folder), secrets.randbits(32)
                 lit = neuron.fire(state, sorted(set(mods) - {info.name}), seed)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
                 if neuron.settle(state) | bool(said):  # 還沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
                     state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
                     neuron.write(info.folder, state, {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "lit": lit})
-            except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；原因記進 logs/iplot.log，同一顆只記一次
-                if info.folder not in self._mute:
-                    self._mute.add(info.folder)
-                    self._note(f"neuron {info.folder}: {exc!r}")
-                return
+            except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
+                lit, said = [], None
+                self._neuron_failed(info.folder, exc)
             if (signal := getattr(self.view, "signal", None)) is not None:  # 也在鎖裡：面板收到的訊號照按下的順序，不會舊的蓋掉新的
                 signal(info, lit)
             if said:
                 self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
+
+    def _neuron_failed(self, folder: Path, exc: Exception) -> None:
+        """神經元讀寫出錯：原因記進 logs/iplot.log，同一個資料夾只記一次，不每按一次就洗版。"""
+        if folder not in self._mute:
+            self._mute.add(folder)
+            self._note(f"neuron {folder}: {exc!r}")
 
     def keep(self, found: dict, bad: list) -> None:
         """把變了的 memory 寫進各模組的 .local/memory.json（D181）；有不是 JSON 的值、寫不了的，訊息區說一句。"""
@@ -216,7 +225,7 @@ class Core:
         """開始跑 info，不等它（D161）：工作程序裡交給主程序；主程序裡另開一條執行緒按下去。"""
         if self.remote is not None:
             return self.remote("start", info)
-        threading.Thread(target=self._press, args=(info, "run", (), False, None, False), daemon=True).start()
+        threading.Thread(target=self._press, args=(info,), kwargs={"user": False}, daemon=True).start()
         return None
 
     def run_by_name(self, name: str | ModuleInfo, near: ModuleInfo | None = None) -> Result:
@@ -233,7 +242,7 @@ class Core:
                 paths = "\n".join(str(m.folder) for m in found)
                 raise LookupError(T["ambiguous" if found else "not_found"].format(name=name, paths=paths))
             name = found[0]
-        return self._press(name, "run", (), False, None, False)
+        return self._press(name, user=False)
 
     def providers(self, role: str) -> list[ModuleInfo]:
         """最上層宣告了 PROVIDES 而且裡面有 role 的模組，依掃描順序（D159）。role 是什麼意思核心不管，
