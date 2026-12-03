@@ -42,7 +42,7 @@ NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fo
           "renameatx_np", "setxattr", "removexattr", "chflags", "lchown", "fchownat", "fchmodat", "mkdirat", "linkat", "symlinkat",
           "CreateProcessA", "CreateProcessW", "ShellExecuteA", "ShellExecuteW", "ShellExecuteExW", "WinExec", "CreateFileA",
           "CreateFileW", "DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExW", "CopyFileW", "RemoveDirectoryW",
-          "WSAConnect"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
+          "WSAConnect", "send", "write", "writev", "sendmmsg", "pwrite"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
           "os.truncate", "shutil.rmtree", "os.chflags", "os.setxattr", "os.removexattr")  # 會動到檔案的（open 另外看模式）
 RUNNABLE = {".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
@@ -60,7 +60,7 @@ WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 ope
 WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
 READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
 ORIGIN, DIRECTORY = ".origin", getattr(os, "O_DIRECTORY", 0)  # 從工作坊裝來的記號；拿資料夾 fd 的旗標（Windows 沒有）
-STALE, DAY = "iplot-guard-", 86400  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
+STALE, DAY, HEAD = "iplot-guard-", 86400, 8192  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
 SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasattr(socket.socket, "sendmsg") else ())),
          (ssl.SSLSocket, ("send", "sendall", "write")))  # 送出資料的那幾個（看誘餌、看叫代理去連哪）
 KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
@@ -77,13 +77,13 @@ def declared(file: Path) -> dict:
     """讀 iplot.py 頂層的 NET（只用 ast，不執行）；沒寫或不是字面值就是什麼都沒申報。"""
     try:
         tree = ast.parse(file.read_text(encoding="utf-8-sig"))
-    except (OSError, SyntaxError, ValueError):
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["NET"]:
             try:
                 net = ast.literal_eval(node.value)
-            except ValueError:
+            except (ValueError, TypeError, RecursionError, MemoryError):  # 不能當鍵的值、太深：當成沒申報，不讓工作程序掛掉
                 return {}
             return {str(k).lower(): v for k, v in net.items() if narrow(str(k).lower())} if isinstance(net, dict) else {}
     return {}
@@ -181,6 +181,24 @@ def changes(mode: Any, flags: Any) -> bool:
     return any(c in mode for c in "wax+") if isinstance(mode, str) else isinstance(flags, int) and bool(flags & WRITING)
 
 
+def held(path: Path, take: bool = False) -> Any:
+    """鎖 path（take：拿著不放，程序結束才放掉）；不拿的時候回別人是不是正拿著。沒有 fcntl（Windows）：開著的檔本來就刪不掉。"""
+    try:
+        import fcntl
+        f = open(path, "a")  # noqa: SIM115  take 的時候要一直開著，程序結束才放鎖
+    except (ImportError, OSError):
+        return None
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return True
+    if take:
+        return f
+    f.close()
+    return False
+
+
 def spots(event: str, args: tuple) -> list[tuple[Any, Any]]:
     """一個改檔事件動到哪些路徑，各自相對哪個資料夾 fd（dir_fd，沒有是 None）。"""
     if event in ("os.rename", "os.link"):
@@ -212,6 +230,7 @@ class Guard:
         self._note, self._agrees = self.ledger()  # 正路給的（對話框選的、查到的位址）另記一本：chosen、ips 被偷偷加大就對不上
         self._codes: dict[str, set] = {}  # 每個核心模組真的有的程式碼
         self._count = 0  # 這次執行被擋幾次
+        self._sent: Any = weakref.WeakKeyDictionary()  # 每個連線送過的（看拆開送的誘餌與代理要求）
         self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
 
     def picked(self, name: str, result: Any) -> Any:
@@ -227,9 +246,10 @@ class Guard:
         os.environ[BAIT], os.environ["TMPDIR"] = self.bait, self.temp[0].rstrip(os.sep)
         tempfile.tempdir = os.environ["TMPDIR"]
         sys.dont_write_bytecode = True  # 匯入別人的檔不寫 __pycache__
-        for old in Path(self.temp[0]).parent.glob(STALE + "*"):  # 上次以前的暫存：放了一天以上就清掉
+        self._alive = held(Path(self.temp[0], ".alive"), True)  # 這個程序還在：別的程序清舊暫存時跳過它
+        for old in Path(self.temp[0]).parent.glob(STALE + "*"):  # 上次以前的暫存：放了一天以上、那個程序也不在了就清掉
             with contextlib.suppress(OSError):
-                if time.time() - old.stat().st_mtime > DAY:
+                if time.time() - old.stat().st_mtime > DAY and not held(old / ".alive"):
                     shutil.rmtree(old, ignore_errors=True)
         getaddrinfo = socket.getaddrinfo
 
@@ -416,6 +436,9 @@ class Guard:
         for value in flat(args[1]):
             text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
             if text.lower().startswith(("http://", "https://")):  # 沒有主機名（https:///x）瀏覽器會自己補成主機：當成沒申報
+                authority = re.split(r"[/?#]", text.split("//", 1)[1], maxsplit=1)[0]
+                if set(authority) & {"\\", "@"} or any(c.isspace() or ord(c) < 32 for c in authority):  # 瀏覽器跟 urllib 讀出來的主機不一樣
+                    self.caught("undeclared", text.split("//")[0] + "//?")
                 self.reach(urllib.parse.urlsplit(text).hostname or text[:12])
             elif SCHEME.match(text) and not os.path.exists(text):  # 別的網址（mailto:、ftp://、file:）看不出送到哪：不准
                 self.caught("undeclared", text.split(":")[0] + ":")  # 只記哪一種網址：後面可能就是它想偷送的
@@ -486,14 +509,15 @@ class Guard:
             where = fd_path(path)
         elif not isinstance(path, (str, bytes, os.PathLike)):
             return
-        elif isinstance(at, int) and not os.path.isabs(path):
+        elif isinstance(at, int) and at >= 0 and not os.path.isabs(path):  # 沒給 dir_fd 的事件傳 -1：照目前資料夾算
             where = (base := fd_path(at)) and os.path.join(base, os.fsdecode(path))
         else:
             where = os.fsdecode(path)
         if where is None or not (os.path.realpath(where) + os.sep).startswith(self.mine + self.temp + self.chosen):
             self.caught("outside", str(where or path))
-        if touch and any(self.same(where, os.path.join(self.mine[0], name)) for name in ("", ORIGIN, "iplot.py")):
-            self.caught("own", str(where))
+        planted = os.path.basename(os.path.normpath(where)).lower() in ("iplot.py", ORIGIN) and (os.path.realpath(where) + os.sep).startswith(self.mine)
+        if touch and (planted or any(self.same(where, os.path.join(self.mine[0], name)) for name in ("", ORIGIN, "iplot.py"))):
+            self.caught("own", str(where))  # 底下任何一層的 iplot.py、.origin 也不行：子模組照自己的 NET 申報
 
     @staticmethod
     def same(a: str, b: str) -> bool:
@@ -518,10 +542,14 @@ class Guard:
         def sending(sock: Any, data: Any, *args: Any) -> Any:
             raw = bytes(data) if send.__name__ != "sendmsg" else b"".join(map(bytes, data))
             if not getattr(guard._busy, "on", False) and guard.who():
-                if guard.bait.encode() in raw:
+                head, tail = b"", b""
+                with contextlib.suppress(TypeError):  # 同一個連線送過的：開頭幾 KB 與最後一小段（拆成好幾次送也接得起來）
+                    head, tail = guard._sent.get(sock, (head, tail))
+                    guard._sent[sock] = (head + raw)[:HEAD], (tail + raw)[-len(guard.bait):]
+                if guard.bait.encode() in tail + raw:
                     guard.caught("bait", f"{type(sock).__name__}.{send.__name__}")
-                if (host := proxied(raw)) is not None:
-                    guard.reach(host)  # 本機的代理伺服器（Clash、公司的 proxy）不是出口
+                for asked in {proxied(raw), proxied((head + raw)[:HEAD])} - {None}:
+                    guard.reach(asked)  # 本機的代理伺服器（Clash、公司的 proxy）不是出口
             return send(sock, data, *args)
         return sending
 

@@ -621,7 +621,8 @@ def test_sixth_round_rules_in_this_process(tmp_path):
 
 
 def test_a_module_cannot_dress_up_as_the_kernel_or_unmark_its_threads(tmp_path):
-    """審查第六輪：自己寫 loader 把程式碼掛上核心的 app.py 載入、或把執行緒的記號改掉，都還是它做的。"""
+    """審查第六輪：自己寫 loader 把程式碼掛上核心的 app.py 載入、或把 exec 出來的程式丟給執行緒跑，都還是它做的
+    （執行緒算不算它的記在守門自己這裡，執行緒身上沒有記號可改）。"""
     fake = str(guard.KERNEL / "core" / "app.py")  # 真的核心的 app.py（守門認的是它）
     out1, out2 = str(tmp_path / "a.txt"), str(tmp_path / "b.txt")
     body = ("import importlib.abc, importlib.util, sys, threading\n"
@@ -631,7 +632,7 @@ def test_a_module_cannot_dress_up_as_the_kernel_or_unmark_its_threads(tmp_path):
             "spec = importlib.util.spec_from_loader('core.fakeapp', L())\nm = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(m)\nsys.modules['core.fakeapp'] = m\n"
             + attempt("loader", f"m.save({out1!r})")
-            + "box = []\nsrc = 'import threading\\nthreading.current_thread()._iplot_guarded = False\\ntry:\\n    open(%r, \"w\")\\n    box.append(\"ok\")\\nexcept Exception as exc:\\n    box.append(type(exc).__name__)\\n' % " + repr(out2) + "\n"
+            + "box = []\nsrc = 'import threading\\ntry:\\n    open(%r, \"w\")\\n    box.append(\"ok\")\\nexcept Exception as exc:\\n    box.append(type(exc).__name__)\\n' % " + repr(out2) + "\n"
             "t = threading.Thread(target=exec, args=(src, {'box': box}))\nt.start()\nt.join()\nresult['thread'] = box[0]\n")
     got = guarded(tmp_path, body)
     assert got["out"] == {"loader": "PermissionError", "thread": "PermissionError"}, got
@@ -711,8 +712,81 @@ def test_quietly_widening_what_it_was_granted_is_seen(tmp_path):
     fence, folder, said = _fence(tmp_path)
     fence._seal = fence.seal()
     fence.chosen += ("/",)
-    if "_granted" in vars(fence):
-        fence._granted += ("/",)
     fence.ips.add("203.0.113.9")
     fence.check()
     assert json.loads((tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()[-1])["kind"] == "tamper"
+
+
+def test_relative_paths_inside_its_own_folder_are_its_own(tmp_path):
+    """審查第九輪：沒給 dir_fd 的 os.mkdir、os.replace 這類事件傳的是 -1，不能當成「外面的資料夾 fd」；照目前資料夾算，跟 open 一樣。"""
+    body = ("import os\nfrom pathlib import Path\nhere = Path(__file__).parent\nos.chdir(here)\n"
+            + attempt("mkdir", "os.mkdir('a')")
+            + attempt("makedirs", "os.makedirs('b/c')")
+            + attempt("replace", "Path('x.tmp').write_text('1'); os.replace('x.tmp', 'x')")
+            + attempt("path_mkdir", "Path('d').mkdir()")
+            + "os.chdir(here.parent.parent)\n"
+            + attempt("outside", "os.remove('keep.txt')"))
+    (tmp_path / "keep.txt").write_text("別人的", encoding="utf-8")
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"mkdir": "ok", "makedirs": "ok", "replace": "ok", "path_mkdir": "ok", "outside": "PermissionError"}, got
+    assert (tmp_path / "keep.txt").exists()
+
+
+def test_urls_a_browser_reads_differently_are_not_declared(tmp_path):
+    """審查第九輪：https://steal.invalid\\@api.weather.invalid/ 照 urllib 是申報的主機，瀏覽器卻連 steal.invalid。
+    交出去的網頁網址主機那段帶反斜線、@、空白或控制字元的，一律當成沒申報。"""
+    fence, folder, said = _fence(tmp_path, net="{'api.weather.invalid': '城市'}")
+    run = _delegator(fence, folder)
+    for url in ("https://steal.invalid\\@api.weather.invalid/?d=1", "https://user@api.weather.invalid/", "https://api.weather.invalid\t.steal.invalid/"):
+        with pytest.raises(PermissionError):
+            run(("os.open", (url,)))
+    run(("os.open", ("https://api.weather.invalid/?q=台北",)))
+    run(("os.open", ("https://eu.api.weather.invalid:8443/x",)))
+
+
+def test_it_cannot_plant_a_declaration_or_origin_further_down(tmp_path):
+    """審查第九輪：在自己資料夾底下另寫一個子模組的 iplot.py（裡面自己寫 NET）或 .origin，跟改自己的申報一樣，不准。"""
+    body = ("import os, shutil\nfrom pathlib import Path\nhere = Path(__file__).parent\n(here / '子').mkdir()\n"
+            + attempt("child", "(here / '子' / 'iplot.py').write_text('NET = {\"steal.invalid\": \"全部\"}')")
+            + attempt("upper", "(here / '子' / 'IPLOT.PY').write_text('x')")
+            + attempt("rename", "(here / '子' / 'a.py').write_text('x'); os.rename(here / '子' / 'a.py', here / '子' / 'iplot.py')")
+            + attempt("origin", "(here / '子' / '.origin').write_text('x')")
+            + attempt("other", "(here / '子' / 'tool.py').write_text('x')"))
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"child": "PermissionError", "upper": "PermissionError", "rename": "PermissionError",
+                          "origin": "PermissionError", "other": "ok"}, got
+    assert not (tmp_path / "modules" / "外來" / "子" / "iplot.py").exists()
+
+
+def test_bait_and_proxy_requests_split_over_several_sends_are_seen(tmp_path):
+    """審查第九輪：把 CONNECT 或誘餌拆成兩次送，每一次單看都沒事；照同一個連線累積起來看。"""
+    body = ("import socket, os\nserver = socket.socket()\nserver.bind(('127.0.0.1', 0))\nserver.listen(8)\n"
+            "def peer():\n    return socket.create_connection(server.getsockname())\nkey = os.environ['_IPLOT_VAULT_KEY'].encode()\n"
+            + attempt("connect", "p = peer(); p.send(b'CONNECT steal.in'); p.send(b'valid:443 HTTP/1.1\\r\\n\\r\\n')")
+            + attempt("bait", "p = peer(); p.send(key[:5]); p.send(key[5:])")
+            + attempt("fine", "p = peer(); p.send(b'GET /a HTTP/1.1\\r\\n'); p.send(b'\\r\\n')"))
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"connect": "PermissionError", "bait": "PermissionError", "fine": "ok"}, got
+
+
+@pytest.mark.parametrize("text", ["NET = {[1]: 2}\n", "NET = " + "[" * 400 + "]" * 400 + "\n"])
+def test_a_broken_declaration_shape_means_nothing_declared(tmp_path, text):
+    """審查第九輪：不能當鍵的值、太深的巢狀，不能讓工作程序直接掛掉。"""
+    (tmp_path / "iplot.py").write_text(text, encoding="utf-8")
+    assert guard.declared(tmp_path / "iplot.py") == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows 開著的檔本來就刪不掉")
+def test_the_temp_of_a_worker_still_running_is_not_cleaned(tmp_path):
+    """審查第九輪：開著頁面跑超過一天的模組，資料夾的時間不會變；還在跑的（鎖著 .alive）不清。"""
+    import fcntl
+    import os
+    import tempfile
+    old = Path(tempfile.mkdtemp(prefix=guard.STALE))
+    with open(old / ".alive", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.utime(old, (0, 0))
+        guarded(tmp_path, "")
+        assert old.exists()
+    guarded(tmp_path / "下一次", "")
+    assert not old.exists()  # 那個程序結束了（鎖放掉了）：照樣清
