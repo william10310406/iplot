@@ -50,11 +50,18 @@ class Guard:
     def __init__(self, home: Path, folder: Path, name: str, say: Callable[[str], Any]) -> None:
         self.name, self.say = name, say
         self.home, self.mine = self.both(home), self.both(folder)  # 照原樣與解開捷徑後的路徑都認（macOS 的 /var 是 /private/var）
-        self.net, self.ips, self.sent = declared(folder / "iplot.py"), set(), {}
+        self.net, self.ips, self.chosen = declared(folder / "iplot.py"), set(), ()
         self.temp = self.both(Path(tempfile.mkdtemp(prefix="iplot-guard-")))  # 它自己的暫存位置（不碰別人的）
         self.bait = "ipl-" + secrets.token_hex(12)
         self.cases = home / ".local" / "guard" / "cases.jsonl"
         self._busy = threading.local()
+
+    def picked(self, name: str, result: Any) -> Any:
+        """使用者在選檔案、選資料夾的對話框親手選的，可以寫（那是使用者叫它動的，不是它自己去動別人的）。"""
+        if name in ("choose_files", "choose_folder") and result:
+            for path in result if isinstance(result, (list, tuple)) else [result]:
+                self.chosen += self.both(Path(path))
+        return result
 
     def install(self) -> None:
         """在工作程序裡、跑模組之前裝上（裝了就拿不掉，只跟著這個程序）。"""
@@ -120,7 +127,7 @@ class Guard:
 
     def outside(self, path: Any) -> None:
         full = os.path.realpath(os.fsdecode(path)) + os.sep  # 解開捷徑：在自己資料夾放一個指到外面的捷徑也寫不出去
-        if not full.startswith(self.mine + self.temp):
+        if not full.startswith(self.mine + self.temp + self.chosen):
             self.caught("outside", os.fsdecode(path))
 
     def reach(self, host: Any) -> None:

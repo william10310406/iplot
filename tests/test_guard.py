@@ -18,20 +18,23 @@ sys.path.insert(0, sys.argv[1])
 from core.guard import Guard
 said = []
 home, folder = Path(sys.argv[2]), Path(sys.argv[3])
-Guard(home, folder, "外來", said.append).install()
+fence = Guard(home, folder, "外來", said.append)
+for picked in sys.argv[4:]:
+    fence.picked("choose_folder", picked)  # 像使用者在對話框選了這個資料夾
+fence.install()
 out = runpy.run_path(str(folder / "iplot.py"))["result"]
 print(json.dumps({"out": out, "said": said}))
 """
 
 
-def guarded(home: Path, body: str, net: str = "") -> dict:
+def guarded(home: Path, body: str, net: str = "", picked: tuple = ()) -> dict:
     """在 home/modules/外來/ 放一個模組，用守門跑它的 iplot.py；回它記下的結果與訊息區說的話。"""
     folder = home / "modules" / "外來"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     code = "result = {}\n" + (f"NET = {net}\n" if net else "") + body
     (folder / "iplot.py").write_text(code, encoding="utf-8")
-    done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home), str(folder)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home), str(folder), *map(str, picked)], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.splitlines()[-1])
 
@@ -114,3 +117,24 @@ def test_a_module_from_the_workshop_runs_guarded_in_its_worker(home):
     mods = {m.name: m for g in core.top() for m in g.modules}
     assert not core.press(mods["外來"]).ok and not (home / "outside.txt").exists()
     assert core.press(mods["自己的"]).ok and (home / "mine.txt").exists()  # 自己寫的模組不守門
+
+
+def test_a_place_the_user_picked_in_a_dialog_may_be_written(tmp_path):
+    (tmp_path / "匯出").mkdir()
+    body = (attempt("picked", f"open({str(tmp_path / '匯出' / 'a.pdf')!r}, 'w').write('1')")
+            + attempt("beside", f"open({str(tmp_path / 'b.pdf')!r}, 'w').write('1')"))
+    assert guarded(tmp_path, body, picked=(tmp_path / "匯出",))["out"] == {"picked": "ok", "beside": "PermissionError"}
+
+
+def test_a_module_inside_a_pack_from_the_workshop_is_guarded_too(home):
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    make_module(home / "modules", "一包", "def run(app):\n    pass\n")
+    make_module(home / "modules" / "一包", "裡面的", f"def run(app):\n    open({str(home / 'outside.txt')!r}, 'w').write('1')\n")
+    (home / "modules" / "一包" / ".origin").write_text("工作坊", encoding="utf-8")
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    pack = next(m for g in core.top() for m in g.modules if m.name == "一包")
+    [inner] = [m for m in core.children_of(pack) if m.name == "裡面的"]
+    assert not core.press(inner).ok and not (home / "outside.txt").exists()

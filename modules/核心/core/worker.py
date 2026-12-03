@@ -149,12 +149,15 @@ def serve(pipe: Pipe) -> None:
     threading.Thread(target=remote.listen, daemon=True).start()
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
-    core = Core(home, job["config"], RemoteView(remote, job.get("panel")), job["safe"], remote=remote)
+    outsider = any((f / ".origin").exists() for f in (info.folder, *info.folder.parents) if f != home and home in f.parents)
+    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider else None  # D196
+    ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
+    core = Core(home, job["config"], RemoteView(ask, job.get("panel")), job["safe"], remote=remote)
     core.memories = memory.Memories(lambda folder: remote("memory", folder), job["memories"])
     scan.METAS.update(job.get("metas", {}))
     core.running.append(info)
-    if (info.folder / ".origin").exists():  # 從工作坊裝來的：守兩條硬底線（D196）
-        guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)).install()
+    if fence:  # 從工作坊裝來的（自己或上層有 .origin）：守兩條硬底線
+        fence.install()
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
     changes = core.memories.changed()  # 只算一次：算的時候存不了的會退回上一次存的
     try:
