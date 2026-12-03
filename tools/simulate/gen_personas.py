@@ -92,10 +92,8 @@ def main(argv=None):
         r = client.messages.create(model=a.model, max_tokens=16000, output_config={"effort": "low"},
                                    messages=[{"role": "user", "content": prompt(personas, n, [p["name"] for p in personas][-300:], a.focus)}])
         text = "".join(b.text for b in r.content if b.type == "text")
-        start = text.find("[")
-        try:
-            batch, _ = json.JSONDecoder(strict=False).raw_decode(text, start)
-        except (json.JSONDecodeError, ValueError):
+        batch = first_json(text, "[", lambda v: isinstance(v, list))
+        if batch is None:
             print("這一批不是 JSON，再試一次")
             continue
         names = {p["name"] for p in personas}

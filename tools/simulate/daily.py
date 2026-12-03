@@ -182,8 +182,7 @@ class Day:
         self.dropped = {"personas": 0, "runs": 0, "audit": 0}
         self.audits: list[dict] = []
         self.bad_lines = 0
-        self.work = Path(tempfile.mkdtemp(prefix=f"iplot-daily-{a.date}-"))  # 每次自己一個，不碰別人放的資料夾
-        self.audit_usd = 0.0
+        self.audit_usd, self.base = 0.0, 0.0
         self.client, self.meter = None, {"usd": 0.0}
 
     def spent(self) -> float:
@@ -209,18 +208,25 @@ class Day:
         if a.dry_run or limit <= 0.1:
             return {"limit": limit}
         self.client, self.meter = client_with_meter()
-        per_wave, room = 0.0, limit - 0.1
-        while time.time() - self.t0 < a.hours * 3600:
+        self.work = Path(tempfile.mkdtemp(prefix=f"iplot-daily-{a.date}-"))  # 每次自己一個，不碰別人放的資料夾
+        try:
+            self.loop(limit - 0.1)
+            return self.finish()
+        finally:  # 中途出錯（限流、斷線）也要把已經花的錢記進帳本，下次才不會超過上限
+            self.save()
+            shutil.rmtree(self.work, ignore_errors=True)
+
+    def loop(self, room: float) -> None:
+        per_wave = 0.0
+        while time.time() - self.t0 < self.a.hours * 3600:
             if self.spent() + max(per_wave, 0.05) * 1.2 > room:
                 self.stop = "今天的預算用完"
-                break
+                return
             before = self.spent()
             if not self.wave():
-                break
+                return
             per_wave = max(per_wave, self.spent() - before)
-        else:
-            self.stop = "時間到"
-        return self.finish()
+        self.stop = "時間到"
 
     def new_people(self, n: int) -> list[dict]:
         prefix = f"d{self.a.date[5:].replace('-', '')}-"
@@ -274,7 +280,7 @@ class Day:
     def sort(self, work: Path, summary: list[dict]) -> None:
         """比軌跡、分去處：考卷的人 → held；模式收夠了 → dropped；其餘 → train。"""
         sess = self.audit.sessions(work / "trace.jsonl")
-        fate = {run: "held" if s["persona"] in self.holdout else "train" for run, s in sess.items()}
+        fate = {run: self.default(s["persona"]) for run, s in sess.items()}
         self.check(work, fate)  # 先抽查：被判不合理的段落不登記進軌跡索引，不佔模式的名額
         for run, s in sess.items():
             if fate[run] != "train":
@@ -283,12 +289,16 @@ class Day:
             self.traj_today.append(r)
             fate[run] = "train" if r["keep"] else "dropped"
             self.dropped["runs"] += not r["keep"]
-        dirs, bad = route(work, lambda persona, run: fate.get(run, "held" if persona in self.holdout else "train"))
+        dirs, bad = route(work, lambda persona, run: fate.get(run, self.default(persona)))
         self.bad_lines += bad
         for k, d in dirs.items():
-            rows = [x for x in summary if fate.get(x.get("run_id"), "held" if x.get("persona") in self.holdout else "train") == k]
+            rows = [x for x in summary if fate.get(x.get("run_id"), self.default(x.get("persona"))) == k]
             if rows:
                 append(self.out[k], d, rows)
+
+    def default(self, persona) -> str:
+        """一段還沒有其他判定時的去處：考卷的人一律 held，其餘 train。"""
+        return "held" if persona in self.holdout else "train"
 
     def check(self, work: Path, fate: dict[str, str]) -> None:
         """每輪抽 2 段請 Sonnet 看（一天約 audit 段）；判不合理的那段改放 dropped，不進訓練。"""
@@ -343,7 +353,6 @@ class Day:
         (self.out["train"] / "report.md").write_text(text, encoding="utf-8")
         (self.out["train"] / "audit.json").write_text(json.dumps(audits, ensure_ascii=False, indent=1), encoding="utf-8")
         print(json.dumps(day, ensure_ascii=False))
-        shutil.rmtree(self.work, ignore_errors=True)
         return day
 
 

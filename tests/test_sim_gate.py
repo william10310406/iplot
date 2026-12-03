@@ -5,6 +5,8 @@ import random
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
 import audit  # noqa: E402
 import daily  # noqa: E402
@@ -141,3 +143,51 @@ def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypat
     kept = json.loads((day.out["train"] / "summary.json").read_text())
     assert day.dropped == {"personas": 0, "runs": 0, "audit": 1}
     assert len(kept) == audit.KEEP  # 被抽查丟掉的那一段沒佔名額，其餘 KEEP 段都收得進去
+
+
+def _sort_day(tmp_path, holdout):
+    day = daily.Day.__new__(daily.Day)
+    day.a = type("A", (), {"audit": 0, "max_odd": 0.3, "date": "2026-12-03"})
+    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
+    day.today, day.audits, day.audit_usd, day.bad_lines = [], [], 0.0, 0
+    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0}, set(holdout), []
+    day.traj = audit.TrajIndex(tmp_path / "idx.jsonl")
+    day.out = {k: tmp_path / "out" / k for k in ("train", "held", "dropped")}
+    return day
+
+
+def test_sort_keeps_holdout_people_out_of_train(tmp_path):
+    trace = [{"persona": p, "sim_run": r, "task": 0, "action": {"do": "press", "module": m}}
+             for p, r, m in (("p1", "r1", "行事曆"), ("p2", "r2", "整理"))]
+    events = [{"tags": {"persona": p, "run_id": r}} for p, r in (("p1", "r1"), ("p2", "r2"))]
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in trace), encoding="utf-8")
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in events), encoding="utf-8")
+    day = _sort_day(tmp_path, {"p1"})
+    day.sort(tmp_path, [{"persona": "p1", "run_id": "r1"}, {"persona": "p2", "run_id": "r2"}])
+    train, held = day.out["train"], day.out["held"]
+    for name in ("trace.jsonl", "events.jsonl", "summary.json"):
+        assert "p1" not in (train / name).read_text() and "p2" in (train / name).read_text()
+        assert "p1" in (held / name).read_text() and "p2" not in (held / name).read_text()
+
+
+def test_spend_is_saved_even_if_the_day_crashes(tmp_path, monkeypatch):
+    meter = {"usd": 0.0}
+    monkeypatch.setattr(daily, "client_with_meter", lambda: (None, meter))
+    args = type("A", (), {"root": tmp_path, "date": "2026-12-03", "budget": 5.0, "month_cap": 175.0, "hours": 1,
+                          "dry_run": False})
+    calls = []
+
+    def wave(self):
+        calls.append(1)
+        meter["usd"] += 0.3
+        if len(calls) == 2:
+            raise RuntimeError("API 限流")
+        return True
+
+    monkeypatch.setattr(daily.Day, "wave", wave)
+    day = daily.Day(args)
+    with pytest.raises(RuntimeError):
+        day.run()
+    spent = json.loads((tmp_path / "spend.json").read_text())["2026-12"]["days"]["2026-12-03"]
+    assert spent == 0.6  # 兩輪都花了錢，第二輪出錯也記得到
+    assert not day.work.exists()  # 暫存資料夾也清掉了
