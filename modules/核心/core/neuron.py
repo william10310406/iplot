@@ -90,6 +90,6 @@ def fire(state: dict, names: list[str], seed: int) -> list[dict]:
     lit = [{"name": n, "strength": round(weight[n] / total, 4), "dice": False} for n in order[:K] if seen[n]]
     rng, rest = random.Random(seed), order[len(lit):]
     if rest and rng.random() < float(state.get("eps", EPS)):
-        pick = rng.choices(rest, weights=[weight[n] for n in rest])[0]
+        pick = rng.choices(rest, weights=[1 / weight[n] for n in rest])[0]  # 越少走的越容易抽到
         lit = lit[:K - 1] + [{"name": pick, "strength": round(weight[pick] / total, 4), "dice": True}]
     return lit

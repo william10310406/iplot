@@ -416,3 +416,32 @@ def test_a_module_from_the_workshop_does_not_carry_what_was_pressed_after_it(two
     [mind] = (two / ".local" / "neurons").iterdir()
     assert neuron.read(mind)["out"] == {"乙": 1, "丙": 1}
     assert memory_of(two, "乙")["out"] == {"甲": 1}  # 自己的模組照舊記在自己的資料夾
+
+
+def test_the_dice_favours_the_links_used_least():
+    state = {"out": {"B": 20, "C": 10, "D": 8, "E": 7}, "eps": 1.0}
+    picks = [neuron.fire(state, NAMES, seed=seed)[-1]["name"] for seed in range(200)]
+    assert picks.count("F") + picks.count("A") > 3 * picks.count("E")  # 沒走過的比第四常用的更常被提
+
+
+def test_a_start_asked_by_a_worker_is_not_a_press(two, monkeypatch):
+    """模組在工作程序裡 app.start：經管道交回主程序（worker._serve），不算使用者按的。"""
+    from core import worker
+
+    class Now:
+        def __init__(self, target, args=(), kwargs=None, daemon=None):
+            self.go = lambda: target(*args, **(kwargs or {}))
+
+        def start(self):
+            self.go()
+
+    class Pipe:
+        def send(self, reply):
+            self.reply = reply
+
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    monkeypatch.setattr("core.core.threading.Thread", Now)
+    pipe = Pipe()
+    worker._serve(core, pipe, 1, "start", (next(m for g in core.top() for m in g.modules if m.name == "乙"),))
+    assert pipe.reply[2] is True and core.last[0].name == "甲" and not (two / "modules" / "甲" / ".local").exists()
