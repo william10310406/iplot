@@ -197,7 +197,7 @@ def run(app):
 | 成員 | 用途 |
 |---|---|
 | `core.panel_api` | 這張表的版本：面板開之前先看，太舊就丟例外、退到救援面板 |
-| `core.view = 面板` | 把自己接上去：之後核心要說的話（訊息、錯誤、對話框）都交給它。`show(groups)` 收到最上層的每一組（`Group`：`label`、`level`、`root`、`modules`、`note`）。面板要做到 `show`、`log`、`report`、`ask`、`confirm`、`page`、`choose_files`、`choose_folder`，可以多做 `paging`、`restart` 與 `name` |
+| `core.view = 面板` | 把自己接上去：之後核心要說的話（訊息、錯誤、對話框）都交給它。`show(groups)` 收到最上層的每一組（`Group`：`label`、`level`、`root`、`modules`、`note`）。面板要做到 `show`、`log`、`report`、`ask`、`confirm`、`page`、`choose_files`、`choose_folder`，可以多做 `paging`、`restart`、`name` 與 `signal(info, lit)`（剛按完的 `info` 這顆神經元亮起了誰：`[{name, folder, strength, dice}]`，`folder` 是那一格模組的資料夾，空的就熄掉，D194） |
 | `core.config` | `config.py` 讀出來的設定 |
 | `core.top()` | 每個根目錄最上層的模組，一個根目錄一組；每次都重新看磁碟 |
 | `core.children_of(info)` | `info` 底下的模組（面板進到下一層時畫的那些） |

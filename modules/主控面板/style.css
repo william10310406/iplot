@@ -102,6 +102,11 @@ img.icon { object-fit: cover; background: none; }
 .badge { position: absolute; display: grid; place-items: center; width: 19px; height: 19px; padding: 0;
   border-radius: 50%; font-size: 11px; line-height: 1; }
 .badge.warn { right: -7px; top: -5px; background: var(--danger); color: var(--on-accent); font-weight: 700; }
+.tile.glow { box-shadow: 0 0 calc(6px + 18px * var(--glow)) var(--accent); }  /* 舊的 WebKit 沒有 color-mix：照樣亮，只是不分深淺 */
+@supports (color: color-mix(in srgb, red 50%, transparent)) {
+  .tile.glow { box-shadow: 0 0 calc(6px + 18px * var(--glow)) color-mix(in srgb, var(--accent) calc(30% + 60% * var(--glow)), transparent); }
+}
+.badge.dice { left: -7px; top: -5px; background: var(--surface); border: 1px solid var(--line); font-size: 11px; }
 .badge.kids { right: -7px; bottom: -5px; background: var(--surface); border: 1px solid var(--line); }
 .badge.kids:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .label { max-width: 100%; overflow: hidden; font-size: 12.5px; line-height: 1.3; text-align: center;

@@ -116,7 +116,7 @@ def test_app_js_defines_every_entry_python_calls():
     web = (UI / "panel_web.py").read_text(encoding="utf-8")
     called = set(re.findall(r"self\._(?:js|dialog)\(\"(\w+)\"", web))
     defined = set(re.findall(r"^iplot\.(\w+) = ", _page("app.js"), re.M))
-    assert called == defined == {"init", "show", "log", "report", "ask", "confirm", "offer", "busy", "menu"}
+    assert called == defined == {"init", "show", "log", "report", "ask", "confirm", "offer", "busy", "menu", "signal"}
 
 
 def test_index_html_loads_style_then_custom_css_then_script():
