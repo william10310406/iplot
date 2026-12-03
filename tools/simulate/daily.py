@@ -11,7 +11,8 @@
 3. 每個新人物跑 1～2 段（sim.py --seed：每段的狀況與意外照他的屬性抽，variety.py），偶爾一輪用 Sonnet。
    run 編號避開考卷來源（eval-source-runs.json）。
 4. 跑完比操作軌跡（audit.py）：同一個操作模式已經收夠的，那一段放 daily-dropped/日期/，不進訓練。
-5. 收尾：Sonnet 抽查一些人（不是生人的那個模型），寫 report.md（格子覆蓋、軌跡相似度、模式數、去重、抽查、隨機 10 人）
+5. 每輪抽 2 段請 Sonnet 看（不是生人的那個模型，一天約 20 段）：判不合理的那段放 daily-dropped/；
+   不合理超過三成就停下當天的批次。收尾寫 report.md（格子覆蓋、軌跡相似度、模式數、去重、抽查、隨機 10 人）
    和 day.json。花費每輪記進帳本 spend.json；整月（含保留給審查機器人的）到上限就不跑。
 """
 
@@ -126,7 +127,8 @@ def main(argv=None):
     ap.add_argument("--holdout", type=float, default=0.3, help="還沒湊滿考卷人數時，新人物有幾成留作考卷")
     ap.add_argument("--holdout-target", type=int, default=300, help="「沒見過的人」考卷固定收幾個人物，收滿就不再加")
     ap.add_argument("--sonnet-share", type=float, default=0.1, help="幾成的輪次用 Sonnet 當大腦")
-    ap.add_argument("--audit", type=int, default=20, help="收尾時請 Sonnet 抽查幾個人")
+    ap.add_argument("--audit", type=int, default=20, help="一天請 Sonnet 抽查幾段（每輪 2 段，判不合理的不進訓練）")
+    ap.add_argument("--max-odd", type=float, default=0.3, help="抽查判不合理超過這個比例就停下當天的批次")
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--dry-run", action="store_true")
@@ -159,7 +161,9 @@ class Day:
         self.traj_today: list[dict] = []
         self.sim_usd, self.waves, self.stop = 0.0, 0, ""
         self.sampler = grid.Sampler(self.rng)
-        self.dropped = {"personas": 0, "runs": 0}
+        self.dropped = {"personas": 0, "runs": 0, "audit": 0}
+        self.audits: list[dict] = []
+        self.audit_usd = 0.0
         self.client, self.meter = None, {"usd": 0.0}
 
     def spent(self) -> float:
@@ -185,7 +189,7 @@ class Day:
         if a.dry_run or limit <= 0.1:
             return {"limit": limit}
         self.client, self.meter = client_with_meter()
-        per_wave, room = 0.0, limit - 0.4  # 留一點給收尾的抽查
+        per_wave, room = 0.0, limit - 0.1
         while time.time() - self.t0 < a.hours * 3600:
             if self.spent() + max(per_wave, 0.05) * 1.2 > room:
                 self.stop = "今天的預算用完"
@@ -244,6 +248,9 @@ class Day:
         if not summary or bad > len(summary) / 2:
             self.stop = f"第 {self.waves} 輪有一半以上壞掉，停下來看"
             return False
+        if self.too_odd():
+            self.stop = f"Sonnet 抽查不合理超過 {self.a.max_odd:.0%}，停下來看"
+            return False
         return True
 
     def sort(self, work: Path, summary: list[dict]) -> None:
@@ -257,11 +264,34 @@ class Day:
             self.traj_today.append(r)
             fate[run] = "train" if r["keep"] else "dropped"
             self.dropped["runs"] += not r["keep"]
+        self.check(work, fate)
         dirs = route(work, lambda persona, run: fate.get(run, "held" if persona in self.holdout else "train"))
         for k, d in dirs.items():
             rows = [x for x in summary if fate.get(x.get("run_id"), "held" if x.get("persona") in self.holdout else "train") == k]
             if rows:
                 append(self.out[k], d, rows)
+
+    def check(self, work: Path, fate: dict[str, str]) -> None:
+        """每輪抽 2 段請 Sonnet 看（一天約 audit 段）；判不合理的那段改放 dropped，不進訓練。"""
+        if len(self.audits) >= self.a.audit:
+            return
+        by_id = {p["id"]: p for p in self.today}
+        sess = self.audit.sessions(work / "trace.jsonl")
+        cands = [run for run, f in fate.items() if f == "train" and sess[run]["persona"] in by_id]
+        before = self.meter["usd"]
+        for run in self.rng.sample(cands, min(2, len(cands), self.a.audit - len(self.audits))):
+            s = sess[run]
+            v = {"persona": s["persona"], "run": run, **self.audit.check(self.client, by_id[s["persona"]], s)}
+            self.audits.append(v)
+            if v.get("reasonable") == "no":
+                fate[run] = "dropped"
+                self.dropped["audit"] += 1
+        self.audit_usd += self.meter["usd"] - before
+
+    def too_odd(self) -> bool:
+        """抽查到 6 段以上、判不合理超過三成：這天的資料可能有系統性問題，停下來。"""
+        n = len(self.audits)
+        return n >= 6 and sum(x.get("reasonable") == "no" for x in self.audits) / n > self.a.max_odd
 
     def finish(self) -> dict:
         def rows(k):
@@ -272,21 +302,18 @@ class Day:
             return {"folder": str(self.out[k]), "personas": len({x.get("persona") for x in r}), "runs": len(r),
                     "steps": sum(x.get("steps", 0) for x in r)}
 
-        before = self.meter["usd"]
         sess = {}
         for k in self.out:
             sess |= self.audit.sessions(self.out[k] / "trace.jsonl")
-        by_id = {p["id"]: p for p in self.today}
-        mine = [s for s in sess.values() if s["persona"] in by_id]
-        pick = self.rng.sample(mine, min(self.a.audit, len(mine)))
-        audits = [{"persona": s["persona"], **self.audit.check(self.client, by_id[s["persona"]], s)} for s in pick]
+        audits = self.audits
         self.save()
         known = {r["pattern"] for r in self.traj.rows if r["date"] != self.a.date}
-        day = {"date": self.a.date, "usd": round(self.spent(), 3), "persona_gen_usd": round(before - 0, 3),
-               "audit_usd": round(self.meter["usd"] - before, 3), "waves": self.waves, "stop": self.stop,
+        day = {"date": self.a.date, "usd": round(self.spent(), 3), "persona_gen_usd": round(self.meter["usd"] - self.audit_usd, 3),
+               "audit_usd": round(self.audit_usd, 3), "waves": self.waves, "stop": self.stop,
                "train": part("train"), "heldout": part("held"), "dropped": part("dropped"),
                "heldout_total": len(self.holdout), "dedup": {"personas_dropped": self.dropped["personas"],
-                                                             "runs_dropped": self.dropped["runs"]},
+                                                             "runs_dropped": self.dropped["runs"],
+                                                             "audit_dropped": self.dropped["audit"]},
                "new_patterns": len({t["pattern"] for t in self.traj_today} - known),
                "audit": {"n": len(audits), "reasonable": sum(x.get("reasonable") == "yes" for x in audits),
                          "consistent": sum(x.get("consistent") == "yes" for x in audits)},

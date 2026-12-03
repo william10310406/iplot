@@ -72,3 +72,21 @@ def test_month_cap_limits_today(tmp_path):
     ledger = {"2026-12": {"before": 33, "reserve": 20, "days": {"2026-12-03": 4.0}}}
     assert daily.month_spent(ledger, "2026-12") == 57
     assert daily.cost({"model": "claude-haiku-5-5", "input": 1_000_000, "output": 0}) == 0.10
+
+
+def test_audit_drops_unreasonable_runs_and_stops_the_day(tmp_path, monkeypatch):
+    lines = [{"persona": "p1", "sim_run": f"r{i}", "task": 0, "action": {"do": "quit"}} for i in range(2)]
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+    day = daily.Day.__new__(daily.Day)
+    day.a = type("A", (), {"audit": 20, "max_odd": 0.3})
+    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
+    day.today, day.audits, day.audit_usd = [{"id": "p1", "tasks": ["看行事曆"]}], [], 0.0
+    day.dropped = {"personas": 0, "runs": 0, "audit": 0}
+    verdicts = iter(["no", "yes"])
+    monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": next(verdicts), "consistent": "yes"})
+    fate = {"r0": "train", "r1": "train"}
+    day.check(tmp_path, fate)
+    assert sorted(fate.values()) == ["dropped", "train"] and day.dropped["audit"] == 1
+    assert not day.too_odd()  # 才 2 段，不夠判斷
+    day.audits += [{"reasonable": "no"}] * 2 + [{"reasonable": "yes"}] * 2
+    assert day.too_odd()  # 6 段裡 3 段不合理
