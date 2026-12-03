@@ -14,3 +14,21 @@ def test_gradient_checkpointing_is_on_by_default():
 
 def test_no_grad_ckpt_turns_it_off():
     assert train_torch.args(["data", "--out", "o", "--no-grad-ckpt"]).grad_ckpt is False
+
+
+class _Model:
+    def __init__(self):
+        self.calls = []
+
+    def gradient_checkpointing_enable(self):
+        self.calls.append("ckpt")
+
+    def enable_input_require_grads(self):
+        self.calls.append("grads")
+
+
+def test_setup_turns_checkpointing_on_only_when_asked():
+    on, off = _Model(), _Model()
+    train_torch.checkpointing(on, train_torch.args(["data", "--out", "o"]))
+    train_torch.checkpointing(off, train_torch.args(["data", "--out", "o", "--no-grad-ckpt"]))
+    assert on.calls == ["ckpt", "grads"] and off.calls == []
