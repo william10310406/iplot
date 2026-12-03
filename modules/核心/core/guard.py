@@ -90,13 +90,13 @@ def declared(file: Path) -> dict:
                 net = ast.literal_eval(node.value)
             except (ValueError, TypeError, RecursionError, MemoryError):  # 不能當鍵的值、太深：當成沒申報，不讓工作程序掛掉
                 return {}
-            return {str(k).lower(): v for k, v in net.items() if narrow(str(k).lower())} if isinstance(net, dict) else {}
+            return {str(k).lower().strip("."): v for k, v in net.items() if narrow(str(k).lower())} if isinstance(net, dict) else {}
     return {}
 
 
 def narrow(host: str) -> bool:
     """申報的主機要看得出是哪一台：不是頂級網域（com）、國家的公共後綴（co.uk、com.tw），也不是誰都能開子網域的（github.io）。"""
-    parts = host.strip(".").split(".")
+    parts = (host := host.strip(".")).split(".")  # 尾端一個點（github.io.）是同一個名字
     if len(parts) < 2 or host in SUFFIX:
         return False
     return not (len(parts) == 2 and len(parts[1]) == 2 and parts[0] in ("co", "com", "net", "org", "edu", "gov", "ac", "or", "ne", "idv", "go"))
@@ -249,6 +249,7 @@ class Guard:
         self._count = 0  # 這次執行被擋幾次
         self._wrapped: list[tuple] = []  # 包上去的每一層：(物件, 名字, 原本的, 包好的)
         self._sent: Any = weakref.WeakKeyDictionary()  # 每個連線送過的（看拆開送的誘餌與代理要求）
+        self._foreign: dict[str, bool] = {}  # 每個資料夾是不是別的工作坊模組的
         self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
 
     def picked(self, name: str, result: Any) -> Any:
@@ -374,6 +375,16 @@ class Guard:
             return "kernel"
         return "other" if path.startswith(self.home) else ""
 
+    def foreign(self, path: str) -> bool:
+        """這個檔是不是在別的從工作坊裝來的模組裡（上層到 iPLoT 資料夾之間有 .origin；跟 worker.outsider 同一套）。"""
+        folder = os.path.dirname(path)
+        if folder not in self._foreign:
+            f, found = Path(folder), False
+            while not found and str(f) + os.sep not in self.home and f != f.parent:  # 只看到 iPLoT 資料夾為止
+                found, f = (f / ".origin").exists(), f.parent
+            self._foreign[folder] = found
+        return self._foreign[folder]
+
     def who(self, frame: Any = None) -> bool:
         """這一刻是不是這個模組在做。由內往外看：碰到它自己的檔之前，最外一層核心是 app.py（它經過 app 交出去）就不算它的；
         直接叫核心、別的模組的函式還是算它的。完全沒有它的檔：核心的執行緒不算，它開的執行緒、它造的程式碼算。"""
@@ -381,6 +392,8 @@ class Guard:
         while frame is not None:
             path = frame.f_code.co_filename
             kind = "" if path == __file__ else self.owner(path)
+            if kind == "other" and self.foreign(path):  # 別的工作坊模組替它做：一樣守（不給同一包的兄弟洗白）
+                kind = "mine"
             if kind == "mine":
                 return entry is None or not entry.startswith(self.door)
             if kind == "kernel":  # 核心的檔名、globals 都借得到：程式碼本身得是那個已經載入的核心模組裡的
@@ -443,7 +456,7 @@ class Guard:
     def binding(self, event: str, args: tuple) -> None:
         """開伺服器讓別人連進來拿東西，也是往外送：只准綁自己這台；本機的 AF_UNIX 是建一個檔，照改檔看。"""
         where = args[1]
-        if isinstance(where, tuple) and where and not loopback(str(where[0])):
+        if isinstance(where, tuple) and where and not (loopback(str(where[0])) or str(where[0]).lower() == "localhost"):
             self.caught("undeclared", f"bind {where[0] or '0.0.0.0'}")
         elif isinstance(where, (str, bytes)) and where[:1] not in ("", "\0", b"\0"):
             self.outside(where, None)
@@ -595,7 +608,7 @@ class Guard:
 
     def reach(self, host: Any) -> None:
         """連 host：自己這台一律可以；申報過的主機與它的子網域、它解析出來的位址可以；其他是偷連。"""
-        host = (host.decode() if isinstance(host, bytes) else str(host)).lower().strip("[]")
+        host = (host.decode() if isinstance(host, bytes) else str(host)).lower().strip("[]").rstrip(".")
         if host in self.local or loopback(host) or host in self.ips:
             return
         if not any(host == h or host.endswith("." + h) for h in self.net):

@@ -987,3 +987,21 @@ def test_every_wrapped_function_is_in_the_seal(tmp_path):
         count = int(done.stdout.split()[-1])
         assert json.loads(cases.read_text(encoding="utf-8").splitlines()[-1])["kind"] == "tamper", i
     assert count and count >= 10
+
+
+def test_round_eleven_rules_in_this_process(tmp_path):
+    """審查第十一輪：綁 localhost 只給自己這台用；申報尾端加點（github.io.）不能整個放行；別的工作坊模組替它做的照樣守。"""
+    fence, folder, said = _fence(tmp_path, net="{'github.io.': '全部', 'api.weather.invalid.': '城市'}")
+    assert fence.net == {"api.weather.invalid": "城市"}
+    assert not _blocked(fence.judge, "socket.bind", (None, ("localhost", 0)))
+    assert _blocked(fence.judge, "socket.bind", (None, ("", 0)))
+    assert _blocked(fence.judge, "socket.getaddrinfo", ("evil.github.io.", 443, 0, 0, 0))
+    assert not _blocked(fence.judge, "socket.getaddrinfo", ("api.weather.invalid.", 443, 0, 0, 0))
+    (tmp_path / "modules" / "兄弟" / "深").mkdir(parents=True)
+    (tmp_path / "modules" / "兄弟" / ".origin").write_text("工作坊", encoding="utf-8")
+    (tmp_path / "modules" / "隨附").mkdir()
+    brother, bundled = str(tmp_path / "modules" / "兄弟" / "深" / "p.py"), str(tmp_path / "modules" / "隨附" / "iplot.py")
+    assert fence.foreign(brother) and not fence.foreign(bundled)
+    asks = lambda file: _made("def ask():\n    return fence.who()\n", file, "ask", {"fence": fence})()  # noqa: E731
+    assert asks(brother) is True  # 只有兄弟的程式在堆疊上（像它提供的角色在這個程序裡跑）：算它的，照樣守
+    assert asks(bundled) is False  # 隨附模組替它做的照舊不算
