@@ -1,4 +1,4 @@
-"""每天一批模擬資料：很多新人物、每人短短一兩段，用到當天預算為止，附把關報告（2026-12-03 起每天跑）。
+"""每天一批模擬資料：很多新人物、每人兩段（先寫模組、再做今天的事），用到當天預算為止，附把關報告（D195）。
 
     SIM_ANTHROPIC_API_KEY=... python3 tools/simulate/daily.py --root /mnt/project-files/sim
     python3 tools/simulate/daily.py --root ... --dry-run          # 只看今天能花多少
@@ -8,7 +8,8 @@
    描述跟已有的人太像就丟掉（字的雙字組 Jaccard）。存進 personas-all.json，每人帶 attrs。
 2. 頭幾天以人物為單位挑 300 人當「沒見過的人」考卷：紀錄寫到 daily-heldout/日期/，名單在 holdout-personas.json，
    永遠不進訓練。
-3. 每個新人物跑 1～2 段（sim.py --seed：每段的狀況與意外照他的屬性抽，variety.py），偶爾一輪用 Sonnet。
+3. 每個新人物跑 2 段（sim.py --keep-home：同一個資料夾接著用；--seed：每段的狀況與意外照屬性抽，variety.py），
+   偶爾一輪用 Sonnet。
    run 編號避開考卷來源（eval-source-runs.json）。
 4. 跑完比操作軌跡（audit.py）：同一個操作模式已經收夠的，那一段放 daily-dropped/日期/，不進訓練。
 5. 每輪抽 2 段請 Sonnet 看（不是生人的那個模型，一天約 20 段）：判不合理的那段放 daily-dropped/；
@@ -297,23 +298,12 @@ class Day:
         return True
 
     def sort(self, work: Path, summary: list[dict]) -> None:
-        """比軌跡、分去處：考卷的人 → held；模式收夠了 → dropped；其餘 → train。"""
+        """比軌跡、分去處：考卷的人 → held；模式收夠了、抽查不合理、壞掉 → dropped；其餘 → train。
+        每段的去處只記在 fate 一張表；軌跡、事件、summary 三處都只查這張表，查不到（沒有軌跡）一律 dropped。"""
         sess = self.audit.sessions(work / "trace.jsonl")
-        done = {x.get("run_id") for x in summary if x.get("status") == "done"}
-
-        def where(persona, run) -> str:
-            """一段的去處（軌跡、事件、summary 三處都用這一個）：已判定的照判定；壞掉、逾時、沒有結果的段落
-            不進訓練（考卷的人照樣放 held）。"""
-            if run in fate:
-                return fate[run]
-            if run not in sess:  # summary 有、軌跡沒有（逾時整組殺掉時 parts 還沒併）：沒有資料可收
-                return "dropped"
-            return self.default(persona) if run in done or persona in self.holdout else "dropped"
-
-        fate: dict[str, str] = {}
-        fate.update({run: where(s["persona"], run) for run, s in sess.items()})
-        seen = {(x.get("persona"), x.get("run_id")) for x in summary} | {(s["persona"], r) for r, s in sess.items()}
-        self.dropped["broken"] += sum(where(p, r) == "dropped" for p, r in seen)  # 壞掉、逾時：有結果的和只有軌跡的都算
+        fate = self.first_fate(sess, {x.get("run_id") for x in summary if x.get("status") == "done"})
+        seen = {x.get("run_id") for x in summary} | set(sess)
+        self.dropped["broken"] += sum(fate.get(r, "dropped") == "dropped" for r in seen)  # 壞掉、逾時、沒有軌跡
         self.check(fate, sess)  # 先抽查：被判不合理的段落不登記進軌跡索引，不佔模式的名額
         for run, s in sess.items():
             if fate[run] != "train":
@@ -322,12 +312,18 @@ class Day:
             self.traj_today.append(r)
             fate[run] = "train" if r["keep"] else "dropped"
             self.dropped["runs"] += not r["keep"]
-        dirs, bad = route(work, where)
+        dirs, bad = route(work, lambda persona, run: fate.get(run, "dropped"))
         self.bad_lines += bad
         for k, d in dirs.items():
-            rows = [x for x in summary if where(x.get("persona"), x.get("run_id")) == k]
+            rows = [x for x in summary if fate.get(x.get("run_id"), "dropped") == k]
             if rows:
                 append(self.out[k], d, rows)
+
+    def first_fate(self, sess: dict[str, dict], done: set) -> dict[str, str]:
+        """有軌跡的每一段一開始去哪：跑完的照 default（考卷的人 held，其餘 train）；壞掉、逾時的不進訓練，
+        但考卷的人照樣放 held（考卷不能因為壞了就換成別人）。summary 有、軌跡沒有的不在表上。"""
+        return {run: self.default(s["persona"]) if run in done or s["persona"] in self.holdout else "dropped"
+                for run, s in sess.items()}
 
     def default(self, persona) -> str:
         """一段還沒有其他判定時的去處：考卷的人一律 held，其餘 train。"""

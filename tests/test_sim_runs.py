@@ -146,3 +146,18 @@ def test_keep_home_runs_one_persons_runs_in_order_in_one_folder(tmp_path, monkey
         mine = [x for x in seen if x[0] == pid]
         assert [t for _, t, _ in mine] == ["0", "1"]  # 先寫模組那段，再做今天的目的
         assert len({h for _, _, h in mine}) == 1 and mine[0][2].endswith(f"{pid}-home")
+
+
+def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch, capsys):
+    """daily.py 從這些行算錢：16 個執行緒同時印，每一行都要讀得回來。"""
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": f"p{i}", "today": "t"} for i in range(40)]), encoding="utf-8")
+
+    def fake_run(cmd, **kw):
+        pid = cmd[cmd.index("--one") + 1]
+        return type("R", (), {"stdout": json.dumps({"persona": pid, "usage": {"input": 1}}), "stderr": ""})
+
+    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--brain", "random", "--jobs", "16"])
+    lines = [x for x in capsys.readouterr().out.splitlines() if x.strip()]
+    assert sorted(json.loads(x)["persona"] for x in lines) == sorted(f"p{i}" for i in range(40))

@@ -25,6 +25,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -637,6 +638,16 @@ def _with_task(persona: dict, i: int) -> dict:
     return p
 
 
+PRINT = threading.Lock()
+
+
+def _emit(row: dict) -> None:
+    """一段的結果印成一行。幾個執行緒同時印會黏成一行；daily.py 從這些行算錢（finished），一行要一次寫完。"""
+    with PRINT:
+        sys.stdout.write(json.dumps(row, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
 def _merge(out: Path, parts: list[Path]) -> None:
     """每個子程序寫自己的資料夾（平行時才不會互相插行），最後併成一份。"""
     for name in ("events.jsonl", "trace.jsonl", "surprise.jsonl"):
@@ -727,7 +738,7 @@ def main(argv=None):
             out = {}
         if "persona" not in out:  # 子程序沒印出結果（當掉或被砍）：記成 failed，附上錯誤輸出
             out = {"persona": p["id"], "task": r, "status": "failed", "stderr": res.stderr[-1500:]}
-        print(json.dumps(out, ensure_ascii=False), flush=True)
+        _emit(out)
         return out, part
 
     units = [[x] for x in enumerate(jobs)]
