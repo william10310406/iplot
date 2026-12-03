@@ -321,10 +321,10 @@ class Day:
         work = self.work / f"w{self.waves}"
         before = stamp(a.root)
         summary = run_wave(a, ids, model, int(a.date.replace("-", "")) * 1000 + self.waves, 2, work)  # 第 1 段寫模組、第 2 段做今天的目的（接著用同一個資料夾）
+        self.sim_usd += sum(cost(x.get("usage")) for x in summary)  # 先記錢：等一下停下來也要記得到
         if stamp(a.root) != before:  # 人物寫的程式跑在 sim.py 裡，走得出沙盒；帳本、名單被動過就不能再信
             self.stop = f"第 {self.waves} 輪跑完，{a.root} 底下的帳本或名單被改過，停下來看"
             return False
-        self.sim_usd += sum(cost(x.get("usage")) for x in summary)
         self.sort(work, summary)
         self.save()
         bad = sum(x.get("status") != "done" for x in summary)

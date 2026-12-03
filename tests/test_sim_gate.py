@@ -349,3 +349,24 @@ def test_state_files_changed_during_a_wave_are_noticed(tmp_path):
     assert daily.stamp(tmp_path) == before
     (tmp_path / "spend.json").write_text('{"2026-12": {}}', encoding="utf-8")  # 人物寫的程式走出沙盒改了帳本
     assert daily.stamp(tmp_path) != before
+
+
+def test_wave_that_touched_the_ledger_still_records_its_spend(tmp_path, monkeypatch):
+    meter = {"usd": 0.0}
+    monkeypatch.setattr(daily, "client_with_meter", lambda: (None, meter))
+    args = type("A", (), {"root": tmp_path, "date": "2026-12-03", "budget": 5.0, "month_cap": 175.0, "hours": 1,
+                          "dry_run": False, "sonnet_share": 0.0, "wave": 20, "reserve": 20.0, "holdout": 0.0,
+                          "holdout_target": 0})
+
+    def fake_wave(a, ids, model, seed, runs, work):
+        (tmp_path / "spend.json").write_text("{}", encoding="utf-8")  # 人物的程式走出沙盒，改了帳本
+        return [{"persona": ids[0], "run_id": "r1", "status": "done",
+                 "usage": {"model": daily.WRITER, "input": 1_000_000, "output": 0}}]
+
+    monkeypatch.setattr(daily, "run_wave", fake_wave)
+    monkeypatch.setattr(daily.Day, "new_people", lambda self, n: [{"id": "p1", "name": "甲", "who": "x", "computer_skill": "1/5", "patience": "低", "habits": "", "tasks": []}])
+    day = daily.Day(args)
+    day.run()
+    assert "被改過" in day.stop
+    spent = json.loads((tmp_path / "spend.json").read_text(encoding="utf-8"))["2026-12"]["days"]["2026-12-03"]
+    assert spent == pytest.approx(0.10)  # 這一輪 Haiku 一百萬 token 輸入的錢照樣記進帳本

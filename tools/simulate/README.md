@@ -77,4 +77,5 @@ python3 tools/simulate/daily.py --root /mnt/project-files/sim --budget 5
 - 限制：人物寫的模組跟大腦在同一個程序跑。daily.py 不把金鑰放進 sim.py 的環境變數：給一個權限 600 的檔，
   sim.py 一啟動就讀出來、刪檔，再用管線交給每個人物的子程序（`/proc/self/environ` 與磁碟上都沒有）。但同程序的模組碼仍摸得到大腦的 client；
   要真的隔開得把模組放到另一個程序跑（D195 沒選的第三項）。
+  所以模擬用的金鑰最好是另外一把、在 Anthropic Console 設了每月用量上限的，不要用主金鑰。每輪跑完會比對 `--root` 底下帳本與名單的大小和修改時間，被動過就停。
 - 花費記在 `spend.json`（每月：之前的花費、保留給審查機器人的、每天）；整月到 `--month-cap` 就不跑。
