@@ -120,10 +120,13 @@ class Dedup:
         return best
 
     def accept(self, p: dict) -> tuple[bool, float]:
-        """不太像也沒撞名就收進來（之後的人也要跟它比）。"""
+        """描述不太像就收進來（之後的人也要跟它比）。撞名不丟人，名字後面加區別字（人已經花錢生了）。"""
         sim = self.closest(p)
-        if p.get("name") in self.names or sim >= self.limit:
+        if sim >= self.limit:
             return False, sim
+        base, k = p.get("name"), 2
+        while p.get("name") in self.names:
+            p["name"], k = f"{base}{k}", k + 1
         self.names.add(p.get("name"))
         i = len(self.grams)
         self.grams.append(bigrams(p))

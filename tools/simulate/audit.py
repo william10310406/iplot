@@ -145,7 +145,8 @@ def report(day: dict, personas: list[dict], sess: dict, traj: list[dict], audits
            f"花費 {day['usd']} 美元（生人物 {day['persona_gen_usd']}、抽查 {day.get('audit_usd', 0)}），停下原因：{day['stop']}。",
            f"新人物 {len(personas)} 人（描述太像丟掉 {day['dedup']['personas_dropped']} 人），"
            f"跑了 {len(traj)} 段；軌跡跟已收的太像、不進訓練 {day['dedup']['runs_dropped']} 段；"
-           f"Sonnet 抽查判不合理、不進訓練 {day['dedup'].get('audit_dropped', 0)} 段。",
+           f"Sonnet 抽查判不合理、不進訓練 {day['dedup'].get('audit_dropped', 0)} 段；"
+           f"壞掉或逾時、不進訓練 {day['dedup'].get('broken_dropped', 0)} 段。",
            f"收進訓練：{day['train']['personas']} 人、{day['train']['runs']} 段、{day['train']['steps']} 步，在 `{day['train']['folder']}`。",
            f"「沒見過的人」考卷：今天 {day['heldout']['personas']} 人、{day['heldout']['runs']} 段，在 `{day['heldout']['folder']}`"
            f"（累計 {day['heldout_total']} 人，名單 holdout-personas.json）。", "",

@@ -19,7 +19,7 @@ def _day_for_sort(tmp_path, holdout=(), today=(), audit_n=0):
     day.a = type("A", (), {"audit": audit_n, "max_odd": 0.3, "date": "2026-12-03"})
     day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
     day.today, day.audits, day.audit_usd, day.bad_lines = list(today), [], 0.0, 0
-    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0}, set(holdout), []
+    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0, "broken": 0}, set(holdout), []
     day.traj = audit.TrajIndex(tmp_path / "idx.jsonl")
     day.out = {k: tmp_path / "out" / k for k in ("train", "held", "dropped")}
     return day
@@ -54,7 +54,8 @@ def test_dedup_drops_near_copies_and_same_names():
     a = {"name": "小林", "who": "化學系博士生，管儀器排程", "habits": "按很快常按錯再回頭", "tasks": ["幫學弟排下週的儀器時段"]}
     d = grid.Dedup([a])
     assert d.accept(dict(a, name="小王"))[0] is False
-    assert d.accept(dict(a, name="小林", who="完全不同的人"))[0] is False
+    other = {"name": "小林", "who": "完全不同的人：經濟系系辦", "habits": "只用滑鼠", "tasks": ["寄公文"]}
+    assert d.accept(other)[0] is True and other["name"] == "小林2"  # 撞名不丟人，加區別字
     ok, sim = d.accept({"name": "阿珠", "who": "會計系工讀生", "habits": "只看中文", "tasks": ["印出報帳單"]})
     assert ok and sim < 0.45
 
@@ -118,7 +119,7 @@ def test_audit_drops_unreasonable_runs_and_stops_the_day(tmp_path, monkeypatch):
     verdicts = iter(["no", "yes"])
     monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": next(verdicts), "consistent": "yes"})
     fate = {"r0": "train", "r1": "train"}
-    day.check(tmp_path, fate)
+    day.check(fate, audit.sessions(tmp_path / "trace.jsonl"))
     assert sorted(fate.values()) == ["dropped", "train"] and day.dropped["audit"] == 1
     assert not day.too_odd()  # 才 2 段，不夠判斷
     day.audits += [{"reasonable": "no"}] * 2 + [{"reasonable": "yes"}] * 2
@@ -140,10 +141,10 @@ def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypat
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in steps), encoding="utf-8")
     day = _day_for_sort(tmp_path, today=[{"id": "p1", "tasks": ["看行事曆"]}], audit_n=1)
     monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": "no", "consistent": "no"})
-    summary = [{"persona": "p1", "run_id": s["sim_run"]} for s in steps]
+    summary = [{"persona": "p1", "run_id": s["sim_run"], "status": "done"} for s in steps]
     day.sort(tmp_path, summary)
     kept = json.loads((day.out["train"] / "summary.json").read_text())
-    assert day.dropped == {"personas": 0, "runs": 0, "audit": 1}
+    assert day.dropped == {"personas": 0, "runs": 0, "audit": 1, "broken": 0}
     assert len(kept) == audit.KEEP  # 被抽查丟掉的那一段沒佔名額，其餘 KEEP 段都收得進去
 
 
@@ -154,7 +155,7 @@ def test_sort_keeps_holdout_people_out_of_train(tmp_path):
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in trace), encoding="utf-8")
     (tmp_path / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in events), encoding="utf-8")
     day = _day_for_sort(tmp_path, holdout={"p1"})
-    day.sort(tmp_path, [{"persona": "p1", "run_id": "r1"}, {"persona": "p2", "run_id": "r2"}])
+    day.sort(tmp_path, [{"persona": "p1", "run_id": "r1", "status": "done"}, {"persona": "p2", "run_id": "r2", "status": "done"}])
     train, held = day.out["train"], day.out["held"]
     for name in ("trace.jsonl", "events.jsonl", "summary.json"):
         assert "p1" not in (train / name).read_text() and "p2" in (train / name).read_text()
@@ -209,3 +210,15 @@ def test_ledger_write_is_atomic(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         daily._save_json(path, {"a": 2})
     assert json.loads(path.read_text()) == {"a": 1}  # 換上去之前失敗：舊帳還在、完整
+
+
+def test_failed_or_killed_runs_never_reach_train(tmp_path):
+    trace = [{"persona": p, "sim_run": r, "task": 0, "action": {"do": "press", "module": m}}
+             for p, r, m in (("p1", "ok", "行事曆"), ("p2", "failed", "整理"), ("p3", "killed", "頁面"))]
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in trace), encoding="utf-8")
+    day = _day_for_sort(tmp_path)
+    day.sort(tmp_path, [{"persona": "p1", "run_id": "ok", "status": "done"},
+                        {"persona": "p2", "run_id": "failed", "status": "failed"}])  # p3 被殺掉，沒有結果
+    text = (day.out["train"] / "trace.jsonl").read_text()
+    assert "p1" in text and "p2" not in text and "p3" not in text
+    assert day.dropped["broken"] == 2 and len(day.traj.rows) == 1  # 壞的不佔軌跡名額

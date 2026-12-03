@@ -188,7 +188,7 @@ class Day:
         self.traj_today: list[dict] = []
         self.sim_usd, self.waves, self.stop = 0.0, 0, ""
         self.sampler = grid.Sampler(self.rng)
-        self.dropped = {"personas": 0, "runs": 0, "audit": 0}
+        self.dropped = {"personas": 0, "runs": 0, "audit": 0, "broken": 0}
         self.audits: list[dict] = []
         self.bad_lines = 0
         self.audit_usd, self.base = 0.0, 0.0
@@ -287,8 +287,12 @@ class Day:
     def sort(self, work: Path, summary: list[dict]) -> None:
         """比軌跡、分去處：考卷的人 → held；模式收夠了 → dropped；其餘 → train。"""
         sess = self.audit.sessions(work / "trace.jsonl")
-        fate = {run: self.default(s["persona"]) for run, s in sess.items()}
-        self.check(work, fate)  # 先抽查：被判不合理的段落不登記進軌跡索引，不佔模式的名額
+        done = {x.get("run_id") for x in summary if x.get("status") == "done"}
+        # 壞掉、逾時被殺掉（沒有結果）的段落不進訓練，也不登記軌跡、不抽查；考卷的人照樣放 held
+        fate = {run: self.default(s["persona"]) if run in done or s["persona"] in self.holdout else "dropped"
+                for run, s in sess.items()}
+        self.dropped["broken"] += sum(f == "dropped" for f in fate.values())
+        self.check(fate, sess)  # 先抽查：被判不合理的段落不登記進軌跡索引，不佔模式的名額
         for run, s in sess.items():
             if fate[run] != "train":
                 continue
@@ -307,12 +311,11 @@ class Day:
         """一段還沒有其他判定時的去處：考卷的人一律 held，其餘 train。"""
         return "held" if persona in self.holdout else "train"
 
-    def check(self, work: Path, fate: dict[str, str]) -> None:
+    def check(self, fate: dict[str, str], sess: dict[str, dict]) -> None:
         """每輪抽 2 段請 Sonnet 看（一天約 audit 段）；判不合理的那段改放 dropped，不進訓練。"""
         if len(self.audits) >= self.a.audit:
             return
         by_id = {p["id"]: p for p in self.today}
-        sess = self.audit.sessions(work / "trace.jsonl")
         cands = [run for run, f in fate.items() if f == "train" and sess[run]["persona"] in by_id]
         before = self.meter["usd"]
         for run in self.rng.sample(cands, min(2, len(cands), self.a.audit - len(self.audits))):
@@ -349,7 +352,8 @@ class Day:
                "train": part("train"), "heldout": part("held"), "dropped": part("dropped"),
                "heldout_total": len(self.holdout), "dedup": {"personas_dropped": self.dropped["personas"],
                                                              "runs_dropped": self.dropped["runs"],
-                                                             "audit_dropped": self.dropped["audit"]},
+                                                             "audit_dropped": self.dropped["audit"],
+                                                             "broken_dropped": self.dropped["broken"]},
                "new_patterns": len({t["pattern"] for t in self.traj_today} - known),
                "audit": {"n": len(audits), "reasonable": sum(x.get("reasonable") == "yes" for x in audits),
                          "consistent": sum(x.get("consistent") == "yes" for x in audits)},
