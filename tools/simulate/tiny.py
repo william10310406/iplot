@@ -83,7 +83,8 @@ class Tables:
         cands = [(v, a) for a, v in p.items() if allowed is None or a[1] is None or a[1] in allowed]
         if not cands:
             return None
-        (_, (do, tgt)) = max(cands)
+        # 同分時照文字排序挑，None 當空字串，免得 None 和字串比較出錯
+        (_, (do, tgt)) = max(cands, key=lambda c: (c[0], str(c[1][0] or ""), str(c[1][1] or "")))
         return {"do": do, "module": tgt} if tgt is not None else {"do": do}
 
 
@@ -93,6 +94,8 @@ def main(argv=None):
     ap.add_argument("dirs", nargs="+", type=Path, help="產生這份資料用的 sim 資料夾")
     ap.add_argument("--beta", type=float, default=5.0)
     a = ap.parse_args(argv)
+    if a.beta <= 0:
+        ap.error("--beta 要大於 0（是「先相信共同表幾步」，0 會讓沒見過的情況除以零）。")
     ids = json.loads((a.data / "manifest.json").read_text(encoding="utf-8"))["ids"]
     seq = sequences(load_steps(a.dirs))
     tab = Tables([seq[i] for i in ids["train"] if i in seq], a.beta)

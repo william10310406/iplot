@@ -43,3 +43,19 @@ def test_sequences_link_each_step_to_the_previous_action():
              {"id": "2", "run": "r", "persona": "p", "t": "2", "view": view, "action": {"do": "quit"}}]
     s = tiny.sequences(steps)
     assert s["1"]["prev"] == ("start", None) and s["2"]["prev"] == ("press", "車車")
+
+
+def test_ties_between_a_named_and_an_unnamed_target_do_not_crash():
+    rows = [_row("a", ("press", "車車")), _row("a", ("press", None))]
+    t = tiny.Tables(rows, beta=5)
+    assert t.guess(_row("a", None), personal=True) == {"do": "press", "module": "車車"}
+
+
+def test_page_guesses_score_as_correct_against_a_method_answer():
+    from eval import score  # noqa: PLC0415
+
+    page = {"kind": "page", "methods": ["加總(a, b)", "清除()"]}
+    row = {"persona": "a", "kind": "page", "prev": ("start", None), "act": ("call", "加總"), "view": page}
+    t = tiny.Tables([row] * 2, beta=5)
+    guess = t.guess(row, personal=True)
+    assert score([{"do": "call", "method": "加總"}], [guess])["do_and_target_acc"] == 1.0
