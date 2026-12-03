@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import memory, runner, scan
+from . import guard, memory, runner, scan
 from .app import App
 from .pipe import Pipe
 from .text import T
@@ -153,6 +153,8 @@ def serve(pipe: Pipe) -> None:
     core.memories = memory.Memories(lambda folder: remote("memory", folder), job["memories"])
     scan.METAS.update(job.get("metas", {}))
     core.running.append(info)
+    if (info.folder / ".origin").exists():  # 從工作坊裝來的：守兩條硬底線（D196）
+        guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)).install()
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
     changes = core.memories.changed()  # 只算一次：算的時候存不了的會退回上一次存的
     try:
