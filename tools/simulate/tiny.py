@@ -62,6 +62,8 @@ def as_answer(act: tuple) -> dict:
 
 class Tables:
     def __init__(self, rows: list[dict], beta: float):
+        if beta <= 0:
+            raise ValueError("beta 要大於 0（是「先相信共同表幾步」，0 會讓沒見過的情況除以零）。")
         self.beta = beta
         self.g2: dict[tuple, Counter] = defaultdict(Counter)
         self.g1: dict[str, Counter] = defaultdict(Counter)
@@ -134,14 +136,16 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.beta <= 0:
         ap.error("--beta 要大於 0（是「先相信共同表幾步」，0 會讓沒見過的情況除以零）。")
+    if not 0 < a.frac < 1:
+        ap.error("--frac 要在 0 和 1 之間（例如 0.8）。")
     ids = json.loads((a.data / "manifest.json").read_text(encoding="utf-8"))["ids"]
     seq = sequences(load_steps(a.dirs))
-    tab = Tables([seq[i] for i in ids["train"] if i in seq], a.beta)
+    train = [seq[i] for i in ids["train"] if i in seq]
+    tab = Tables(train, a.beta)
     gold_all = answers(a.data / "test.jsonl")
     rows = [(i, g) for i, g in zip(ids["test"], gold_all, strict=True) if not i.startswith("s:") and i in seq]
     gold = [g for _, g in rows]
     if a.repeat:
-        train = [seq[i] for i in ids["train"] if i in seq]
         test = [(seq[i], g) for i, g in rows]
         print(json.dumps(repeat(train, test, a.repeat, a.frac, a.beta), ensure_ascii=False, indent=1))
         return
