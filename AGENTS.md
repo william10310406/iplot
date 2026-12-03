@@ -113,6 +113,7 @@ William 的方向是每個模組（現在的和以後新增的）都能有自己
 **12. 功能加在模組，不加在核心。核心與面板不准出現任何模組的名字或角色的意思。**（R6，`tests/test_budget.py::test_core_names_no_module_except_the_transitional_constants` 與 `tests/test_module_deps.py::test_no_new_violations`）
 角色名也一樣（D174，`tests/test_budget.py::test_kernel_has_no_role_names_except_registered`）：核心模組（`core/`、`ui/`）裡只准 `"main"` 與 `"app."` 這兩個指令集本身的字；還沒拿掉的登記在 `tools/exceptions.json` 的 `roles`，到了 `remove_by` 就紅。新功能要新的角色，改的是用它和提供它的兩個模組，核心不動。
 0.8 的三個過渡常數（`BUNDLED`、`SYSTEM_MODULE`、`REPORT_MODULE`）1.0 都拿掉了：隨附的有哪些，核心從雜湊表的鍵讀（D169）。白名單上永久留著的只有工作坊叫「互通」那一筆與 `core.runner` 這個名字。
+唯一的功能例外是神經元（D194，William 2026-12-03 核准）：每顆模組的記憶與傳訊號的規則跟按下綁在核心（`core/neuron.py`）。這是唯一一筆，不能拿來當前例；別的功能照樣做成模組。
 
 **13. 行數上限只降不升。**（`tests/test_budget.py::test_limits_never_go_up`、`test_file_within_limit`）
 上限在 `tools/limits.json`（核心總和、`modules/核心/ui/` 各檔、主控面板各檔）。真的非升不可：同一個 PR 在 `tools/exceptions.json` 加一筆例外（D 編號、破在哪裡、為什麼、要換成什麼、`remove_by` 版本、`raises`）。
