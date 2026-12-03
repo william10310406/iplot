@@ -539,3 +539,45 @@ def test_asking_a_workshop_neighbour_how_eager_it_is_makes_no_folder(two):
     seed(two / "modules" / "甲", {"out": {"乙": 6}, "eps": 0.0})
     press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
     assert not (two / ".local" / "neurons").exists()
+
+
+def test_halving_never_drops_the_partner_just_learned():
+    state = neuron.learn({"out": {"B": neuron.CAP}}, "C")
+    assert state["out"] == {"B": neuron.CAP // 2, "C": 1}
+
+
+def test_a_neighbour_whose_memory_cannot_be_read_does_not_stop_this_one(two, monkeypatch):
+    view = SignalView()
+    seed(two / "modules" / "甲", {"out": {"乙": 6}, "eps": 0.0})
+    seed(two / "modules" / "丙", {"seen": 1.0})
+    real = neuron.read
+
+    def read(folder):
+        if folder.name == "丙":
+            raise PermissionError(13, "丙的記憶讀不了")
+        return real(folder)
+
+    monkeypatch.setattr(neuron, "read", read)
+    core = Core(two, DEFAULT_CONFIG, view)
+    press(core, "甲")
+    assert [x["name"] for x in view.signals[-1][1]] == ["乙"] and memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
+    assert not any("甲" in str(k[0]) for k in core._mute)  # 錯記在出事的丙身上，不是甲
+
+
+def test_a_neuron_without_ideas_yet_does_not_read_its_neighbours(two, monkeypatch):
+    seed(two / "modules" / "甲", {"out": {"乙": 1}})
+    asked = []
+    real = neuron.read
+    monkeypatch.setattr(neuron, "read", lambda folder: asked.append(folder.name) or real(folder))
+    press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
+    assert asked == ["甲"]
+
+
+def test_a_module_with_a_memory_marks_every_press_even_without_an_idea(two):
+    import time
+    seed(two / "modules" / "甲", {"out": {"乙": 1}, "seen": 1.0})
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "甲")
+    state = memory_of(two, "甲")
+    assert state["seen"] == pytest.approx(time.time(), abs=60) and sum(state["hours"]) == 2

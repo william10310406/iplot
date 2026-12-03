@@ -75,7 +75,7 @@ def learn(state: dict, name: str) -> dict:
     """按完這一顆之後接著按了 name：通往 name 的連結加強；上次提的意外被按了好奇心調回去，沒人理就收斂一點。"""
     out = state.get("out") if isinstance(state.get("out"), dict) else {}
     out[name] = int(out.get(name, 0)) + 1
-    state["out"] = halve(out) if sum(out.values()) > CAP else out
+    state["out"] = {**halve(out), name: max(1, out[name] // 2)} if sum(out.values()) > CAP else out  # 剛學到的不跟著被減掉
     settle(state, name)
     return state
 

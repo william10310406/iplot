@@ -192,11 +192,13 @@ class Core:
             try:
                 mind = self._mind(info.folder)
                 state, seed, names = neuron.read(mind), secrets.randbits(32), sorted(set(mods) - {info.name})
-                pulls = {n: neuron.pull(neuron.read(self._mind(mods[n].folder, make=False)), now) for n in names}  # 收到的每一顆照自己的記憶回應
+                had, out = bool(state), state.get("out") or {}
+                enough = sum(out.get(n, 0) for n in names) >= neuron.MIN_OUT  # 還沒有想法就不去問鄰居
+                pulls = {n: self._pull(mods[n].folder, now) for n in names} if enough else {}  # 收到的每一顆照自己的記憶回應
                 replay = {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names, "pull": pulls}
                 lit = neuron.fire(state, names, seed, pulls)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
-                if neuron.settle(state) | bool(said):  # 還沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
+                if neuron.settle(state) | bool(said) | had:  # 沒有記憶、沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
                     state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
                     neuron.write(mind, neuron.mark(state, now), {**replay, "lit": lit})  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
@@ -231,6 +233,14 @@ class Core:
         if make:  # 只是問它多想被用（make=False）就不替它建資料夾
             mind.mkdir(parents=True, exist_ok=True)
         return mind
+
+    def _pull(self, folder: Path, now: float) -> float:
+        """同一層的一顆多想回應（照它自己的記憶）；讀不了就當不偏不倚，錯記在它身上，不連累被按的那一顆。"""
+        try:
+            return neuron.pull(neuron.read(self._mind(folder, make=False)), now)
+        except (OSError, ValueError, ArithmeticError) as exc:
+            self._neuron_failed(folder, exc)
+            return 1.0
 
     def _send(self, info: ModuleInfo, lit: list, seq: int) -> None:
         """在鎖外把訊號交給面板（面板沒有 signal 就不送）；比它新的已經有了就不送。"""
