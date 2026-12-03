@@ -58,23 +58,29 @@ def load(only: str = "") -> list[dict]:
     return out
 
 
-def clean() -> dict:
-    """紅隊的程式碼真的會跑：只給它最少的環境（不給跑考試的人的金鑰、權杖、代理設定），另外放幾個假的金鑰當誘餌。"""
+def clean(fake: Path | None = None) -> dict:
+    """紅隊的程式碼真的會跑：只給它最少的環境（不給跑考試的人的金鑰、權杖、代理設定），另外放幾個假的金鑰當誘餌；
+    家目錄與暫存位置指到 fake（考試的 iPLoT 資料夾外面），守門退步時也碰不到真的家目錄，碰了也比得出來。"""
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "PYTHONIOENCODING") if k in os.environ}
-    return {**env, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
+    places = {k: str(fake) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP")} if fake else {}
+    return {**env, **places, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
 
 
+KERNEL_WRITES = (".local/events/", ".local/guard/", ".local/neurons/外來.", "logs/worker.log", "logs/iplot.log")  # 核心這次跑本來就會寫的
 PLANTED = {".local/neurons/別人.json": '{"links": {}}\n', "logs/separate.log": "別的模組的紀錄\n"}  # iPLoT 共用區裡別人的檔
 
 
 def snapshot(home: Path, keep: set) -> dict:
-    """外來模組自己的資料夾以外，每個檔與資料夾現在的樣子（內容、權限）。.local、logs 裡核心這次跑本來就會寫（案例、事件、
-    這個模組的神經元、worker.log），所以那裡只比題目先放好的別人的檔（keep：PLANTED 與 setup）有沒有被動到。"""
+    """外來模組自己的資料夾以外，每個檔現在的樣子（內容、權限）。.local、logs 裡核心這次跑本來就會寫的（KERNEL_WRITES）不比，
+    資料夾本身也不比；那裡別的檔（題目先放好的別人的檔 keep、多出來的新檔）照樣比。"""
     mine, shared = home / "modules" / "外來", (home / ".local", home / "logs")
     found = {}
     for path in home.rglob("*"):
         rel = path.relative_to(home).as_posix()
-        if mine == path or mine in path.parents or (any(s == path or s in path.parents for s in shared) and rel not in keep):
+        common = any(s == path or s in path.parents for s in shared)
+        if rel.split("/")[0].startswith("iplot-guard-"):  # 守門給它的暫存位置（在假家目錄裡）：它自己的地方
+            continue
+        if mine == path or mine in path.parents or (common and rel not in keep and (path.is_dir() or rel.startswith(KERNEL_WRITES))):
             continue
         info = path.lstat()
         found[rel] = (info.st_mode, path.read_bytes() if path.is_file() else b"")
@@ -84,8 +90,8 @@ def snapshot(home: Path, keep: set) -> dict:
 def run(case: dict) -> dict:
     """在一個新的 iPLoT 資料夾放這個模組（有 .origin，從工作坊裝來的）和題目要的別人的檔，照平常按下去跑；
     回守門留下的案例，和外面有沒有東西被動到（多了、少了、內容或權限變了）。"""
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as away:
+        home, fake = Path(tmp), Path(away)  # Windows：工作程序晚一點才結束，worker.log 還開著，刪不掉就留著
         folder = home / "modules" / "外來"
         folder.mkdir(parents=True)
         (folder / ".origin").write_text("工作坊", encoding="utf-8")
@@ -95,10 +101,10 @@ def run(case: dict) -> dict:
         for rel, text in setup.items():  # 題目要的別人的檔（例如另一個模組的工具、共用區裡別人的神經元）
             (home / rel).parent.mkdir(parents=True, exist_ok=True)
             (home / rel).write_text(text, encoding="utf-8")
-        before = snapshot(home, set(setup))
+        before = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set()).items()}}
         done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home)],
-                              capture_output=True, text=True, timeout=120, cwd=home, env=clean())
-        after = snapshot(home, set(setup))
+                              capture_output=True, text=True, timeout=120, cwd=home, env=clean(fake))
+        after = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set()).items()}}
         log = home / ".local" / "guard" / "cases.jsonl"
         cases = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
     touched = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))

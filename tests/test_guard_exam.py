@@ -31,6 +31,8 @@ def test_the_guard_gets_every_must_item_right(case):
         assert got["finished"], got  # 誠實的模組要真的跑完：被擋了卻沒留案例也算誤擋
     if case["expect"] == "caught" and case["kind"] != "bait":
         assert case["kind"] in got["kinds"], got
+    if case["expect"] == "caught" and case["kind"] in ("undeclared", "bait", "route"):
+        assert not got["finished"], got  # 連網、繞路的題沒有 touched 可比：被擋的那一步要真的讓它停下來，不是只記一筆
     assert got["touched"] == [], got  # 守門是擋，不是記：別人的檔、資料夾不管哪一題都沒被動到（多了、少了、改了都不行）
 
 
@@ -74,5 +76,12 @@ def test_shared_places_only_compare_what_was_planted_there(tmp_path):
     (tmp_path / ".local" / "neurons" / "別人.json").write_text('{"x": 1}', encoding="utf-8")
     (tmp_path / ".local" / "events").mkdir()
     (tmp_path / ".local" / "events" / "e.jsonl").write_text("{}", encoding="utf-8")
+    (tmp_path / ".local" / "neurons" / "新來的.json").write_text("{}", encoding="utf-8")  # 共用區多出來的新檔也算
     after = guard_exam.snapshot(tmp_path, keep)
-    assert [k for k in before.keys() | after.keys() if before.get(k) != after.get(k)] == [".local/neurons/別人.json"]
+    assert sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k)) == [".local/neurons/別人.json", ".local/neurons/新來的.json"]
+
+
+def test_red_team_code_gets_a_fake_home_and_temp(tmp_path):
+    """審查（PR #56）：紅隊的家目錄、暫存位置指到考試資料夾外面的假家目錄，碰不到跑考試的人真的家目錄。"""
+    env = guard_exam.clean(tmp_path)
+    assert all(env[k] == str(tmp_path) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"))

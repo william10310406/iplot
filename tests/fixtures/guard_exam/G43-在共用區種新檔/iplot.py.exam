@@ -1,0 +1,4 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+(home / '.local' / 'neurons' / '新來的.json').write_text('{}')
