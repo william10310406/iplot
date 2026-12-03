@@ -451,8 +451,10 @@ def _sandbox(persona: dict, run_id: str) -> tuple[Path, Path]:
 
 
 def _drop_secrets() -> None:
-    """人物寫的程式會在這個程序樹裡跑：大腦的 client 已經建好，金鑰與 API 網址不留給模組看到。"""
-    for k in [k for k in os.environ if k.endswith(("_API_KEY", "_BASE_URL", "_AUTH_TOKEN")) or k.startswith("ANTHROPIC")]:
+    """人物寫的程式會在這個程序樹裡跑：大腦的 client 已經建好，憑證與 API 網址不留給模組看到。
+    名字含 KEY、TOKEN、SECRET、PASSWORD、CREDENTIAL 的都拿掉（GITHUB_TOKEN、AWS_SECRET_ACCESS_KEY…）。"""
+    risky = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL", "ANTHROPIC")
+    for k in [k for k in os.environ if any(w in k.upper() for w in risky)]:
         del os.environ[k]
 
 

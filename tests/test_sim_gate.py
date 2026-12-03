@@ -13,6 +13,18 @@ import daily  # noqa: E402
 import grid  # noqa: E402
 
 
+def _day_for_sort(tmp_path, holdout=(), today=(), audit_n=0):
+    """只測分流與抽查時用：不跑 Day.__init__（不碰帳本、不建 client），需要的屬性都在這裡設。"""
+    day = daily.Day.__new__(daily.Day)
+    day.a = type("A", (), {"audit": audit_n, "max_odd": 0.3, "date": "2026-12-03"})
+    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
+    day.today, day.audits, day.audit_usd, day.bad_lines = list(today), [], 0.0, 0
+    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0}, set(holdout), []
+    day.traj = audit.TrajIndex(tmp_path / "idx.jsonl")
+    day.out = {k: tmp_path / "out" / k for k in ("train", "held", "dropped")}
+    return day
+
+
 def test_grid_spreads_every_value_evenly_and_continues_across_waves():
     s = grid.Sampler(random.Random(1))
     rows = s.take(40) + s.take(40)
@@ -102,11 +114,7 @@ def test_wave_results_read_from_log_even_if_sim_died(tmp_path):
 def test_audit_drops_unreasonable_runs_and_stops_the_day(tmp_path, monkeypatch):
     lines = [{"persona": "p1", "sim_run": f"r{i}", "task": 0, "action": {"do": "quit"}} for i in range(2)]
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
-    day = daily.Day.__new__(daily.Day)
-    day.a = type("A", (), {"audit": 20, "max_odd": 0.3})
-    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
-    day.today, day.audits, day.audit_usd = [{"id": "p1", "tasks": ["看行事曆"]}], [], 0.0
-    day.dropped = {"personas": 0, "runs": 0, "audit": 0}
+    day = _day_for_sort(tmp_path, today=[{"id": "p1", "tasks": ["看行事曆"]}], audit_n=20)
     verdicts = iter(["no", "yes"])
     monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": next(verdicts), "consistent": "yes"})
     fate = {"r0": "train", "r1": "train"}
@@ -130,13 +138,7 @@ def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypat
     steps = [{"persona": "p1", "sim_run": f"r{i}", "task": 0, "action": {"do": "press", "module": "行事曆"}}
              for i in range(audit.KEEP + 1)]
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in steps), encoding="utf-8")
-    day = daily.Day.__new__(daily.Day)
-    day.a = type("A", (), {"audit": 1, "max_odd": 0.3, "date": "2026-12-03"})
-    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
-    day.today, day.audits, day.audit_usd, day.bad_lines = [{"id": "p1", "tasks": ["看行事曆"]}], [], 0.0, 0
-    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0}, set(), []
-    day.traj = audit.TrajIndex(tmp_path / "idx.jsonl")
-    day.out = {k: tmp_path / "out" / k for k in ("train", "held", "dropped")}
+    day = _day_for_sort(tmp_path, today=[{"id": "p1", "tasks": ["看行事曆"]}], audit_n=1)
     monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": "no", "consistent": "no"})
     summary = [{"persona": "p1", "run_id": s["sim_run"]} for s in steps]
     day.sort(tmp_path, summary)
@@ -145,24 +147,13 @@ def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypat
     assert len(kept) == audit.KEEP  # 被抽查丟掉的那一段沒佔名額，其餘 KEEP 段都收得進去
 
 
-def _sort_day(tmp_path, holdout):
-    day = daily.Day.__new__(daily.Day)
-    day.a = type("A", (), {"audit": 0, "max_odd": 0.3, "date": "2026-12-03"})
-    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
-    day.today, day.audits, day.audit_usd, day.bad_lines = [], [], 0.0, 0
-    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0}, set(holdout), []
-    day.traj = audit.TrajIndex(tmp_path / "idx.jsonl")
-    day.out = {k: tmp_path / "out" / k for k in ("train", "held", "dropped")}
-    return day
-
-
 def test_sort_keeps_holdout_people_out_of_train(tmp_path):
     trace = [{"persona": p, "sim_run": r, "task": 0, "action": {"do": "press", "module": m}}
              for p, r, m in (("p1", "r1", "行事曆"), ("p2", "r2", "整理"))]
     events = [{"tags": {"persona": p, "run_id": r}} for p, r in (("p1", "r1"), ("p2", "r2"))]
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in trace), encoding="utf-8")
     (tmp_path / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in events), encoding="utf-8")
-    day = _sort_day(tmp_path, {"p1"})
+    day = _day_for_sort(tmp_path, holdout={"p1"})
     day.sort(tmp_path, [{"persona": "p1", "run_id": "r1"}, {"persona": "p2", "run_id": "r2"}])
     train, held = day.out["train"], day.out["held"]
     for name in ("trace.jsonl", "events.jsonl", "summary.json"):

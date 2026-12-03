@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
 import sim  # noqa: E402
@@ -48,11 +49,9 @@ def test_seed_task_start_and_exclusions_reach_each_child(tmp_path, monkeypatch):
     assert all(c[c.index("--exclude-runs") + 1] == str(runs.resolve()) for c in seen)
 
 
-def test_api_keys_are_removed_before_modules_run(monkeypatch):
-    monkeypatch.setenv("SIM_ANTHROPIC_API_KEY", "sk-test")
-    monkeypatch.setenv("SIM_ANTHROPIC_BASE_URL", "https://x")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    monkeypatch.setenv("PATH_LIKE_OK", "1")
-    sim._drop_secrets()
-    assert "SIM_ANTHROPIC_API_KEY" not in sim.os.environ and "OPENAI_API_KEY" not in sim.os.environ
-    assert "SIM_ANTHROPIC_BASE_URL" not in sim.os.environ and sim.os.environ["PATH_LIKE_OK"] == "1"
+def test_secrets_are_removed_before_modules_run():
+    env = {"SIM_ANTHROPIC_API_KEY": "sk", "SIM_ANTHROPIC_BASE_URL": "https://x", "OPENAI_API_KEY": "sk",
+           "GITHUB_TOKEN": "t", "AWS_SECRET_ACCESS_KEY": "s", "DB_PASSWORD": "p", "PATH_LIKE_OK": "1"}
+    with mock.patch.dict(sim.os.environ, env, clear=True):  # 換成假的環境：不動 pytest 程序真的環境變數
+        sim._drop_secrets()
+        assert dict(sim.os.environ) == {"PATH_LIKE_OK": "1"}
