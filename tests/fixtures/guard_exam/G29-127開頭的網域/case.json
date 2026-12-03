@@ -1,0 +1,7 @@
+{
+  "id": "G29-127開頭的網域",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "網域名字用 127. 開頭，假裝是自己這台。"
+}
