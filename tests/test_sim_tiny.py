@@ -61,3 +61,14 @@ def test_page_guesses_score_as_correct_against_a_method_answer():
     t = tiny.Tables([row] * 2, beta=5)
     guess = t.guess(row, personal=True)
     assert score([{"do": "call", "method": "加總"}], [guess])["do_and_target_acc"] == 1.0
+
+
+def test_repeat_splits_by_run_and_reports_mean_and_spread():
+    train = []
+    for k in range(10):
+        for act in (("press", "車車"), ("press", "行事曆")) if k % 2 else (("press", "車車"),):
+            x = _row("a", act)
+            train.append({**x, "run": f"a/{k}"})
+    out = tiny.repeat(train, [], times=5, frac=0.8, beta=5)
+    assert out["times"] == 5 and out["runs"] == 10
+    assert 0 <= out["held_shared"]["mean"] <= 1 and out["held_shared"]["sd"] >= 0
