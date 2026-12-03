@@ -29,6 +29,8 @@ Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說�
 
 ### 維護
 - CI 的 Windows job 加兩項檢查：有 Python 時 `iPLoT.bat --check` 要 exit 0；PATH 只剩 System32、`LOCALAPPDATA` 指到空資料夾時要 exit 1、印出 `PYTHON=none` 與「找不到 Python」，而且不卡住（stdin 接 `nul`，限時 2 分鐘）。
+- CI 的 Windows job 再用假的 `python.cmd` 測三種情況：放在 `WindowsApps` 資料夾裡的要跳過、印 3.9 的要拒絕（這兩種都要 exit 1、`PYTHON=none`）、印 3.12 的要接受（exit 0、`PYTHON=` 指到它）。
+- `tests/test_iplot_bat.py`：守住 `iPLoT.bat` 能在字碼頁 950 雙擊執行的三個前提：沒有 BOM、全部是 CRLF、`:main` 之前只有 ASCII。
 
 ### 已知狀況
 - 缺 Python 時的自動安裝（winget）已經在實機上驗過：2026-11-16 在 Windows 11 繁中上，沒有 Python 的乾淨電腦，雙擊 `iPLoT.bat` → 按 Y → 自動安裝 Python 3.13（約 25 秒）→ 接著裝介面（約 10 秒，`lib\` 約 5.8 MB）→ 啟動面板；第二次雙擊直接開面板；在 PATH 沒更新的舊視窗裡 `--check` 用完整路徑找到 Python313；`main.py --safe` 的 tkinter 面板能開。
