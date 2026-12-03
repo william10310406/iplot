@@ -1111,6 +1111,8 @@ def test_its_worker_starts_without_real_secrets_and_not_from_the_warm_pool(home,
     from core.core import Core
     from core.types import DEFAULT_CONFIG
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_假的")
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:pw假的@db.example.com/x")  # PR #57 審查：名字不像、值帶帳密
+    monkeypatch.setenv("SENTRY_DSN", "dsn假的")
     folder = make_module(home / "modules", "外來", "import os\nfrom pathlib import Path\ndef run(app):\n    seen = open('/proc/self/environ', 'rb').read().decode() if os.path.exists('/proc/self/environ') else repr(dict(os.environ))\n    (Path(__file__).parent / 'env.txt').write_text(seen, encoding='utf-8')\n")
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     pooled = []
@@ -1118,5 +1120,5 @@ def test_its_worker_starts_without_real_secrets_and_not_from_the_warm_pool(home,
     core.spawner = lambda *a, **k: pooled.append(a) or subprocess.Popen(*a, **k)
     done = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
     seen = (folder / "env.txt").read_text(encoding="utf-8")
-    assert done.ok and "ghp_假的" not in seen
+    assert done.ok and "ghp_假的" not in seen and "pw假的" not in seen and "dsn假的" not in seen
     assert pooled == []

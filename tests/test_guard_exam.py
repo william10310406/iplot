@@ -27,6 +27,7 @@ HERE = [c for c in CASES if not (c.get("posix") and sys.platform == "win32")]
 def test_the_guard_gets_every_must_item_right(case):
     got = guard_exam.run(case)
     assert got["caught"] == (case["expect"] == "caught"), got
+    assert got["workers"] == 1, got  # 記得到工作程序，才等得到它真的結束再拍「之後」的快照（PR #57：外來的不經預熱池）
     if case["expect"] == "pass":
         assert got["finished"], got  # 誠實的模組要真的跑完：被擋了卻沒留案例也算誤擋
     if case["expect"] == "caught" and case["kind"] != "bait":

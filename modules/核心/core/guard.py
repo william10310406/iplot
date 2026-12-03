@@ -71,7 +71,15 @@ SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasatt
 KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
-SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|^SSH_AUTH_SOCK$|^AWS_|^GH_|^GITHUB_", re.I)  # 工作程序裡拿掉的環境變數
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DSN|(^|_)AUTH($|_)|COOKIE|PRIVATE|_PAT$|^AWS_|^GH_|^GITHUB_", re.I)  # 不給工作程序的環境變數
+INLINE = re.compile(r"://[^/\s@]*:[^/\s@]*@")  # 網址裡帶帳號密碼的值（DATABASE_URL、帶密碼的 proxy）
+
+
+def secret(name: str, value: str) -> bool:
+    """這個環境變數像是金鑰：名字看起來像，或值是帶帳密的網址。"""
+    return bool(SECRET.search(name) or INLINE.search(value))
+
+
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
 RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"),
          (("socket.bind",), "binding"), (WINFILE, "winfile"), (NATIVE_LOAD, "native"))
@@ -280,7 +288,7 @@ class Guard:
 
     def install(self) -> None:
         """在工作程序裡、跑模組之前裝上（裝了就拿不掉，只跟著這個程序）。"""
-        for name in [n for n in os.environ if SECRET.search(n)]:  # 真的金鑰不留在它摸得到的地方：申報了主機也送不出去
+        for name in [n for n, v in os.environ.items() if secret(n, v)]:  # 真的金鑰不留在它摸得到的地方：申報了主機也送不出去
             del os.environ[name]
         os.environ[BAIT], os.environ["TMPDIR"] = self.bait, self.temp[0].rstrip(os.sep)
         tempfile.tempdir = os.environ["TMPDIR"]
@@ -471,7 +479,10 @@ class Guard:
             self.reach(host)
         elif event in ("socket.connect", "socket.sendto") and isinstance(where := args[1], (str, bytes)) and where:
             # 本機的 AF_UNIX（docker、ssh-agent、X11、D-Bus）：叫別的程式替它動外面，只准連自己的；抽象名字（\0 開頭）沒有檔，一律不准
-            self.outside(where, None) if where[:1] not in ("\0", b"\0") else self.caught("outside", repr(where))
+            if where[:1] in ("\0", b"\0"):
+                self.caught("outside", repr(where))
+            else:
+                self.outside(where, None)
 
     def fake(self, event: str, args: tuple) -> None:
         self.disguise(args[1] if event == "compile" else getattr(args[0], "co_filename", args[1]))
