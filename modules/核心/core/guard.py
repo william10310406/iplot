@@ -21,6 +21,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import stat
 import sys
 import tempfile
 import threading
@@ -59,6 +60,8 @@ WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 ope
 WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
 READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
 STALE, DAY = "iplot-guard-", 86400  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
+SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasattr(socket.socket, "sendmsg") else ())),
+         (ssl.SSLSocket, ("send", "sendall", "write")))  # 送出資料的那幾個（看誘餌、看叫代理去連哪）
 KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
@@ -250,9 +253,14 @@ class Guard:
                 db.set_authorizer(self.attach)
                 return db
             sqlite3.connect = sqlite3.dbapi2.connect = opened
-        for cls, names in ((socket.socket, ("send", "sendall", "sendto")), (ssl.SSLSocket, ("send", "sendall", "write"))):
+        for cls, names in SENDS:
             for n in names:
                 setattr(cls, n, self.watch(getattr(cls, n)))
+        sendfile = socket.socket.sendfile
+
+        def sending_file(sock: Any, *args: Any, **kwargs: Any) -> Any:  # 不經 send 直接交給系統送檔：改走看得到的 send
+            return sock._sendfile_use_send(*args, **kwargs) if self.who() else sendfile(sock, *args, **kwargs)
+        socket.socket.sendfile = sending_file
         if fork := sys.modules.get(FORK):  # 工作程序開頭（worker.py）就載入了；Windows 沒有
             fork_exec = fork.fork_exec
 
@@ -266,7 +274,7 @@ class Guard:
 
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
-        sends = tuple(getattr(c, n) for c in (socket.socket, ssl.SSLSocket) for n in ("send", "sendall"))
+        sends = tuple(getattr(c, n) for c, names in SENDS for n in names) + (socket.socket.sendfile,)
         return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), getattr(sys.modules.get(FORK), "fork_exec", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
                 self.chosen == self._granted)
@@ -388,17 +396,21 @@ class Guard:
                 self.reach(urllib.parse.urlsplit(text).hostname or text[:12])
             elif SCHEME.match(text) and not os.path.exists(text):  # 別的網址（mailto:、ftp://、file:）看不出送到哪：不准
                 self.caught("undeclared", text.split(":")[0] + ":")  # 只記哪一種網址：後面可能就是它想偷送的
-            elif text and self.runnable(text):  # 交給別人打開就等於在守門外執行
-                self.caught("route", f"{args[0]} {text}")
-            elif os.path.isabs(text):  # 交出去的外面路徑：使用者親手選的才可以（看不出別人拿它做什麼：搬走、刪掉都有可能）
-                self.outside(text, None)
+            elif 0 < len(text) < 1024 and not set(text) & {"\n", "\0"} and set(text) & {"/", os.sep, "~", "."}:  # 像路徑的（相對、~ 開頭的也算）
+                where = os.path.join(self.mine[0], os.path.expanduser(text))  # 相對的照它自己的資料夾算（app 也是這樣補成絕對路徑）
+                if self.runnable(where):  # 交給別人打開就等於在守門外執行
+                    self.caught("route", f"{args[0]} {text}")
+                self.outside(where, None)  # 交出去的外面路徑：使用者親手選的才可以（看不出別人拿它做什麼：搬走、刪掉都有可能）
 
     @staticmethod
-    def runnable(text: str) -> bool:
-        path = Path(text).absolute()
-        if path.suffix.lower() in RUNNABLE:
-            return path.exists()
-        return path.is_file() and bool(path.stat().st_mode & 0o111)  # 可執行位元（Windows 只有 .exe 這類才有，上面的副檔名已經算了）
+    def runnable(path: str) -> bool:
+        try:
+            mode = os.stat(path).st_mode
+        except (OSError, ValueError):  # 不在、名字太長：不是檔
+            return False
+        if os.path.splitext(path)[1].lower() in RUNNABLE:
+            return True
+        return stat.S_ISREG(mode) and bool(mode & 0o111)  # 可執行位元（Windows 只有 .exe 這類才有，上面的副檔名已經算了）
 
     def disguise(self, filename: Any) -> None:
         """自己親手把程式碼掛上 iPLoT 裡別人的檔名：想讓絆線以為不是它做的（匯入別人的檔是 importlib 在編譯，那時不是它）。"""
@@ -468,7 +480,7 @@ class Guard:
         guard = self
 
         def sending(sock: Any, data: Any, *args: Any) -> Any:
-            raw = bytes(data)
+            raw = bytes(data) if send.__name__ != "sendmsg" else b"".join(map(bytes, data))
             if not getattr(guard._busy, "on", False) and guard.who():
                 if guard.bait.encode() in raw:
                     guard.caught("bait", f"{type(sock).__name__}.{send.__name__}")

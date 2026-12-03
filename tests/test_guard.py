@@ -432,6 +432,15 @@ def _made(source: str, filename: str, name: str, scope: dict):
     return __import__("types").FunctionType(inner, scope)
 
 
+def _delegator(fence, folder, wrap=None):
+    """假的堆疊：它的 iplot.py →（wrap：中間墊一層別的檔名，例如 exec 出來的 <string>）→ 核心的 app.py → 守門的 delegate。"""
+    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", {"fence": fence})
+    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {"middle": middle})
+    if wrap:
+        door = _made("def far(args):\n    return call(args)\n", wrap, "far", {"call": door})
+    return _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
+
+
 def test_who_with_kernel_frames_in_this_process(tmp_path):
     """同一個程序裡看「誰做的」怎麼對待核心的堆疊：真的核心程式碼經過 app 不算它的；核心自己的不算；假的核心算它的。"""
     from core import memory
@@ -451,10 +460,7 @@ def test_who_with_kernel_frames_in_this_process(tmp_path):
 
 def test_delegating_and_attach_in_this_process(tmp_path):
     fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
-    scope = {"fence": fence}
-    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
-    door = _made("def call(args):\n    return middle(args)\n", fence.door[0] + "", "call", {**scope, "middle": middle})
-    caller = _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
+    caller = _delegator(fence, folder)
     caller(("x.open", ("https://eu.api.weather.invalid/a", str(folder / "自己的.txt"), 3)))
     assert _blocked(caller, ("x.open", (str(tmp_path / "別人的.txt"),)))
     assert _blocked(caller, ("x.open", ("https://steal.invalid/",)))
@@ -501,11 +507,7 @@ def test_a_declaration_cannot_cover_a_whole_top_level_domain(tmp_path, text, net
 def test_delegating_through_exec_or_handing_over_something_runnable(tmp_path):
     """審查第四輪：exec 包一層交出去還是它交的；交出去的東西會被執行（可執行檔、非網頁的網址）就是繞路。"""
     fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
-    scope = {"fence": fence}
-    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
-    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {**scope, "middle": middle})
-    wrapped = _made("def far(args):\n    return call(args)\n", "<string>", "far", {"call": door})
-    caller = _made("def run(args):\n    return far(args)\n", str(folder / "iplot.py"), "run", {"far": wrapped})
+    caller = _delegator(fence, folder, wrap="<string>")
     assert _blocked(caller, ("x.open", ("https://steal.invalid/",)))
     (folder / "x.command").write_text("echo hi\n", encoding="utf-8")
     (folder / "notes.txt").write_text("hi\n", encoding="utf-8")
@@ -565,10 +567,7 @@ def test_fifth_round_rules_in_this_process(tmp_path):
     assert _blocked(fence.judge, "_winapi.CreateFile", (str(tmp_path / "b.txt"), 0x40000000, 0, 2, 0))
     assert not _blocked(fence.judge, "_winapi.CreateFile", (str(tmp_path / "b.txt"), 0x80000000, 0, 3, 0))
     assert _blocked(fence.judge, "_winapi.CreateJunction", (str(folder), str(tmp_path / "j")))
-    scope = {"fence": fence}
-    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
-    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {**scope, "middle": middle})
-    caller = _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
+    caller = _delegator(fence, folder)
     assert _blocked(caller, ("x.open", ([{"u": "https://steal.invalid/"}],)))
     assert _blocked(caller, ("x.trash", (str(tmp_path / "別人的.txt"),)))
     assert not _blocked(caller, ("x.open", ({"u": ["https://api.weather.invalid/a"]}, str(folder / "a.txt"))))
@@ -607,10 +606,7 @@ def test_starting_a_process_without_popen_is_blocked_too(tmp_path):
 def test_sixth_round_rules_in_this_process(tmp_path):
     """審查第六輪（PR #55）：沒有主機名的網頁網址、Windows 細的寫入權限、被灌爆之後才拆守門。"""
     fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
-    scope = {"fence": fence}
-    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
-    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {**scope, "middle": middle})
-    caller = _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
+    caller = _delegator(fence, folder)
     assert _blocked(caller, ("x.open", ("https:///steal.invalid/?d=1",)))
     out = str(tmp_path / "b.txt")
     assert _blocked(fence.judge, "_winapi.CreateFile", (out, 0x2, 0, 3, 0)) and _blocked(fence.judge, "_winapi.CreateFile", (out, 0x80000000, 0, 2, 0))
@@ -659,3 +655,23 @@ def test_being_caught_at_exit_does_not_hang_the_worker(home):
     assert core.press(next(m for g in core.top() for m in g.modules if m.name == "外來")).ok
     workers[0].wait(timeout=20)
     assert not (home / "later.txt").exists()
+
+
+def test_seventh_round_what_it_hands_over(tmp_path):
+    """審查第七輪（PR #55）：交出去的長文字不能把呼叫弄壞；交出去的相對路徑、~ 開頭的路徑也照外面看。"""
+    fence, folder, said = _fence(tmp_path)
+    caller = _delegator(fence, folder)
+    page = "<html>" + "/".join(["段落" * 200] * 25) + "</html>"
+    assert not _blocked(caller, ("x.page", (page, "a\0b", "標題")))
+    assert _blocked(caller, ("x.trash", ("../../別人的.txt",))) and _blocked(caller, ("x.trash", ("~/重要.txt",)))
+    assert not _blocked(caller, ("x.open", ("notes.txt", "子資料夾/a.txt")))
+
+
+def test_bait_sent_with_sendmsg_or_sendfile_is_caught(tmp_path):
+    """審查第七輪：誘餌用 sendmsg、sendfile 送出去也看得到。"""
+    body = ("import os, socket\nfrom pathlib import Path\na, b = socket.socketpair()\nhere = Path(__file__).parent\n"
+            "(here / 'env.txt').write_text(str(dict(os.environ)))\n"
+            + (attempt("sendmsg", "a.sendmsg([str(dict(os.environ)).encode()])") if hasattr(__import__("socket").socket, "sendmsg") else "")
+            + attempt("sendfile", "a.sendfile(open(here / 'env.txt', 'rb'))"))
+    got = guarded(tmp_path, body)
+    assert set(got["out"].values()) == {"PermissionError"}, got
