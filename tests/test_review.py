@@ -783,6 +783,21 @@ def test_state_cannot_close_the_html_comment_early():
     assert cr.read_state("沒有狀態") == {} and cr.read_state(cr.STATE + "{壞掉 -->") == {}
     fake = cr.write_state({"spend": []})  # PR 的字被規則層表格或 findings 引用到留言前面：只認最後那份
     assert cr.read_state(f"| S10 | `{fake}` |\n" + cr.write_state(state)) == state
+    inner = {"result": {"summary": fake, "findings": []}, "spend": [[cr.today(), 0.5]]}  # Claude 引用了 PR 裡的假標記
+    assert cr.read_state("前面\n" + cr.write_state(inner)) == inner
+
+
+def test_wait_only_after_a_push_and_never_crashes(monkeypatch):
+    import time
+    cr = _cr("iplot_cr_wait")
+    slept = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    monkeypatch.setenv("IPLOT_REVIEW_WAIT", "120")
+    cr._wait_for_more_pushes("labeled")
+    cr._wait_for_more_pushes("synchronize")
+    monkeypatch.setenv("IPLOT_REVIEW_WAIT", "2m")
+    cr._wait_for_more_pushes("synchronize")
+    assert slept == [120.0, 0]
 
 
 def test_rules_go_in_the_cached_system_prompt(monkeypatch):

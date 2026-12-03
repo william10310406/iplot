@@ -336,7 +336,7 @@ def read_state(body: str) -> dict:
 
 
 def write_state(state: dict) -> str:
-    text = json.dumps(state, ensure_ascii=False, sort_keys=True).replace(">", "\\u003e")  # 不讓 --> 提早關掉註解
+    text = json.dumps(state, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c").replace(">", "\\u003e")  # 不讓 --> 提早關掉、JSON 裡也不會出現標記
     return f"{STATE}{text} -->"
 
 
@@ -407,7 +407,11 @@ def _wait_for_more_pushes(action: str) -> None:
     if action == "synchronize":
         import time
 
-        time.sleep(float(os.environ.get("IPLOT_REVIEW_WAIT") or 0))
+        try:
+            seconds = float(os.environ.get("IPLOT_REVIEW_WAIT") or 0)
+        except ValueError:
+            seconds = 0  # 填錯就不等，不讓 job 崩潰
+        time.sleep(max(seconds, 0))
 
 
 def rule_layer_markdown(base: str) -> str:
