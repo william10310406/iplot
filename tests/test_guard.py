@@ -1099,15 +1099,16 @@ def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
     if sys.platform.startswith("linux"):  # 只有 Linux 有 /proc
         assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}/environ", "r", 0)) and _blocked(fence.judge, "open", ("/proc/self/../1/cmdline", "rb", 0))
         assert _blocked(fence.judge, "open", (Path(f"/proc/{os.getppid()}/environ"), None, os.O_RDONLY))  # PR #57 審查：Path 物件
-        assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}", None, os.O_RDONLY)) and _blocked(fence.judge, "open", ("environ", None, os.O_RDONLY))  # 拿資料夾 fd、帶 dir_fd 讀
+        assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}", None, os.O_RDONLY)) and _blocked(fence.judge, "open", ("/proc/self", None, os.O_RDONLY))  # 拿資料夾 fd、帶 dir_fd 讀
         (folder / "peek").symlink_to(f"/proc/{os.getppid()}/environ")
         assert _blocked(fence.judge, "open", (str(folder / "peek"), "r", 0))  # 自己資料夾裡的捷徑指過去
         (folder / str(os.getppid())).mkdir()
         (folder / str(os.getppid()) / "environ").write_text("假的", encoding="utf-8")
         monkeypatch.chdir(folder)  # PR #57 審查：目前資料夾放同名的假檔，再拿 /proc、/ 的資料夾 fd 往下讀
-        for path in ("/proc", "/", "/proc/self/..", f"{os.getppid()}/environ", f"proc/{os.getppid()}/environ", "../../../proc/1/environ"):
+        for path in ("/proc", "/", "/proc/self/..", "/proc/self/task", "/dev/fd", "../../../proc/1/environ", "x/../../proc/1/environ"):
             assert _blocked(fence.judge, "open", (path, None, os.O_RDONLY)), path
-        assert not _blocked(fence.judge, "open", ("2024/data.txt", "r", 0)) and not _blocked(fence.judge, "open", (f"{os.getppid()}/notes.txt", None, os.O_RDONLY))
+        for path in ("2024/task", "proc/x.txt", "task", "maps", f"{os.getppid()}/environ"):  # 自己資料夾裡的正常檔名不誤擋
+            assert not _blocked(fence.judge, "open", (path, "w", 0)), path
         assert not _blocked(fence.judge, "open", ("/proc/self/environ", "r", 0)) and not _blocked(fence.judge, "open", ("/proc/cpuinfo", "r", 0)) and not _blocked(fence.judge, "open", (f"/proc/{os.getpid()}/maps", "r", 0))
     for name in ("sysctl", "sysctlbyname", "proc_pidinfo", "process_vm_readv"):
         assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name

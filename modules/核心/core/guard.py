@@ -203,18 +203,16 @@ PROC = os.path.isdir("/proc/self")  # 有 /proc（Linux）才看得到別的程�
 
 
 def peeking(path: Any) -> bool:
-    """讀別的程序（/proc/<別人>/…，主程序的環境裡有真的金鑰）。Path 物件也算。帶 dir_fd 的相對路徑看不到資料夾在哪，
-    所以往下走的起點（/、/proc 的資料夾 fd）就不給，相對路徑裡有 proc 這一段、或「別人的 pid/environ」這種的也不給。"""
+    """讀別的程序（/proc/<別人>/…，主程序的環境裡有真的金鑰）。Path 物件、捷徑也算。open 事件不帶 dir_fd，所以往下走的起點
+    不給：/ 與 /proc 底下任何資料夾（/proc/self、/dev/fd 也是）不能開成 fd；從別的資料夾 fd 用 .. 爬上去再進 proc 的也擋。"""
     if not PROC or not isinstance(path, (str, bytes, os.PathLike)):
         return False
     real = os.path.realpath(path := os.fsdecode(os.fspath(path)))
-    if real in (os.sep, "/proc"):
+    if real == os.sep or (real + os.sep).startswith("/proc/") and os.path.isdir(real):
         return True
     if found := re.match(r"/proc/(\d+)(?:/|$)", real):
         return int(found[1]) != os.getpid()
-    parts, names = path.split("/"), ("environ", "cmdline", "mem", "maps", "auxv", "task")
-    return not os.path.isabs(path) and ("proc" in parts or (parts[-1] in names and not os.path.isfile(real)) or any(
-        p.isdigit() and int(p) != os.getpid() and q in names for p, q in zip(parts, parts[1:], strict=False)))
+    return not os.path.isabs(path) and ".." in (parts := path.split("/")) and "proc" in parts
 
 
 def changes(mode: Any, flags: Any) -> bool:
