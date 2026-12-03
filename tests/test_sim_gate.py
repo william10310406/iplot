@@ -62,7 +62,8 @@ def test_route_never_puts_holdout_people_in_train(tmp_path):
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
     (tmp_path / "events.jsonl").write_text(json.dumps({"tags": {"persona": "h", "run_id": "r2"}}) + "\n", encoding="utf-8")
     fate = {"r1": "train", "r2": "held", "r3": "dropped"}
-    dirs = daily.route(tmp_path, lambda persona, run: fate[run])
+    dirs, bad = daily.route(tmp_path, lambda persona, run: fate[run])
+    assert bad == 0
     assert "\"h\"" not in (dirs["train"] / "trace.jsonl").read_text() + (dirs["train"] / "events.jsonl").read_text()
     assert (dirs["held"] / "events.jsonl").read_text().count("\"h\"") == 1
     assert "r3" in (dirs["dropped"] / "trace.jsonl").read_text()
@@ -112,3 +113,31 @@ def test_audit_drops_unreasonable_runs_and_stops_the_day(tmp_path, monkeypatch):
     assert not day.too_odd()  # 才 2 段，不夠判斷
     day.audits += [{"reasonable": "no"}] * 2 + [{"reasonable": "yes"}] * 2
     assert day.too_odd()  # 6 段裡 3 段不合理
+
+
+def test_half_written_last_line_is_skipped_not_fatal(tmp_path):
+    good = {"persona": "a", "sim_run": "r1", "action": {"do": "press", "module": "行事曆"}}
+    (tmp_path / "trace.jsonl").write_text(json.dumps(good) + "\n" + '{"persona": "a", "sim_ru', encoding="utf-8")
+    dirs, bad = daily.route(tmp_path, lambda persona, run: "train")
+    assert bad == 1 and (dirs["train"] / "trace.jsonl").read_text().count("\n") == 1
+    assert audit.sessions(tmp_path / "trace.jsonl")["r1"]["tokens"] == ["press:行事曆"]
+
+
+def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypatch):
+    """抽查丟掉的段落不登記進軌跡索引：同一模式後面正常的段落仍然收得進來。"""
+    steps = [{"persona": "p1", "sim_run": f"r{i}", "task": 0, "action": {"do": "press", "module": "行事曆"}}
+             for i in range(audit.KEEP + 1)]
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in steps), encoding="utf-8")
+    day = daily.Day.__new__(daily.Day)
+    day.a = type("A", (), {"audit": 1, "max_odd": 0.3, "date": "2026-12-03"})
+    day.audit, day.rng, day.meter, day.client = audit, random.Random(0), {"usd": 0.0}, None
+    day.today, day.audits, day.audit_usd, day.bad_lines = [{"id": "p1", "tasks": ["看行事曆"]}], [], 0.0, 0
+    day.dropped, day.holdout, day.traj_today = {"personas": 0, "runs": 0, "audit": 0}, set(), []
+    day.traj = audit.TrajIndex(tmp_path / "idx.jsonl")
+    day.out = {k: tmp_path / "out" / k for k in ("train", "held", "dropped")}
+    monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": "no", "consistent": "no"})
+    summary = [{"persona": "p1", "run_id": s["sim_run"]} for s in steps]
+    day.sort(tmp_path, summary)
+    kept = json.loads((day.out["train"] / "summary.json").read_text())
+    assert day.dropped == {"personas": 0, "runs": 0, "audit": 1}
+    assert len(kept) == audit.KEEP  # 被抽查丟掉的那一段沒佔名額，其餘 KEEP 段都收得進去

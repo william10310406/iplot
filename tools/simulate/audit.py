@@ -29,13 +29,27 @@ def token(step: dict) -> str | None:
     return f"{do}:{what}" if what else str(do)
 
 
+def read_jsonl(path: Path) -> tuple[list[tuple[str, dict]], int]:
+    """每行（原文, 讀出來的 dict）；讀不出來的行跳過並計數（逾時整組殺掉時，最後一行可能只寫了一半）。"""
+    if not path.exists():
+        return [], 0
+    good, bad = [], 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True):
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            r = None
+        if isinstance(r, dict):
+            good.append((line if line.endswith("\n") else line + "\n", r))
+        elif line.strip():
+            bad += 1
+    return good, bad
+
+
 def sessions(trace: Path) -> dict[str, dict]:
     """trace.jsonl → {sim_run: {persona, tokens, lines}}，lines 是給人看的操作摘要。"""
     out: dict[str, dict] = {}
-    if not trace.exists():
-        return out
-    for line in trace.read_text(encoding="utf-8").splitlines():
-        s = json.loads(line)
+    for _, s in read_jsonl(trace)[0]:
         key = s.get("sim_run") or s.get("run")
         d = out.setdefault(key, {"persona": s.get("persona"), "task": s.get("task"), "tokens": [], "lines": []})
         if s.get("screen") == "variety":
@@ -51,7 +65,7 @@ def sessions(trace: Path) -> dict[str, dict]:
 class TrajIndex:
     def __init__(self, path: Path):
         self.path = path
-        self.rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+        self.rows = [r for _, r in read_jsonl(path)[0]]
         self.count: dict[int, int] = {}
         for r in self.rows:
             self.count[r["pattern"]] = self.count.get(r["pattern"], 0) + 1

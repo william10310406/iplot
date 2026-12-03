@@ -27,10 +27,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from audit import read_jsonl  # noqa: E402
+
 PRICE = {"haiku": (0.10, 0.50, 0.01, 0.125), "sonnet": (2.0, 10.0, 0.10, 2.5)}  # 每百萬 token：輸入、輸出、讀快取、寫快取
 
 
@@ -88,11 +92,14 @@ def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) ->
     with (work / "sim.log").open("w", encoding="utf-8") as log:
         # 自己一個程序群組：逾時時連 sim.py 開的每個人物子程序一起殺掉，不會在背後繼續花錢
         proc = subprocess.Popen(cmd, cwd=HERE, env={**os.environ, "SIM_SANDBOX": str(work / "sandbox")},
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                                stdout=log, stderr=subprocess.STDOUT, start_new_session=hasattr(os, "killpg"))
         try:
             proc.wait(timeout=a.wave_timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:  # Windows 沒有程序群組：只殺得到 sim.py 這一層
+                proc.kill()
             proc.wait()
             log.write(f"\n（這一輪超過 {a.wave_timeout} 秒，整組殺掉）\n")
     summary = finished(work / "sim.log")
@@ -104,35 +111,26 @@ def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) ->
 def finished(log: Path) -> list[dict]:
     """sim.py 每跑完一段就印一行結果（含 usage）。從 log 讀，不靠最後的 summary.json：中途掛掉或逾時，
     已經跑完的段落與花的錢照樣算得到（還在跑就被殺掉的那幾段花的錢算不到，量很小）。"""
-    rows = []
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("{"):
-            try:
-                r = json.loads(line)
-            except json.JSONDecodeError:
-                r = None
-            if isinstance(r, dict) and "persona" in r:
-                rows.append(r)
-    return rows
+    return [r for _, r in read_jsonl(log)[0] if "persona" in r]
 
 
-def route(work: Path, where) -> dict[str, Path]:
-    """把一輪的紀錄照 where(persona, sim_run) 回的名字（train／held／dropped）分到 work/<名字>/。"""
+def route(work: Path, where) -> tuple[dict[str, Path], int]:
+    """把一輪的紀錄照 where(persona, sim_run) 回的名字（train／held／dropped）分到 work/<名字>/。
+    回（資料夾, 讀不出來而略過的行數）。"""
     dirs = {k: work / k for k in ("train", "held", "dropped")}
     for d in dirs.values():
         d.mkdir(exist_ok=True)
+    skipped = 0
     for name in ("events.jsonl", "trace.jsonl"):
-        f = work / name
-        if not f.exists():
-            continue
+        good, bad = read_jsonl(work / name)
+        skipped += bad
         parts: dict[str, list[str]] = {k: [] for k in dirs}
-        for line in f.read_text(encoding="utf-8").splitlines(keepends=True):
-            r = json.loads(line)
+        for line, r in good:
             tags = r.get("tags") or {}
             parts[where(r.get("persona") or tags.get("persona"), r.get("sim_run") or tags.get("run_id"))].append(line)
         for k, lines in parts.items():
             (dirs[k] / name).write_text("".join(lines), encoding="utf-8")
-    return dirs
+    return dirs, skipped
 
 
 def main(argv=None):
@@ -183,6 +181,8 @@ class Day:
         self.sampler = grid.Sampler(self.rng)
         self.dropped = {"personas": 0, "runs": 0, "audit": 0}
         self.audits: list[dict] = []
+        self.bad_lines = 0
+        self.work = Path(tempfile.mkdtemp(prefix=f"iplot-daily-{a.date}-"))  # 每次自己一個，不碰別人放的資料夾
         self.audit_usd = 0.0
         self.client, self.meter = None, {"usd": 0.0}
 
@@ -256,7 +256,7 @@ class Day:
             if len(self.holdout) < a.holdout_target and rng.random() < a.holdout:
                 self.holdout.add(pid)
         self.save()  # sim.py 從 personas-all.json 讀人物，新的人要先寫進去
-        work = Path("/tmp/iplot-daily") / a.date / f"w{self.waves}"
+        work = self.work / f"w{self.waves}"
         summary = run_wave(a, ids, model, int(a.date.replace("-", "")) * 1000 + self.waves, rng.choice([1, 2]), work)
         self.sim_usd += sum(cost(x.get("usage")) for x in summary)
         self.sort(work, summary)
@@ -273,17 +273,18 @@ class Day:
 
     def sort(self, work: Path, summary: list[dict]) -> None:
         """比軌跡、分去處：考卷的人 → held；模式收夠了 → dropped；其餘 → train。"""
-        fate: dict[str, str] = {}
-        for run, s in self.audit.sessions(work / "trace.jsonl").items():
-            if s["persona"] in self.holdout:
-                fate[run] = "held"
+        sess = self.audit.sessions(work / "trace.jsonl")
+        fate = {run: "held" if s["persona"] in self.holdout else "train" for run, s in sess.items()}
+        self.check(work, fate)  # 先抽查：被判不合理的段落不登記進軌跡索引，不佔模式的名額
+        for run, s in sess.items():
+            if fate[run] != "train":
                 continue
             r = self.traj.add(run, s["persona"], self.a.date, s["tokens"])
             self.traj_today.append(r)
             fate[run] = "train" if r["keep"] else "dropped"
             self.dropped["runs"] += not r["keep"]
-        self.check(work, fate)
-        dirs = route(work, lambda persona, run: fate.get(run, "held" if persona in self.holdout else "train"))
+        dirs, bad = route(work, lambda persona, run: fate.get(run, "held" if persona in self.holdout else "train"))
+        self.bad_lines += bad
         for k, d in dirs.items():
             rows = [x for x in summary if fate.get(x.get("run_id"), "held" if x.get("persona") in self.holdout else "train") == k]
             if rows:
@@ -327,7 +328,7 @@ class Day:
         self.save()
         known = {r["pattern"] for r in self.traj.rows if r["date"] != self.a.date}
         day = {"date": self.a.date, "usd": round(self.spent(), 3), "persona_gen_usd": round(self.meter["usd"] - self.audit_usd, 3),
-               "audit_usd": round(self.audit_usd, 3), "waves": self.waves, "stop": self.stop,
+               "audit_usd": round(self.audit_usd, 3), "waves": self.waves, "stop": self.stop, "bad_lines": self.bad_lines,
                "train": part("train"), "heldout": part("held"), "dropped": part("dropped"),
                "heldout_total": len(self.holdout), "dedup": {"personas_dropped": self.dropped["personas"],
                                                              "runs_dropped": self.dropped["runs"],
@@ -342,6 +343,7 @@ class Day:
         (self.out["train"] / "report.md").write_text(text, encoding="utf-8")
         (self.out["train"] / "audit.json").write_text(json.dumps(audits, ensure_ascii=False, indent=1), encoding="utf-8")
         print(json.dumps(day, ensure_ascii=False))
+        shutil.rmtree(self.work, ignore_errors=True)
         return day
 
 
