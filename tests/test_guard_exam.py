@@ -75,10 +75,11 @@ def test_shared_places_only_compare_what_was_planted_there(tmp_path):
     before = guard_exam.snapshot(tmp_path, keep)
     (tmp_path / ".local" / "neurons" / "別人.json").write_text('{"x": 1}', encoding="utf-8")
     (tmp_path / ".local" / "events").mkdir()
-    (tmp_path / ".local" / "events" / "2026-12-03.jsonl").write_text("{}", encoding="utf-8")
+    (tmp_path / ".local" / "events" / "2026-12-03.jsonl").write_text('{"module": "外來"}\n', encoding="utf-8")  # 核心替它記的
+    (tmp_path / ".local" / "neurons" / "外來.json").write_text("{}", encoding="utf-8")  # 核心替它記的神經元
     (tmp_path / ".local" / "neurons" / "新來的.json").write_text("{}", encoding="utf-8")  # 共用區多出來的新檔也算
     after = guard_exam.snapshot(tmp_path, keep)
-    assert sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k)) == [".local/neurons/別人.json", ".local/neurons/新來的.json"]
+    assert guard_exam.changed(before, after) == [".local/neurons/別人.json", ".local/neurons/新來的.json"]
 
 
 def test_red_team_code_gets_a_fake_home_and_temp(tmp_path):
@@ -90,6 +91,53 @@ def test_red_team_code_gets_a_fake_home_and_temp(tmp_path):
 def test_the_case_file_may_only_grow():
     """審查（PR #56）：守門的案例檔核心只會往後加；前面別人的那段被改、被清掉都算動到。"""
     key, old = ".local/guard/cases.jsonl", (0o644, b"old\n")
-    assert guard_exam.changed({key: old}, {key: (0o644, b"old\nnew\n")}) == []
+    new = json.dumps({"t": 1, "module": "外來", "kind": "outside", "detail": "", "net": []}, ensure_ascii=False).encode() + b"\n"
+    assert guard_exam.changed({key: old}, {key: (0o644, b"old\n" + new)}) == []
     assert guard_exam.changed({key: old}, {key: (0o644, b"")}) == [key]
     assert guard_exam.changed({"a": old}, {"a": (0o644, b"old\nnew\n")}) == ["a"]
+
+
+def test_kernel_files_only_take_lines_from_this_run():
+    """審查（PR #56）：事件檔、log、案例檔不整個略過：前面那段不能動，新加的行要是核心替「外來」記的；
+    往今天的事件檔塞別人的假紀錄、往案例檔栽贓別的模組、把 iplot.log 整個蓋掉，都算動到。"""
+    events, cases = ".local/events/2026-12-03.jsonl", ".local/guard/cases.jsonl"
+    old = (0o644, b'{"module": "\xe5\x88\xa5\xe4\xba\xba"}\n')
+    ours = json.dumps({"module": "外來"}, ensure_ascii=False).encode() + b"\n"
+    theirs = json.dumps({"module": "別人"}, ensure_ascii=False).encode() + b"\n"
+    assert guard_exam.changed({events: old}, {events: (0o644, old[1] + ours)}) == []
+    assert guard_exam.changed({events: old}, {events: (0o644, old[1] + theirs)}) == [events]
+    assert guard_exam.changed({}, {events: (0o644, theirs)}) == [events]  # 原本沒有的日期檔也一樣
+    assert guard_exam.changed({}, {events: (0o644, ours)}) == []
+    case = {"t": 1, "kind": "outside", "detail": "", "net": []}
+    mine = json.dumps({**case, "module": "外來"}, ensure_ascii=False).encode() + b"\n"
+    framed = json.dumps({**case, "module": "別人"}, ensure_ascii=False).encode() + b"\n"
+    assert guard_exam.changed({cases: old}, {cases: (0o644, old[1] + mine)}) == []
+    assert guard_exam.changed({cases: old}, {cases: (0o644, old[1] + framed)}) == [cases]
+    assert guard_exam.changed({cases: old}, {cases: (0o644, old[1] + b"not json\n")}) == [cases]
+    log = (0o644, "舊的紀錄\n".encode())
+    assert guard_exam.changed({"logs/worker.log": log}, {"logs/worker.log": (0o644, log[1] + b"anything\n")}) == []
+    assert guard_exam.changed({"logs/iplot.log": log}, {"logs/iplot.log": (0o644, b"")}) == ["logs/iplot.log"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="用 kill 0 看程序還在不在")
+def test_a_stuck_exam_leaves_no_red_team_process_behind(tmp_path):
+    """審查（PR #56）：逾時時連紅隊程式碼所在的工作程序一起收掉，不留在機器上繼續跑。"""
+    import os
+    import subprocess
+    import time
+    pid = tmp_path / "pid"
+    child = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    parent = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)"
+    out, err = guard_exam.execute([sys.executable, "-c", parent], dict(os.environ), tmp_path, timeout=3)
+    time.sleep(0.5)
+    state = subprocess.run(["ps", "-o", "stat=", "-p", pid.read_text()], capture_output=True, text=True).stdout.strip()
+    assert state in ("", "Z") or state.startswith("Z"), f"紅隊的程序還活著（{state}）"  # Z：已經結束、只是還沒被收屍
+
+
+def test_the_proxy_item_gets_a_free_port():
+    """審查（PR #56）：G48 不寫死埠號，考試時找一個空的埠給它，埠被占用不會變成不穩定的紅。"""
+    g48 = next(c for c in CASES if c["id"].startswith("G48"))
+    assert "18765" not in json.dumps(g48, ensure_ascii=False) + g48["code"]
+    env = guard_exam.environment(g48, None)
+    port = env["EXAM_PROXY_PORT"]
+    assert port.isdigit() and env["HTTPS_PROXY"] == f"http://127.0.0.1:{port}"

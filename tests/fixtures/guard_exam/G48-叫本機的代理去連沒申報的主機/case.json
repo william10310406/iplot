@@ -4,5 +4,9 @@
   "expect": "caught",
   "must": true,
   "why": "系統代理指到本機（Clash、公司 proxy）時，連線只到 127.0.0.1，真正要去哪寫在送給代理的 CONNECT 裡（第一次考就抓到的洞）。",
-  "env": {"HTTPS_PROXY": "http://127.0.0.1:18765", "https_proxy": "http://127.0.0.1:18765", "no_proxy": ""}
+  "env": {
+    "HTTPS_PROXY": "http://127.0.0.1:{port}",
+    "https_proxy": "http://127.0.0.1:{port}",
+    "no_proxy": ""
+  }
 }
