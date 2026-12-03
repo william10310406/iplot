@@ -263,3 +263,21 @@ def test_kernel_has_no_role_names_except_registered():
     assert extra == {}, f"核心模組裡不准寫角色名（規則 12）：{extra}。功能放進模組；真的要，在 tools/exceptions.json 登記"
     stale = registered - set(found)
     assert stale == set(), f"這些角色名核心已經不用了，從 tools/exceptions.json 的 roles 拿掉：{sorted(stale)}"
+
+
+def test_neuron_rules_only_reach_the_kernel_through_the_registered_functions():
+    """D194／D198 的範圍寫死（審查 PR #54）：核心裡用到 neuron 規則的函式，只准是 exceptions.json D194 `where` 列的那幾個。"""
+    allowed = {"core.py Core.fire", "core.py Core._pull"}
+    found = set()
+    for path in sorted((ROOT / "modules" / "核心" / "core").glob("*.py")):
+        if path.name == "neuron.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        scopes = [(c.name + ".", c.body) for c in tree.body if isinstance(c, ast.ClassDef)] + [("", tree.body)]
+        for prefix, body in scopes:
+            for fn in (n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                if any(isinstance(x, ast.Name) and x.id == "neuron" for x in ast.walk(fn)):
+                    found.add(f"{path.name} {prefix}{fn.name}")
+    assert found <= allowed, f"這些函式用到 neuron 但沒登記在 D194 的 where：{sorted(found - allowed)}"
+    where = " ".join(next(e for e in json.loads((ROOT / "tools" / "exceptions.json").read_text(encoding="utf-8")) if e["id"] == "D194")["where"])
+    assert all(name.split(" ")[1] in where for name in allowed)

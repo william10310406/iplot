@@ -24,6 +24,7 @@ TAU, HUNGER = 2 * DAY, 0.5  # 多久沒被用就開始想被用（時間常數�
 LOW, HIGH = 0.5, 2.0  # 一顆再熱切、再冷淡，回應的強度也只在這之間：誰都不能霸佔畫面
 MIN_HOURS = 10  # 被按過的次數不到這麼多，還看不出偏好哪個鐘點
 CAP = 200  # out 或 hours 加起來超過這麼多就全部減半：舊的搭檔、舊的習慣慢慢淡掉，檔案也不會一直長
+HOURS, SEEN_MAX = 24, 10 ** 11  # 一天分幾格；比這個大的時間（約公元 5000 年）當成怪值
 LOG_MAX = 256 * 1024  # neuron.jsonl 超過這麼大就換成 .1（只留上一份），不會一直長
 
 
@@ -45,9 +46,9 @@ def clean(data: dict) -> dict:
         data.pop("eps", None)
     if said is not None and not (isinstance(said, dict) and isinstance(said.get("to"), str) and isinstance(said.get("dice"), bool)):
         data.pop("said")
-    if not (num(data.get("seen")) and 0 <= data["seen"] < 10 ** 11):  # nan 比什麼都不成立，也在這裡丟掉
+    if not (num(data.get("seen")) and 0 <= data["seen"] < SEEN_MAX):  # nan 比什麼都不成立，也在這裡丟掉
         data.pop("seen", None)
-    if not (isinstance(hours := data.get("hours"), list) and len(hours) == 24 and all(type(h) is int and 0 <= h < 10 ** 9 for h in hours)):
+    if not (isinstance(hours := data.get("hours"), list) and len(hours) == HOURS and all(type(h) is int and 0 <= h < 10 ** 9 for h in hours)):
         data.pop("hours", None)
     return data
 
@@ -89,10 +90,10 @@ def halve(counts: dict, keep: object = None) -> dict:
 def mark(state: dict, t: float) -> dict:
     """記下我自己在 t 被按了一次（照使用者這台電腦的鐘點）。同一次按下可能記兩次（自己亮的時候、被接著用的時候），比上次晚才算。"""
     if t > (seen := float(state.get("seen", -1))) or seen > t + DAY:  # 比現在晚一天以上的 seen 是時鐘曾被調到未來，不能讓它卡住
-        hours, hour = list(state.get("hours") or [0] * 24), time.localtime(t).tm_hour
+        hours, hour = list(state.get("hours") or [0] * HOURS), time.localtime(t).tm_hour
         hours[hour] += 1
         kept = halve(dict(enumerate(hours)), keep=hour) if sum(hours) > CAP else dict(enumerate(hours))
-        state["seen"], state["hours"] = t, [kept.get(i, 0) for i in range(24)]
+        state["seen"], state["hours"] = t, [kept.get(i, 0) for i in range(HOURS)]
     return state
 
 
@@ -102,7 +103,7 @@ def pull(state: dict, now: float) -> float:
     if "seen" in state:
         x *= 1 + HUNGER * (1 - math.exp(-max(0.0, now - state["seen"]) / TAU))
     if (total := sum(hours := state.get("hours") or [])) >= MIN_HOURS:
-        x *= 24 * (hours[time.localtime(now).tm_hour] + 1) / (total + 24)
+        x *= HOURS * (hours[time.localtime(now).tm_hour] + 1) / (total + HOURS)
     return round(min(HIGH, max(LOW, x)), 4)
 
 
