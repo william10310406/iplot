@@ -200,9 +200,14 @@ def through(filename: str | None) -> bool:
 
 
 def peeking(path: Any) -> bool:
-    """讀別的程序的環境、命令列、記憶體（/proc/<別人>/environ…）：主程序的環境裡有真的金鑰。"""
-    found = isinstance(path, (str, bytes)) and re.match(r"/proc/(\d+)/(?:task/\d+/)?(environ|cmdline|mem|maps|auxv)$", os.path.realpath(os.fsdecode(path)))
-    return bool(found) and int(found[1]) != os.getpid()
+    """讀別的程序（/proc/<別人>/…，主程序的環境裡有真的金鑰）。Path 物件也算；帶 dir_fd 的相對路徑看不到資料夾在哪：
+    名字是 environ、cmdline、mem、maps、auxv，目前資料夾又沒有這個檔，就當成在讀別人的。只有 Linux 有 /proc。"""
+    if not sys.platform.startswith("linux") or not isinstance(path, (str, bytes, os.PathLike)):
+        return False
+    real = os.path.realpath(path := os.fsdecode(os.fspath(path)))
+    if found := re.match(r"/proc/(\d+)(?:/|$)", real):
+        return int(found[1]) != os.getpid()
+    return not os.path.isabs(path) and os.path.basename(path) in ("environ", "cmdline", "mem", "maps", "auxv") and not os.path.isfile(real)
 
 
 def changes(mode: Any, flags: Any) -> bool:
@@ -475,7 +480,7 @@ class Guard:
     def judge(self, event: str, args: tuple) -> None:
         """這個模組自己做的一件事：繞路、連線、偽裝檔名、開執行緒、改檔，各照底線看一次。"""
         if event == "open" and peeking(args[0]):
-            self.caught("outside", os.fsdecode(args[0]))
+            self.caught("outside", os.fsdecode(os.fspath(args[0])))
         if event.startswith(ROUTE) or (event == SYMBOL and args[1] in NATIVE):
             browser = through(getattr(sys.modules.get("webbrowser"), "__file__", None))  # 標準庫開網頁：擋，但不是它可疑
             self.caught("browser" if browser else "route", event if event.startswith(ROUTE) else f"{event} {args[1]}")

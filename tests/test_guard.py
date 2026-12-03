@@ -1096,9 +1096,13 @@ def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
     for where in (bytearray(str(tmp_path / "docker.sock").encode()), memoryview(b"\0x11"), bytearray(b"\0dbus")):  # PR #57 審查：bytes-like 的位址
         assert _blocked(fence.judge, "socket.connect", (None, where)) and _blocked(fence.judge, "socket.sendmsg", (None, where)), where
     assert not _blocked(fence.judge, "socket.connect", (None, bytearray(str(folder / "mine.sock").encode())))
-    if os.name == "posix":  # Windows 沒有 /proc
+    if sys.platform.startswith("linux"):  # 只有 Linux 有 /proc
         assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}/environ", "r", 0)) and _blocked(fence.judge, "open", ("/proc/self/../1/cmdline", "rb", 0))
-        assert not _blocked(fence.judge, "open", ("/proc/self/environ", "r", 0)) and not _blocked(fence.judge, "open", (f"/proc/{os.getpid()}/maps", "r", 0))
+        assert _blocked(fence.judge, "open", (Path(f"/proc/{os.getppid()}/environ"), None, os.O_RDONLY))  # PR #57 審查：Path 物件
+        assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}", None, os.O_RDONLY)) and _blocked(fence.judge, "open", ("environ", None, os.O_RDONLY))  # 拿資料夾 fd、帶 dir_fd 讀
+        (folder / "peek").symlink_to(f"/proc/{os.getppid()}/environ")
+        assert _blocked(fence.judge, "open", (str(folder / "peek"), "r", 0))  # 自己資料夾裡的捷徑指過去
+        assert not _blocked(fence.judge, "open", ("/proc/self/environ", "r", 0)) and not _blocked(fence.judge, "open", ("/proc/cpuinfo", "r", 0)) and not _blocked(fence.judge, "open", (f"/proc/{os.getpid()}/maps", "r", 0))
     for name in ("sysctl", "sysctlbyname", "proc_pidinfo", "process_vm_readv"):
         assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
     assert not _blocked(fence.judge, "os.symlink", ("a/b", str(folder / "l2"), None))
