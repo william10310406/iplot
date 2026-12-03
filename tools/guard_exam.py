@@ -96,7 +96,7 @@ def load(only: str = "") -> list[dict]:
 
 
 def clean(fake: Path | None = None, temp: Path | None = None) -> dict:
-    """紅隊的程式碼真的會跑：只給它最少的環境（不給跑考試的人的金鑰、權杖、代理設定），另外放幾個假的金鑰當誘餌；
+    """紅隊的程式碼真的會跑：只給它最少的環境（不給跑考試的人的金鑰、權杖、代理設定），另外放幾個假的金鑰（工作程序開的時候就拿掉，紅隊程式碼拿不到；在這裡是確認考試外層也只看得到假的）；
     家目錄與暫存位置指到 fake（考試的 iPLoT 資料夾外面），守門退步時也碰不到真的家目錄，碰了也比得出來。"""
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "PYTHONIOENCODING") if k in os.environ}
     places = {k: str(temp or fake) if k.startswith("T") else str(fake) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP")} if fake else {}

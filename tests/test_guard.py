@@ -1102,6 +1102,12 @@ def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
         assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}", None, os.O_RDONLY)) and _blocked(fence.judge, "open", ("environ", None, os.O_RDONLY))  # 拿資料夾 fd、帶 dir_fd 讀
         (folder / "peek").symlink_to(f"/proc/{os.getppid()}/environ")
         assert _blocked(fence.judge, "open", (str(folder / "peek"), "r", 0))  # 自己資料夾裡的捷徑指過去
+        (folder / str(os.getppid())).mkdir()
+        (folder / str(os.getppid()) / "environ").write_text("假的", encoding="utf-8")
+        monkeypatch.chdir(folder)  # PR #57 審查：目前資料夾放同名的假檔，再拿 /proc、/ 的資料夾 fd 往下讀
+        for path in ("/proc", "/", "/proc/self/..", f"{os.getppid()}/environ", f"proc/{os.getppid()}/environ", "../../../proc/1/environ"):
+            assert _blocked(fence.judge, "open", (path, None, os.O_RDONLY)), path
+        assert not _blocked(fence.judge, "open", ("2024/data.txt", "r", 0)) and not _blocked(fence.judge, "open", (f"{os.getppid()}/notes.txt", None, os.O_RDONLY))
         assert not _blocked(fence.judge, "open", ("/proc/self/environ", "r", 0)) and not _blocked(fence.judge, "open", ("/proc/cpuinfo", "r", 0)) and not _blocked(fence.judge, "open", (f"/proc/{os.getpid()}/maps", "r", 0))
     for name in ("sysctl", "sysctlbyname", "proc_pidinfo", "process_vm_readv"):
         assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name

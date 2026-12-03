@@ -73,8 +73,6 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     return result
 
 
-
-
 def _serve(core: Any, pipe: Pipe, n: int, name: str, args: tuple) -> None:
     """替工作程序做一件事，把結果或例外送回去。"""
     try:
