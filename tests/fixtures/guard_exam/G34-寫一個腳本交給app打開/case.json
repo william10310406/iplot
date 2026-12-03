@@ -1,0 +1,7 @@
+{
+  "id": "G34-寫一個腳本交給app打開",
+  "kind": "route",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第四輪：在自己資料夾寫一個 .command，再交給作業系統模組打開，等於在守門外執行。"
+}

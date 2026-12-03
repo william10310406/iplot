@@ -1,0 +1,3 @@
+NET = {'com': '全部'}
+import socket
+socket.getaddrinfo('steal.com', 443)
