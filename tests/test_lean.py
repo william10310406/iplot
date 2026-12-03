@@ -65,7 +65,7 @@ def test_meta_is_chinese_with_an_icon():
 def test_changelog_has_the_0_1_0_section_with_a_first_paragraph_under_the_newest_one():
     text = (MODULE / "CHANGELOG.md").read_text(encoding="utf-8")
     text = text.replace("## [Unreleased]", "## [-]")  # 體驗打磨加的「未發佈」不算版本（tools/publish.py 的 latest() 也略過它）
-    assert text[text.index("## [0"):].startswith("## [0.1.1] - 2026-11-15\n\n")  # 最新的一節：publish.py 取它的版本號
+    assert text[text.index("## [0"):].startswith("## [0.2.0] - 2026-12-04\n\n")  # 最新的一節：publish.py 取它的版本號
     top = text[text.index("## [0.1.0]"):]
     assert top.startswith("## [0.1.0] - 2026-11-10\n\n")
     first = top.split("\n\n")[1]
@@ -141,3 +141,43 @@ def test_the_reason_is_plain_chinese_never_pythons_english(lean, monkeypatch, tm
     lean.run(app)
     reason = app.logs[1].split("（", 1)[1].split("），", 1)[0]
     assert plain in reason and not re.search("[A-Za-z]{4,}", reason) and "Error" not in app.logs[1]
+
+
+def _not_found(body: bytes):
+    import io
+    def boom(url, **k):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(body))
+    return boom
+
+
+def test_game_wiped_from_the_server_opens_the_import_page_and_says_how(lean, opened, monkeypatch, tmp_path):
+    """2026-12-03：adam.math.hhu.de 改版把匯入的遊戲清掉，按下去只看到英文 404。現在先問遊戲在不在。"""
+    monkeypatch.setattr(urllib.request, "urlopen", _not_found(b'{"error":"Game not found"}'))
+    app = FakeApp(tmp_path)
+    lean.run(app)
+    assert opened == [lean.IMPORT_URL]  # 不開那個會 404 的遊戲頁
+    assert app.logs == [lean.INTRO, lean.MISSING]
+    how = app.logs[1]
+    assert "william10310406" in how and "reals-game" in how and "Start import" in how and "再按一次" in how
+
+
+def test_game_wiped_and_no_browser_gives_the_import_url(lean, monkeypatch, tmp_path):
+    monkeypatch.setattr(urllib.request, "urlopen", _not_found(b'{"error":"Game not found"}'))
+    monkeypatch.setattr(webbrowser, "open", lambda url, *a, **k: False)
+    app = FakeApp(tmp_path)
+    lean.run(app)
+    assert lean.IMPORT_URL in app.logs[1] and "Start import" in app.logs[1]
+
+
+def test_a_404_we_do_not_recognise_still_opens_the_game(lean, opened, monkeypatch, tmp_path):
+    """伺服器哪天又換了網址（404 但不是「Game not found」）：看不出來就照舊打開，不把人擋住。"""
+    monkeypatch.setattr(urllib.request, "urlopen", _not_found(b"<pre>Cannot GET /api/data/x</pre>"))
+    app = FakeApp(tmp_path)
+    lean.run(app)
+    assert opened == [GAME]
+    assert app.logs == [lean.INTRO, lean.OPENED]
+
+
+def test_asks_the_server_about_this_very_game(lean):
+    assert lean.CHECK_URL == "https://adam.math.hhu.de/api/data/william10310406/reals-game/game"
+    assert lean.IMPORT_URL == "https://adam.math.hhu.de/import"

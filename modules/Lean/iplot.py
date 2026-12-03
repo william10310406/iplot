@@ -9,7 +9,8 @@ import webbrowser
 
 ICON = "📐"
 GAME_URL = "https://adam.math.hhu.de/#/g/william10310406/reals-game"
-CHECK_URL = "https://adam.math.hhu.de/"  # 只看伺服器連不連得上，不讀內容
+CHECK_URL = "https://adam.math.hhu.de/api/data/william10310406/reals-game/game"  # 伺服器上有沒有這個遊戲
+IMPORT_URL = "https://adam.math.hhu.de/import"  # 伺服器把遊戲清掉時，在這裡重新匯入
 TIMEOUT = 8
 NETWORK = (OSError, http.client.HTTPException)  # 連不上、逾時、憑證不對、連到一半斷掉、伺服器沒回話
 BROWSER_FAILS = (webbrowser.Error, OSError, ValueError)
@@ -20,6 +21,10 @@ INTRO = ("Lean 實數遊戲：只用 Lean，從自然數一路蓋到整數、有
 OFFLINE = "連不上 adam.math.hhu.de（{reason}），遊戲沒有打開。確認網路連得上之後再按一次。"
 OPENED = "已經用瀏覽器打開遊戲。"
 NOT_OPENED = "瀏覽器打不開。把這個網址複製到瀏覽器的網址列：{url}"
+MISSING = ("遊戲伺服器上找不到 reals-game 這個遊戲，所以沒有打開（多半是伺服器改版，把之前匯入的遊戲清掉了）。"
+           "重新匯入一次就好：在打開的匯入頁，Github User 填 william10310406、Repository 填 reals-game，"
+           "按 Start import，等出現 Done!（約半分鐘）再按一次 Lean。")
+MISSING_NO_BROWSER = MISSING.replace("在打開的匯入頁", "到 {url}")
 
 
 def _context():
@@ -42,29 +47,54 @@ def plain(exc: BaseException) -> str:
     return "連不到那個網站，可能沒有網路"
 
 
-def unreachable(url: str = CHECK_URL, timeout: float = TIMEOUT) -> str | None:
-    """連得上回 None；連不上回一句原因（給人看的，不是 traceback）。"""
+MISSING_MARK = b"Game not found"  # 伺服器說「沒有這個遊戲」時，404 的內容裡有這句
+
+
+def check(url: str = CHECK_URL, timeout: float = TIMEOUT) -> str | None:
+    """問伺服器遊戲在不在：在（或看不出來）回 None；遊戲被清掉回 "missing"；連不上回一句原因（給人看的，不是 traceback）。
+
+    只有 404 而且內容是伺服器的「Game not found」才算被清掉。伺服器哪天又改了網址、回別的東西，
+    看不出來就照舊打開遊戲，不要因為這裡猜錯把人擋在門外。"""
     try:
         with urllib.request.urlopen(url, timeout=timeout, context=_context()) as response:
             response.read(1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            try:
+                body = exc.read(2000)
+            except NETWORK:
+                body = b""
+            return "missing" if MISSING_MARK in body else None
+        return plain(exc)
     except NETWORK as exc:
         return plain(exc)
     return None
 
 
+def _open(url: str) -> bool:
+    try:
+        return bool(webbrowser.open(url))
+    except BROWSER_FAILS:
+        return False
+
+
 def open_browser() -> str:
     """用瀏覽器開遊戲，回一句結果。"""
-    try:
-        ok = webbrowser.open(GAME_URL)
-    except BROWSER_FAILS:
-        ok = False
-    return OPENED if ok else NOT_OPENED.format(url=GAME_URL)
+    return OPENED if _open(GAME_URL) else NOT_OPENED.format(url=GAME_URL)
+
+
+def open_import() -> str:
+    """遊戲被清掉：打開匯入頁，說怎麼重新匯入。"""
+    return MISSING if _open(IMPORT_URL) else MISSING_NO_BROWSER.format(url=IMPORT_URL)
 
 
 def run(app):
     app.log(INTRO)
-    reason = unreachable()
-    if reason:
-        app.log(OFFLINE.format(reason=reason))
+    result = check()
+    if result == "missing":
+        app.log(open_import())
+        return
+    if result:
+        app.log(OFFLINE.format(reason=result))
         return
     app.log(open_browser())
