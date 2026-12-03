@@ -179,8 +179,8 @@ class Core:
         面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
         parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
         here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
-        names = [m.name for m in here]
-        mods = {m.name: m for m in here if names.count(m.name) == 1}  # 這一層有同名的就都不提：連結用名字記，分不出是哪一個
+        everyone = [m.name for m in here]
+        mods = {m.name: m for m in here if everyone.count(m.name) == 1}  # 這一層有同名的就都不提：連結用名字記，分不出是哪一個
         with self._neuron_lock:  # 兩個按下同時結束：一次只交接一個，連結次數不會掉
             if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
                 try:  # 上一顆寫不了（唯讀的位置、剛被移走）不連累這一顆
