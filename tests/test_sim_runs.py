@@ -207,3 +207,22 @@ def test_create_records_the_name_the_core_actually_gave(tmp_path):
     rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(r["asked"], r["module"], r["ok"]) for r in rows] == [("行事曆", "行事曆2", True), ("test", None, False)]
     assert rows[0]["origin"] == "own" and rec.own == {"行事曆2"}
+
+
+def test_core_events_get_origin_and_are_merged_only_once(tmp_path):
+    ev = tmp_path / ".local" / "events"
+    ev.mkdir(parents=True)
+    (ev / "a.jsonl").write_text(json.dumps({"module": "我的", "kind": "press", "tags": {"persona": "p1"}}) + "\n"
+                                + "{壞掉的行\n", encoding="utf-8")
+    (ev / "b.jsonl").write_text(json.dumps({"module": "行事曆", "kind": "press", "tags": {}}) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    rec = sim.Recorder(out, {"id": "p1", "task": 0}, "r1")
+    rec.own.add("我的")
+    sim._native_events(tmp_path, rec)
+    sim._native_events(tmp_path, rec)  # 同一個人的下一段：已經併過的不再併
+    rec.close()
+    lines = (out / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3 and rec.n_events == 3 and list(ev.iterdir()) == []
+    assert json.loads(lines[0])["tags"]["origin"] == "own" and lines[1] == "{壞掉的行"
+    assert "origin" not in json.loads(lines[2])["tags"]

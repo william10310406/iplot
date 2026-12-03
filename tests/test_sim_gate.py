@@ -172,7 +172,7 @@ def test_spend_is_saved_even_if_the_day_crashes(tmp_path, monkeypatch):
     meter = {"usd": 0.0}
     monkeypatch.setattr(daily, "client_with_meter", lambda: (None, meter))
     args = type("A", (), {"root": tmp_path, "date": "2026-12-03", "budget": 5.0, "month_cap": 175.0, "hours": 1,
-                          "dry_run": False, "sonnet_share": 0.0, "wave": 20})
+                          "dry_run": False, "sonnet_share": 0.0, "wave": 20, "reserve": 20.0})
     calls = []
 
     def wave(self, model):
@@ -331,3 +331,21 @@ def test_cost_without_model_is_not_free():
     assert daily.cost({"model": None, "input": 0, "output": 0}) == 0.0  # 沒用到 token 才算免費
     with pytest.raises(ValueError, match="model"):
         daily.cost({"input": 1000})
+
+
+def test_new_month_ledger_keeps_the_reviewer_reserve(tmp_path):
+    day = _day({}, date="2027-01-02")
+    day.a.reserve, day.a.root = 20.0, tmp_path
+    day.base, day.meter, day.sim_usd, day.holdout, day.personas = 0.0, {"usd": 1.0}, 0.0, set(), []
+    day.save()
+    ledger = json.loads((tmp_path / "spend.json").read_text(encoding="utf-8"))
+    assert ledger["2027-01"]["reserve"] == 20.0
+    assert daily.month_spent(ledger, "2027-01") == 21.0  # 第一天就扣掉保留給審查機器人的
+
+
+def test_state_files_changed_during_a_wave_are_noticed(tmp_path):
+    (tmp_path / "spend.json").write_text("{}", encoding="utf-8")
+    before = daily.stamp(tmp_path)
+    assert daily.stamp(tmp_path) == before
+    (tmp_path / "spend.json").write_text('{"2026-12": {}}', encoding="utf-8")  # 人物寫的程式走出沙盒改了帳本
+    assert daily.stamp(tmp_path) != before

@@ -666,6 +666,11 @@ def _merge(out: Path, parts: list[Path]) -> None:
                     dst.write(f.read_text(encoding="utf-8"))
 
 
+def _home_root(parts_root: Path) -> Path:
+    """每個人自己的 iPLoT 放哪：有 SIM_SANDBOX（daily.py 給的沙盒）就放那裡，不跟別人的輸出（parts/）擺在一起。"""
+    return Path(os.environ["SIM_SANDBOX"]) if os.environ.get("SIM_SANDBOX") else parts_root
+
+
 def _units(jobs: list, keep_home: bool, parts_root: Path) -> list[list]:
     """要平行跑的單位：平常一段一個；--keep-home 時同一個人的幾段排在一起、依序跑（第 r 段接著第 r-1 段的資料夾）。"""
     if not keep_home:
@@ -674,7 +679,7 @@ def _units(jobs: list, keep_home: bool, parts_root: Path) -> list[list]:
     for k, (p, r) in enumerate(jobs):
         by_p.setdefault(p["id"], []).append((k, (p, r)))
     for pid in by_p:  # 上一次留下的同名資料夾不接著用
-        shutil.rmtree(parts_root / f"{pid}-home", ignore_errors=True)
+        shutil.rmtree(_home_root(parts_root) / f"{pid}-home", ignore_errors=True)
     return list(by_p.values())
 
 
@@ -763,7 +768,7 @@ def main(argv=None):
         if args.exclude_runs:
             cmd += ["--exclude-runs", str(args.exclude_runs.resolve())]
         if args.keep_home:
-            cmd += ["--home-dir", str(parts_root / f"{p['id']}-home")]
+            cmd += ["--home-dir", str(_home_root(parts_root) / f"{p['id']}-home")]
         if secret:
             cmd.append("--secret-stdin")
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE,

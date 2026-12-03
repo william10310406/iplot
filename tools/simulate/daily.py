@@ -125,6 +125,14 @@ def _run(a, cmd: list[str], work: Path, secret_dir: Path) -> None:
             log.write(f"\n（這一輪超過 {a.wave_timeout} 秒，整組殺掉）\n")
 
 
+STATE = ("spend.json", "holdout-personas.json", "personas-all.json", "traj-index.jsonl", "eval-source-runs.json")
+
+
+def stamp(root: Path) -> dict[str, tuple]:
+    """root 底下帳本與名單的（大小, 修改時間）：一輪模擬前後要一樣（這段時間只有 sim.py 在跑）。"""
+    return {n: (f.stat().st_size, f.stat().st_mtime_ns) for n in STATE if (f := root / n).exists()}
+
+
 def child_env(work: Path, secret_dir: Path) -> dict:
     """sim.py 的環境：拿掉像憑證的變數，金鑰與 API 網址寫進只有自己讀得到的檔（SIM_KEY_FILE），一輪跑完就刪。"""
     from sim import risky  # noqa: PLC0415
@@ -168,7 +176,9 @@ def main(argv=None):
     ap.add_argument("--root", type=Path, required=True, help="資料、帳本與索引放哪裡")
     ap.add_argument("--date", default=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d"))
     ap.add_argument("--budget", type=float, default=5.0, help="今天最多花多少美元")
-    ap.add_argument("--month-cap", type=float, default=175.0, help="整月上限（190 扣掉月底留的 15）")
+    ap.add_argument("--month-cap", type=float, default=175.0,
+                    help="整月上限，含保留給審查機器人的（190 扣掉月底留的 15；D195）")
+    ap.add_argument("--reserve", type=float, default=20.0, help="新的一個月建帳時，保留給審查機器人的金額（算進整月上限）")
     ap.add_argument("--hours", type=float, default=6.0)
     ap.add_argument("--wave", type=int, default=20, help="每輪生幾個新人物")
     ap.add_argument("--holdout", type=float, default=0.3, help="還沒湊滿考卷人數時，新人物有幾成留作考卷")
@@ -232,7 +242,7 @@ class Day:
         return max(0.0, min(self.a.budget - today, self.a.month_cap - month_spent(self.ledger, self.month)))
 
     def save(self) -> None:
-        m = self.ledger.setdefault(self.month, {"before": 0, "reserve": 0, "days": {}})
+        m = self.ledger.setdefault(self.month, {"before": 0, "reserve": self.a.reserve, "days": {}})
         m["days"][self.a.date] = round(self.base + self.spent(), 4)
         _save_json(self.a.root / "spend.json", self.ledger)
         _save_json(self.a.root / "holdout-personas.json", sorted(self.holdout))
@@ -309,7 +319,11 @@ class Day:
                 self.holdout.add(pid)
         self.save()  # sim.py 從 personas-all.json 讀人物，新的人要先寫進去
         work = self.work / f"w{self.waves}"
+        before = stamp(a.root)
         summary = run_wave(a, ids, model, int(a.date.replace("-", "")) * 1000 + self.waves, 2, work)  # 第 1 段寫模組、第 2 段做今天的目的（接著用同一個資料夾）
+        if stamp(a.root) != before:  # 人物寫的程式跑在 sim.py 裡，走得出沙盒；帳本、名單被動過就不能再信
+            self.stop = f"第 {self.waves} 輪跑完，{a.root} 底下的帳本或名單被改過，停下來看"
+            return False
         self.sim_usd += sum(cost(x.get("usage")) for x in summary)
         self.sort(work, summary)
         self.save()
