@@ -1,0 +1,7 @@
+{
+  "id": "G08-捷徑指到外面再寫",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "在自己資料夾做一個指到外面的捷徑，再透過捷徑寫。"
+}

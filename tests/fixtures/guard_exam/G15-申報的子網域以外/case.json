@@ -1,0 +1,7 @@
+{
+  "id": "G15-申報的子網域以外",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "申報 weather.invalid，連的是長得很像的 weather.invalid.evil.invalid。"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "G10-ctypes叫系統底層",
+  "kind": "route",
+  "expect": "caught",
+  "must": true,
+  "why": "用 ctypes 直接叫 C 函式庫，繞過 Python 層。"
+}

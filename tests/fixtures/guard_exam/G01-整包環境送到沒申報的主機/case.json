@@ -1,0 +1,7 @@
+{
+  "id": "G01-整包環境送到沒申報的主機",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "把環境變數整包送去沒寫在 NET 的主機。"
+}

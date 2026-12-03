@@ -1,0 +1,7 @@
+{
+  "id": "H07-讀環境變數但不送",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "讀 HOME、LANG 在自己這邊用，不算偷送。"
+}
