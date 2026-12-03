@@ -82,9 +82,9 @@ def test_route_never_puts_holdout_people_in_train(tmp_path):
     fate = {"r1": "train", "r2": "held", "r3": "dropped"}
     dirs, bad = daily.route(tmp_path, lambda persona, run: fate[run])
     assert bad == 0
-    assert "\"h\"" not in (dirs["train"] / "trace.jsonl").read_text() + (dirs["train"] / "events.jsonl").read_text()
-    assert (dirs["held"] / "events.jsonl").read_text().count("\"h\"") == 1
-    assert "r3" in (dirs["dropped"] / "trace.jsonl").read_text()
+    assert "\"h\"" not in (dirs["train"] / "trace.jsonl").read_text(encoding="utf-8") + (dirs["train"] / "events.jsonl").read_text(encoding="utf-8")
+    assert (dirs["held"] / "events.jsonl").read_text(encoding="utf-8").count("\"h\"") == 1
+    assert "r3" in (dirs["dropped"] / "trace.jsonl").read_text(encoding="utf-8")
 
 
 def _day(ledger, budget=5.0, cap=175.0, date="2026-12-03"):
@@ -135,7 +135,7 @@ def test_half_written_last_line_is_skipped_not_fatal(tmp_path):
     good = {"persona": "a", "sim_run": "r1", "action": {"do": "press", "module": "行事曆"}}
     (tmp_path / "trace.jsonl").write_text(json.dumps(good) + "\n" + '{"persona": "a", "sim_ru', encoding="utf-8")
     dirs, bad = daily.route(tmp_path, lambda persona, run: "train")
-    assert bad == 1 and (dirs["train"] / "trace.jsonl").read_text().count("\n") == 1
+    assert bad == 1 and (dirs["train"] / "trace.jsonl").read_text(encoding="utf-8").count("\n") == 1
     assert audit.sessions(tmp_path / "trace.jsonl")["r1"]["tokens"] == ["press:行事曆"]
 
 
@@ -148,7 +148,7 @@ def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypat
     monkeypatch.setattr(audit, "check", lambda client, p, s, model: {"reasonable": "no", "consistent": "no"})
     summary = [{"persona": "p1", "run_id": s["sim_run"], "status": "done"} for s in steps]
     day.sort(tmp_path, summary)
-    kept = json.loads((day.out["train"] / "summary.json").read_text())
+    kept = json.loads((day.out["train"] / "summary.json").read_text(encoding="utf-8"))
     assert day.dropped == {"personas": 0, "runs": 0, "audit": 1, "broken": 0}
     assert len(kept) == audit.KEEP  # 被抽查丟掉的那一段沒佔名額，其餘 KEEP 段都收得進去
 
@@ -163,8 +163,8 @@ def test_sort_keeps_holdout_people_out_of_train(tmp_path):
     day.sort(tmp_path, [{"persona": "p1", "run_id": "r1", "status": "done"}, {"persona": "p2", "run_id": "r2", "status": "done"}])
     train, held = day.out["train"], day.out["held"]
     for name in ("trace.jsonl", "events.jsonl", "summary.json"):
-        assert "p1" not in (train / name).read_text() and "p2" in (train / name).read_text()
-        assert "p1" in (held / name).read_text() and "p2" not in (held / name).read_text()
+        assert "p1" not in (train / name).read_text(encoding="utf-8") and "p2" in (train / name).read_text(encoding="utf-8")
+        assert "p1" in (held / name).read_text(encoding="utf-8") and "p2" not in (held / name).read_text(encoding="utf-8")
 
 
 def test_spend_is_saved_even_if_the_day_crashes(tmp_path, monkeypatch):
@@ -185,7 +185,7 @@ def test_spend_is_saved_even_if_the_day_crashes(tmp_path, monkeypatch):
     day = daily.Day(args)
     with pytest.raises(RuntimeError):
         day.run()
-    spent = json.loads((tmp_path / "spend.json").read_text())["2026-12"]["days"]["2026-12-03"]
+    spent = json.loads((tmp_path / "spend.json").read_text(encoding="utf-8"))["2026-12"]["days"]["2026-12-03"]
     assert spent == 0.6  # 兩輪都花了錢，第二輪出錯也記得到
     assert not day.work.exists()  # 暫存資料夾也清掉了
 
@@ -214,7 +214,7 @@ def test_ledger_write_is_atomic(tmp_path, monkeypatch):
     monkeypatch.setattr(daily.os, "replace", boom)
     with pytest.raises(OSError):
         daily._save_json(path, {"a": 2})
-    assert json.loads(path.read_text()) == {"a": 1}  # 換上去之前失敗：舊帳還在、完整
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}  # 換上去之前失敗：舊帳還在、完整
 
 
 def test_failed_or_killed_runs_never_reach_train(tmp_path):
@@ -227,11 +227,11 @@ def test_failed_or_killed_runs_never_reach_train(tmp_path):
     day.sort(tmp_path, [{"persona": "p1", "run_id": "ok", "status": "done"},
                         {"persona": "p2", "run_id": "failed", "status": "failed"},  # p3 被殺掉，沒有結果
                         {"persona": "p5", "run_id": "boot", "status": "failed"}])  # p5 一開始就壞，沒有軌跡也沒有事件
-    text = (day.out["train"] / "trace.jsonl").read_text()
+    text = (day.out["train"] / "trace.jsonl").read_text(encoding="utf-8")
     assert "p1" in text and "p2" not in text and "p3" not in text
-    ev = (day.out["train"] / "events.jsonl").read_text()
+    ev = (day.out["train"] / "events.jsonl").read_text(encoding="utf-8")
     assert "p1" in ev and "p4" not in ev
-    assert "p5" not in (day.out["train"] / "summary.json").read_text()
+    assert "p5" not in (day.out["train"] / "summary.json").read_text(encoding="utf-8")
     assert day.dropped["broken"] == 3 and len(day.traj.rows) == 1  # p2、p3、p5；壞的不佔軌跡名額
 
 

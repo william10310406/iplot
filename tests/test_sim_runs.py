@@ -28,7 +28,7 @@ def test_every_trace_step_carries_the_sim_run(tmp_path):
     rec.core_run = "core-run-id"  # 核心建好之後，run 換成核心的編號；sim_run 不變
     rec.step(screen="panel")
     rec.close()
-    row = json.loads((tmp_path / "trace.jsonl").read_text())
+    row = json.loads((tmp_path / "trace.jsonl").read_text(encoding="utf-8"))
     assert row["sim_run"] == "abcd1234" and row["run"] == "core-run-id"
 
 
@@ -110,9 +110,9 @@ def test_own_modules_are_marked_in_trace_and_events_and_carry_over(tmp_path):
     rec.event(module="我的工具", kind="press", ok=True)
     rec.close()
     sim._save_own(tmp_path, rec)
-    steps = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text().splitlines()]
+    steps = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [s.get("origin") for s in steps] == ["own", "own", "edited", None]
-    ev = json.loads((tmp_path / "events.jsonl").read_text())
+    ev = json.loads((tmp_path / "events.jsonl").read_text(encoding="utf-8"))
     assert ev["tags"]["origin"] == "own"
     again = sim.Recorder(tmp_path, {"id": "p1", "task": 1}, "r2")
     sim._load_own(tmp_path, again)
