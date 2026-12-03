@@ -258,8 +258,9 @@ class Guard:
         self._count = 0  # 這次執行被擋幾次
         self._wrapped: list[tuple] = []  # 包上去的每一層：(物件, 名字, 原本的, 包好的)
         self._sent: Any = weakref.WeakKeyDictionary()  # 每個連線送過的（看拆開送的誘餌與代理要求）
-        self._foreign: dict[str, bool] = {}
-        self.asker: Any = None  # worker 給的：問主程序（選檔案、選資料夾）的那個物件  # 每個資料夾是不是別的工作坊模組的
+        self._foreign: dict[str, bool] = {}  # 每個資料夾是不是別的工作坊模組的
+        self._kinds: set[str] = set()  # 這次被擋過哪幾種：每一種的第一筆不受上限（不能先灌一堆無害的，把偷送藏在後面）
+        self.asker: Any = None  # worker 給的：問主程序（選檔案、選資料夾）的那個物件
         self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
 
     def picked(self, name: str, result: Any) -> Any:
@@ -669,12 +670,13 @@ class Guard:
     def caught(self, kind: str, detail: str) -> None:
         """抓到了：留一筆案例（之後是守門模型的教材）、訊息區說一句、這個動作不准做。"""
         from .text import T
-        self._count += 1
-        on = self.record(kind, detail)
+        self._count, first = self._count + 1, kind not in self._kinds
+        self._kinds.add(kind)
+        on = self.record(kind, detail, force=first)
         self._busy.on = True
         message = T["guard_" + kind].format(title=self.name, detail=detail) + ("" if kind in ("browser", "handover") else T["guard_next"])
         with contextlib.suppress(Exception):  # 主程序不在了：照樣擋
-            if self._count <= SAY:
+            if self._count <= SAY or first:
                 self.say(message)
         self._busy.on = on
         raise PermissionError(message)

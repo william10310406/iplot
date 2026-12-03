@@ -1065,3 +1065,15 @@ def test_cleaning_old_temp_does_not_follow_links(tmp_path):
     real.mkdir()
     (real / ".alive").symlink_to(tmp_path / "被建出來的")
     assert guard.held(real / ".alive") is None and not (tmp_path / "被建出來的").exists()
+
+
+def test_flooding_harmless_blocks_does_not_hide_the_first_of_another_kind(tmp_path):
+    """審查第十二輪後：先故意被擋幾十次寫外面，再送誘餌；誘餌那一筆照樣留案例、照樣說。"""
+    fence, folder, said = _fence(tmp_path)
+    for _ in range(30):
+        _blocked(fence.judge, "open", (str(tmp_path / "x.txt"), "w", 0))
+    send = fence.watch(lambda sock, data, *args: None)
+    assert _blocked(send, None, fence.bait.encode())
+    kinds = [json.loads(x)["kind"] for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "bait" in kinds and len(kinds) <= guard.KEEP + 2
+    assert len(said) == guard.SAY + 1  # 前幾次寫外面說過了，之後只多說誘餌那一次
