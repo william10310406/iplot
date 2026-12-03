@@ -451,8 +451,9 @@ def _sandbox(persona: dict, run_id: str) -> tuple[Path, Path]:
 
 
 def _drop_secrets() -> None:
-    """人物寫的程式會在這個程序樹裡跑：大腦的 client 已經建好，憑證與 API 網址不留給模組看到。
-    名字含 KEY、TOKEN、SECRET、PASSWORD、CREDENTIAL 的都拿掉（GITHUB_TOKEN、AWS_SECRET_ACCESS_KEY…）。"""
+    """大腦的 client 已經建好，憑證與 API 網址從環境變數拿掉：模組另開的子程序看不到。
+    名字含 KEY、TOKEN、SECRET、PASSWORD、CREDENTIAL 的都拿掉（GITHUB_TOKEN、AWS_SECRET_ACCESS_KEY…）。
+    同一個程序裡跑的模組碼仍摸得到 client 物件（與 /proc/self/environ），這裡擋不住；要真的隔開得讓模組在另一個程序跑。"""
     risky = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL", "ANTHROPIC")
     for k in [k for k in os.environ if any(w in k.upper() for w in risky)]:
         del os.environ[k]

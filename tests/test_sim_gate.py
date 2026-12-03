@@ -95,6 +95,8 @@ def test_month_cap_limits_today():
     ledger = {"2026-12": {"before": 33, "reserve": 20, "days": {"2026-12-03": 4.0}}}
     assert daily.month_spent(ledger, "2026-12") == 57
     assert daily.cost({"model": "claude-haiku-5-5", "input": 1_000_000, "output": 0}) == 0.10
+    with pytest.raises(ValueError, match="PRICE"):  # 不認得的模型不猜價錢
+        daily.cost({"model": "claude-tiny-9", "input": 1})
     assert _day(ledger).allowed() == 1.0  # 今天已經花 4，預算 5
     assert _day(ledger, cap=58.5).allowed() == 1.0  # 整月只剩 1.5，但今天的預算剩 1
     assert _day(ledger, cap=57.5).allowed() == 0.5  # 整月只剩 0.5

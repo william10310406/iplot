@@ -89,7 +89,7 @@ class Variety:
         if not self.fail:
             return
         cands = sorted(p for p in (home / "modules").glob("*/iplot.py")
-                       if RUN.search(p.read_text(encoding="utf-8", errors="replace")) and p.parent.name != "核心")
+                       if own(p, home) and RUN.search(p.read_text(encoding="utf-8", errors="replace")) and p.parent.name != "核心")
         if not cands:
             return
         f = self.rng.choice(cands)
@@ -108,7 +108,7 @@ class Variety:
             self.done.add("new")
             name, desc, out = self.rng.choice(NEW_MODULES)
             folder = home / "modules" / name
-            if folder.exists():
+            if folder.exists() or not own(folder.parent, home):
                 return
             folder.mkdir()
             (folder / "iplot.py").write_text(f'"""{desc}"""\n\n\ndef run(app):\n    app.log({out!r})\n', encoding="utf-8")
@@ -128,6 +128,15 @@ class Variety:
             j = i + 1 if i + 1 < len(mods) else i - 1
         rec.step(screen="variety", what="slip", intended=target.name, actual=mods[j].name)
         return mods[j]
+
+
+def own(path: Path, home: Path) -> bool:
+    """只准改沙盒自己的副本：不是連結、真的在 home 底下、檔案沒有別的硬連結（make_home 哪天改用連結省硬碟也不會寫回 repo）。"""
+    try:
+        inside = not path.is_symlink() and path.resolve().is_relative_to(home.resolve())
+        return inside and (path.is_dir() or path.stat().st_nlink == 1)
+    except OSError:
+        return False
 
 
 STYLES_TEXT = [(s[0], s[2]) for s in STYLES]

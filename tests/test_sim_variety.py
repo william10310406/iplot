@@ -45,6 +45,36 @@ def test_broken_module_fails_only_the_first_time(tmp_path):
     assert run(app) == "好了"
 
 
+def test_never_writes_through_a_link_out_of_the_sandbox(tmp_path):
+    real = tmp_path / "repo" / "小工具"  # 假裝是 repo 裡真正的隨附模組
+    real.mkdir(parents=True)
+    (real / "iplot.py").write_text('def run(app):\n    return "好了"\n', encoding="utf-8")
+    home = tmp_path / "sandbox"
+    (home / "modules").mkdir(parents=True)
+    (home / "modules" / "小工具").symlink_to(real, target_is_directory=True)
+    hard = home / "modules" / "硬連結"
+    hard.mkdir()
+    (hard / "iplot.py").hardlink_to(real / "iplot.py")
+    v = variety.Variety(1, PERSONA, 30)
+    v.fail, rec = True, Rec()
+    v.break_one(home, rec)
+    assert rec.steps == [] and "FAIL" not in (real / "iplot.py").read_text(encoding="utf-8")
+    assert not variety.own(home / "modules" / "小工具" / "iplot.py", home)
+    assert variety.own(home / "modules", home)
+
+
+def test_new_module_not_made_when_modules_is_a_link(tmp_path):
+    outside = tmp_path / "repo-modules"
+    outside.mkdir()
+    home = tmp_path / "sandbox"
+    home.mkdir()
+    (home / "modules").symlink_to(outside, target_is_directory=True)
+    v = variety.Variety(5, PERSONA, 30)
+    v.new_at, v.interrupt_at, rec = 0, None, Rec()
+    v.tick(SimpleNamespace(rescan=lambda: None), SimpleNamespace(logs=[]), rec, home, 1)
+    assert list(outside.iterdir()) == [] and rec.steps == []
+
+
 def test_slip_presses_a_neighbour_and_records_it():
     v = variety.Variety(3, PERSONA, 30)
     v.slip_rate, rec = 1.0, Rec()

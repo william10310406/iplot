@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
 import sim  # noqa: E402
 
@@ -55,3 +57,24 @@ def test_secrets_are_removed_before_modules_run():
     with mock.patch.dict(sim.os.environ, env, clear=True):  # 換成假的環境：不動 pytest 程序真的環境變數
         sim._drop_secrets()
         assert dict(sim.os.environ) == {"PATH_LIKE_OK": "1"}
+
+
+def test_session_drops_secrets_before_any_module_code(tmp_path, monkeypatch):
+    """session 裡呼叫的時間點也要對：建核心（開始跑模組）的時候，環境變數裡已經沒有金鑰。"""
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake_build_core(home, view, rec):
+        seen["env"] = dict(sim.os.environ)
+        raise Stop
+
+    brain = type("B", (), {"start": lambda self, p: None, "usage": lambda self: {}})()
+    monkeypatch.setattr(sim, "_sandbox", lambda persona, run_id: (tmp_path, tmp_path))
+    monkeypatch.setattr(sim, "guard_outside", lambda rec: None)
+    monkeypatch.setattr(sim, "build_core", fake_build_core)
+    with mock.patch.dict(sim.os.environ, {"SIM_ANTHROPIC_API_KEY": "sk", "GITHUB_TOKEN": "t", "LANG": "C"},
+                         clear=True), pytest.raises(Stop):
+        sim.session({"id": "x", "today": "t"}, brain, tmp_path, 3)
+    assert seen["env"] == {"LANG": "C"}

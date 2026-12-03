@@ -35,13 +35,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from audit import read_jsonl  # noqa: E402
 
-PRICE = {"haiku": (0.10, 0.50, 0.01, 0.125), "sonnet": (2.0, 10.0, 0.10, 2.5)}  # 每百萬 token：輸入、輸出、讀快取、寫快取
+WRITER, AUDITOR = "claude-haiku-5-5", "claude-sonnet-5-5"  # 生人物與大多數大腦用便宜的，抽查與少數大腦用另一個
+PRICE = {WRITER: (0.10, 0.50, 0.01, 0.125), AUDITOR: (2.0, 10.0, 0.10, 2.5)}  # 每百萬 token：輸入、輸出、讀快取、寫快取
 
 
 def cost(usage: dict | None) -> float:
     if not usage or usage.get("model") in (None, "random"):
         return 0.0
-    p = PRICE["haiku" if "haiku" in str(usage["model"]) else "sonnet"]
+    p = PRICE.get(str(usage["model"]))
+    if p is None:  # 不認得的模型不猜價錢：猜便宜了帳本擋不住月上限
+        raise ValueError(f"PRICE 沒有 {usage['model']} 的價錢，先加進 daily.py 的 PRICE")
     return (usage.get("input", 0) * p[0] + usage.get("output", 0) * p[1] + usage.get("cache_read", 0) * p[2]
             + usage.get("cache_write", 0) * p[3]) / 1e6
 
@@ -135,7 +138,7 @@ def route(work: Path, where) -> tuple[dict[str, Path], int]:
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", type=Path, default=Path("/mnt/project-files/sim"))
+    ap.add_argument("--root", type=Path, required=True, help="資料、帳本與索引放哪裡")
     ap.add_argument("--date", default=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d"))
     ap.add_argument("--budget", type=float, default=5.0, help="今天最多花多少美元")
     ap.add_argument("--month-cap", type=float, default=175.0, help="整月上限（190 扣掉月底留的 15）")
@@ -241,7 +244,7 @@ class Day:
         avoid = [p["name"] for p in self.personas[-200:]]
         made = []
         for i in range(0, len(attrs), 10):
-            made += self.grid.write(self.client, "claude-haiku-5-5", attrs[i:i + 10], avoid)
+            made += self.grid.write(self.client, WRITER, attrs[i:i + 10], avoid)
         fresh = []
         n = sum(p["id"].startswith(prefix) for p in self.personas)
         for p in made:
@@ -258,8 +261,8 @@ class Day:
     def wave(self) -> bool:
         a, rng = self.a, self.rng
         self.waves += 1
-        model = "claude-sonnet-5-5" if rng.random() < a.sonnet_share else "claude-haiku-5-5"
-        fresh = self.new_people(6 if "sonnet" in model else a.wave)  # Sonnet 貴 20 倍，一輪只生、只跑幾個人
+        model = AUDITOR if rng.random() < a.sonnet_share else WRITER
+        fresh = self.new_people(6 if model == AUDITOR else a.wave)  # Sonnet 貴 20 倍，一輪只生、只跑幾個人
         if not fresh:
             self.stop = "生不出新人物"
             return False
