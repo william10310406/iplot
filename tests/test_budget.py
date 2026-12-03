@@ -297,3 +297,4 @@ def test_neuron_rules_only_reach_the_kernel_through_the_registered_functions():
         if path.name != "neuron.py":
             found |= _neuron_users(path.read_text(encoding="utf-8"), path.name)
     assert found <= set(entry["functions"]), f"這些函式用到 neuron 但沒登記在 D194 的 functions：{sorted(found - set(entry['functions']))}"
+    assert set(entry["functions"]) <= found, f"從 tools/exceptions.json D194 的 functions 拿掉，程式裡已經不用：{sorted(set(entry['functions']) - found)}"
