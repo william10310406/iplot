@@ -76,22 +76,23 @@ def learn(state: dict, name: str) -> dict:
     """按完這一顆之後接著按了 name：通往 name 的連結加強；上次提的意外被按了好奇心調回去，沒人理就收斂一點。"""
     out = state.get("out") if isinstance(state.get("out"), dict) else {}
     out[name] = int(out.get(name, 0)) + 1
-    state["out"] = {**halve(out), name: max(1, out[name] // 2)} if sum(out.values()) > CAP else out  # 剛學到的不跟著被減掉
+    state["out"] = halve(out, keep=name) if sum(out.values()) > CAP else out  # 剛學到的不跟著被減掉
     settle(state, name)
     return state
 
 
-def halve(counts: dict) -> dict:
-    """全部減半，減到 0 的拿掉。"""
-    return {k: v // 2 for k, v in counts.items() if v // 2}
+def halve(counts: dict, keep: object = None) -> dict:
+    """全部減半，減到 0 的拿掉；keep 那一個（剛記上的）至少留 1。"""
+    return {k: max(1, v // 2) if k == keep else v // 2 for k, v in counts.items() if v // 2 or k == keep}
 
 
 def mark(state: dict, t: float) -> dict:
     """記下我自己在 t 被按了一次（照使用者這台電腦的鐘點）。同一次按下可能記兩次（自己亮的時候、被接著用的時候），比上次晚才算。"""
     if t > (seen := float(state.get("seen", -1))) or seen > t + DAY:  # 比現在晚一天以上的 seen 是時鐘曾被調到未來，不能讓它卡住
-        hours, now = list(state.get("hours") or [0] * 24), time.localtime(t).tm_hour
-        hours[now] += 1
-        state["seen"], state["hours"] = t, (hours if sum(hours) <= CAP else [max(1, h // 2) if i == now else h // 2 for i, h in enumerate(hours)])
+        hours, hour = list(state.get("hours") or [0] * 24), time.localtime(t).tm_hour
+        hours[hour] += 1
+        kept = halve(dict(enumerate(hours)), keep=hour) if sum(hours) > CAP else dict(enumerate(hours))
+        state["seen"], state["hours"] = t, [kept.get(i, 0) for i in range(24)]
     return state
 
 

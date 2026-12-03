@@ -192,12 +192,12 @@ class Core:
             try:
                 mind = self._mind(info.folder)
                 state, seed, names = neuron.read(mind), secrets.randbits(32), sorted(set(mods) - {info.name})
-                had = bool(state)  # 還沒有想法就不去問鄰居；收到的每一顆照自己的記憶回應
-                pulls = {n: self._pull(mods[n].folder, now) for n in names} if neuron.ready(state, names) else {}
+                has_memory = bool(state)  # 已經有記憶的模組每次被按都記下時間（D198）
+                pulls = {n: self._pull(mods[n].folder, now) for n in names} if neuron.ready(state, names) else {}  # 還沒有想法就不去問鄰居；收到的每一顆照自己的記憶回應
                 replay = {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names, "pull": pulls}
                 lit = neuron.fire(state, names, seed, pulls)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
-                if neuron.settle(state) | bool(said) | had:  # 沒有記憶、沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
+                if neuron.settle(state) | bool(said) | has_memory:  # 沒有記憶、沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
                     state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
                     neuron.write(mind, neuron.mark(state, now), {**replay, "lit": lit})  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
