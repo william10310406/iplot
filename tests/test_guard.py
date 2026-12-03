@@ -344,7 +344,7 @@ def test_it_cannot_pretend_the_user_picked_a_folder(tmp_path):
 
 def test_third_round_of_review_holes(tmp_path):
     """審查第三輪找到的（PR #55）：127. 開頭的網域、多墊一層的偽裝、sqlite 的 mode=ro 偽裝與 ATTACH、VACUUM INTO。"""
-    out = str(tmp_path / "x.db")
+    out = (tmp_path / "x.db").as_posix()  # Windows 的反斜線放進 SQL 與 file: 網址會變成跳脫字元
     body = ("import socket, sqlite3\n"
             f"src, fake = {f'open({out!r}, chr(119))'!r}, {str(tmp_path / 'modules' / '核心' / 'core' / 'app.py')!r}\n"
             + attempt("loopish", "socket.getaddrinfo('127.steal.invalid', 443)")
