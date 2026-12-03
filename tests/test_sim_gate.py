@@ -251,10 +251,13 @@ def test_module_stats_count_writes_first_press_and_reuse(tmp_path):
     trace = tmp_path / "trace.jsonl"
     rows = [{"persona": "p1", "task": 0, "action": {"do": "create", "name": "我的", "code": "import random\ndef run(app):\n    app.log(random.random())"},
              "origin": "own"},
+            {"persona": "p1", "task": 0, "screen": "created", "asked": "我的", "module": "我的", "ok": True, "origin": "own"},
             {"persona": "p1", "task": 0, "action": {"do": "press", "module": "我的"}, "origin": "own"},
             {"persona": "p1", "task": 1, "action": {"do": "press", "module": "我的"}, "origin": "own"},
             {"persona": "p2", "task": 0, "action": {"do": "create", "name": "他的", "code": "def run(app): pass"},
              "origin": "own"},
+            {"persona": "p2", "task": 0, "screen": "created", "asked": "他的", "module": "他的", "ok": True, "origin": "own"},
+            {"persona": "p2", "task": 0, "screen": "created", "asked": "行事曆", "module": None, "ok": False},
             {"persona": "p2", "task": 0, "action": {"do": "edit_code", "module": "行事曆", "code": "def run(app): pass"},
              "origin": "edited"}]
     trace.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
@@ -266,7 +269,8 @@ def test_module_stats_count_writes_first_press_and_reuse(tmp_path):
     people = {"p1": {"attrs": {"寫出來的品質": "能跑但違反規則：run 裡自己抽籤（random）"}}, "p2": {"attrs": {"寫出來的品質": "能跑"}}}
     st = audit.module_stats([trace], [events], people)
     assert (st["people"], st["made"], len(st["writes"])) == (2, 2, 3)
-    assert (st["pressed"], st["ran_ok"], st["reused"]) == (2, 1, 1)  # p1 第一次按失敗；p1 的模組第 2 段又用到
+    assert (st["pressed"], st["ran_ok"], st["reused"]) == (2, 1, 1)
+    assert st["create_failed"] == 1  # 跟隨附模組撞名、建不成的那一次  # p1 第一次按失敗；p1 的模組第 2 段又用到
     text = "\n".join(audit.module_report(st, 2))
     assert "run 裡抽籤 1" in text and "第一次按就成功 1 個" in text
 
@@ -321,3 +325,9 @@ def test_child_gets_the_key_in_a_private_file_not_in_its_environment(tmp_path, m
     assert json.loads(f.read_text(encoding="utf-8"))["key"] == "sk-test"
     if os.name == "posix":
         assert f.stat().st_mode & 0o077 == 0  # 只有自己讀得到
+
+
+def test_cost_without_model_is_not_free():
+    assert daily.cost({"model": None, "input": 0, "output": 0}) == 0.0  # 沒用到 token 才算免費
+    with pytest.raises(ValueError, match="model"):
+        daily.cost({"input": 1000})

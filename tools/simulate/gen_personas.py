@@ -22,14 +22,17 @@ MODULES = ("隨附模組：行事曆（月曆、日記、整年、發佈）、�
            "使用者也可以自己新增模組、改原始碼（常請 ChatGPT／Claude 幫忙寫）。")
 
 
-def make_client():
-    """模擬用的 Claude：明確用 SIM_ANTHROPIC_API_KEY 和官方網址（雲端的 ANTHROPIC_* 可能指向 Claude Code 自己的代理）。"""
+def make_client(secret: dict | None = None):
+    """模擬用的 Claude：明確用 SIM_ANTHROPIC_API_KEY 和官方網址（雲端的 ANTHROPIC_* 可能指向 Claude Code 自己的代理）。
+    secret：父程序從管線交過來的 {"key", "base"}（daily.py 不把金鑰放進子程序的環境變數，見 sim.py 的 _take_secret）。"""
     import anthropic  # noqa: PLC0415
 
-    key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+    secret = secret or {}
+    key = secret.get("key") or os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY")
-    return anthropic.Anthropic(api_key=key, base_url=os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+    base = secret.get("base") or os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+    return anthropic.Anthropic(api_key=key, base_url=base)
 
 
 def first_json(text: str, start: str, ok=lambda v: True):

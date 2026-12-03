@@ -517,9 +517,12 @@ def _native_events(home: Path, rec: Recorder) -> None:
 def _create(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
     parent = view.where[-1].folder if view.where else home / "modules"
     folder = core.create(parent, str(a["name"]))
+    if folder:
+        rec.own.add(folder.name)
+    # 實際建出來的名字（撞名時核心可能改名、或建不成）：統計「新增了幾個、之後有沒有再用」看這一筆
+    rec.step(screen="created", asked=str(a["name"]), module=folder.name if folder else None, ok=bool(folder))
     if not folder:
         return
-    rec.own.add(folder.name)
     if a.get("code"):
         (folder / "iplot.py").write_text(str(a["code"]), encoding="utf-8")
         personal_version(folder, rec, view, a, kind="create")
@@ -663,9 +666,33 @@ def _merge(out: Path, parts: list[Path]) -> None:
                     dst.write(f.read_text(encoding="utf-8"))
 
 
+def _units(jobs: list, keep_home: bool, parts_root: Path) -> list[list]:
+    """要平行跑的單位：平常一段一個；--keep-home 時同一個人的幾段排在一起、依序跑（第 r 段接著第 r-1 段的資料夾）。"""
+    if not keep_home:
+        return [[x] for x in enumerate(jobs)]
+    by_p: dict[str, list] = {}
+    for k, (p, r) in enumerate(jobs):
+        by_p.setdefault(p["id"], []).append((k, (p, r)))
+    for pid in by_p:  # 上一次留下的同名資料夾不接著用
+        shutil.rmtree(parts_root / f"{pid}-home", ignore_errors=True)
+    return list(by_p.values())
+
+
+def _take_secret() -> dict | None:
+    """daily.py 給的金鑰檔（SIM_KEY_FILE）：讀出來就刪檔、拿掉變數，之後只放在記憶體裡，用管線交給每個人物的子程序。"""
+    f = os.environ.pop("SIM_KEY_FILE", None)
+    if not f:
+        return None
+    secret = json.loads(Path(f).read_text(encoding="utf-8"))
+    Path(f).unlink()
+    return secret
+
+
 def _one(args, personas: list[dict]) -> None:
     """子程序：只跑一個人物的一段，印一行結果（HOME、工作目錄、sys.modules 互不干擾）。"""
     from brain import make_brain  # noqa: PLC0415
+
+    secret = json.loads(sys.stdin.read() or "null") if args.secret_stdin else None
     persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
     from variety import excluded  # noqa: PLC0415
     engine = None
@@ -677,7 +704,7 @@ def _one(args, personas: list[dict]) -> None:
             _, bad = load_prior(engine, args.surprise_prior)
             if bad:
                 print(f"--surprise-prior 略過 {bad} 行讀不懂的事件", file=sys.stderr)
-    result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps, engine,
+    result = session(persona, make_brain(args.brain, args.model, secret), args.out.resolve(), args.steps, engine,
                      seed=args.seed, avoid=excluded(args.exclude_runs), keep=args.home_dir)
     print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
 
@@ -705,6 +732,7 @@ def main(argv=None):
     ap.add_argument("--keep-home", action="store_true",
                     help="同一個人的每一段依序跑、接著用他自己的 iPLoT 資料夾（第 2 段看得到第 1 段做的模組）")
     ap.add_argument("--home-dir", type=Path, help="（內部用）這個人自己的資料夾")
+    ap.add_argument("--secret-stdin", action="store_true", help="（內部用）金鑰從標準輸入讀")
     ap.add_argument("--task-has", help="只做 tasks 裡含這段字的那一件（例如「改壞」）；沒有這件事的人物不跑")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -718,6 +746,7 @@ def main(argv=None):
         jobs = [(p, i) for p in wanted for i, t in enumerate(p.get("tasks") or []) if args.task_has in t
                 for _ in range(args.runs)]
     parts_root = args.out.resolve() / "parts"
+    secret = _take_secret()
 
     def run(numbered):
         k, (p, r) = numbered
@@ -735,7 +764,10 @@ def main(argv=None):
             cmd += ["--exclude-runs", str(args.exclude_runs.resolve())]
         if args.keep_home:
             cmd += ["--home-dir", str(parts_root / f"{p['id']}-home")]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
+        if secret:
+            cmd.append("--secret-stdin")
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE,
+                             input=json.dumps(secret) if secret else None)
         line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:
             out = json.loads(line)
@@ -746,14 +778,7 @@ def main(argv=None):
         _emit(out)
         return out, part
 
-    units = [[x] for x in enumerate(jobs)]
-    if args.keep_home:  # 同一個人的幾段排在一起、依序跑（第 r 段接著第 r-1 段的資料夾）
-        by_p: dict[str, list] = {}
-        for k, (p, r) in enumerate(jobs):
-            by_p.setdefault(p["id"], []).append((k, (p, r)))
-        units = list(by_p.values())
-        for pid in by_p:  # 上一次留下的同名資料夾不接著用
-            shutil.rmtree(parts_root / f"{pid}-home", ignore_errors=True)
+    units = _units(jobs, args.keep_home, parts_root)
 
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:

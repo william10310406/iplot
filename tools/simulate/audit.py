@@ -133,11 +133,15 @@ def violations(code: str) -> list[str]:
 
 def module_stats(traces: list[Path], events: list[Path], personas: dict[str, dict]) -> dict:
     """自己寫的模組：每個 create／edit_code（附程式）一筆；第一次按成不成功看事件；之後有沒有再用看後來的步驟。"""
-    writes, later = [], set()
+    writes, later, made, failed = [], set(), [], 0
     for path in traces:
         for _, st in read_jsonl(path)[0]:
             a = st.get("action") or {}
-            if a.get("do") in ("create", "edit_code") and a.get("code"):
+            if st.get("screen") == "created":  # 真的建出來的（名字照核心給的）；建不成的另外數
+                if st.get("ok"):
+                    made.append({"persona": st.get("persona"), "module": st.get("module"), "task": st.get("task")})
+                failed += not st.get("ok")
+            elif a.get("do") in ("create", "edit_code") and a.get("code"):
                 writes.append({"persona": st.get("persona"), "task": st.get("task"), "kind": a["do"],
                                "module": a.get("name") or a.get("module"), "bad": violations(str(a["code"])),
                                "quality": (personas.get(st.get("persona")) or {}).get("attrs", {}).get("寫出來的品質")})
@@ -149,10 +153,10 @@ def module_stats(traces: list[Path], events: list[Path], personas: dict[str, dic
             tags = e.get("tags") or {}
             if tags.get("origin") == "own" and e.get("kind") == "press":
                 first.setdefault((tags.get("persona"), e.get("module")), bool(e.get("ok")))
-    made = [w for w in writes if w["kind"] == "create"]
     reused = {(w["persona"], w["module"]) for w in made
               if any(p == w["persona"] and m == w["module"] and t != w["task"] for p, m, t in later)}
     return {"writes": writes, "people": len({w["persona"] for w in writes}), "made": len(made),
+            "create_failed": failed,
             "pressed": len(first), "ran_ok": sum(first.values()), "reused": len(reused)}
 
 
@@ -166,7 +170,8 @@ def module_report(st: dict, n_people: int) -> list[str]:
     for x in w:
         by_q.setdefault(x["quality"] or "（沒有屬性）", []).append(x)
     out = ["## 自己寫的模組", "",
-           f"{n_people} 人裡有 {st['people']} 人寫或改了模組，共 {len(w)} 次（新增 {st['made']}、改 {len(w) - st['made']}），"
+           f"{n_people} 人裡有 {st['people']} 人寫或改了模組，共 {len(w)} 次（新增 {sum(x['kind'] == 'create' for x in w)}、改 {sum(x['kind'] == 'edit_code' for x in w)}），"
+           f"真的建出來的新模組 {st['made']} 個、建不成 {st['create_failed']} 次，"
            f"平均每人 {len(w) / max(1, st['people']):.1f} 次。",
            f"自己做的模組被按過的 {st['pressed']} 個，第一次按就成功 {st['ran_ok']} 個"
            f"（{st['ran_ok'] / max(1, st['pressed']):.0%}）；新增的模組之後那段又用到或再改的 {st['reused']} 個。",

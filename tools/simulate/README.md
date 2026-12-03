@@ -74,7 +74,7 @@ python3 tools/simulate/daily.py --root /mnt/project-files/sim --budget 5
 - 「沒見過的人」考卷：頭幾天以人物為單位挑 300 人，紀錄只寫到 `daily-heldout/`，名單 `holdout-personas.json`，永遠不進訓練。
 - run 編號避開舊考卷的來源 run（`eval-source-runs.json`）。
 - 收尾請 Sonnet（不是寫人的那個模型）抽查「合不合理、跟描述一不一致」，寫 `daily/<日期>/report.md` 與 `day.json`。
-- 限制：人物寫的模組跟大腦在同一個程序跑。daily.py 不把金鑰放進 sim.py 的環境變數（改給一個只有自己讀得到、一輪跑完就刪的檔，
-  `/proc/self/environ` 裡沒有），但同程序的模組碼仍摸得到大腦的 client；
+- 限制：人物寫的模組跟大腦在同一個程序跑。daily.py 不把金鑰放進 sim.py 的環境變數：給一個權限 600 的檔，
+  sim.py 一啟動就讀出來、刪檔，再用管線交給每個人物的子程序（`/proc/self/environ` 與磁碟上都沒有）。但同程序的模組碼仍摸得到大腦的 client；
   要真的隔開得把模組放到另一個程序跑（D195 沒選的第三項）。
 - 花費記在 `spend.json`（每月：之前的花費、保留給審查機器人的、每天）；整月到 `--month-cap` 就不跑。

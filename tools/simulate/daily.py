@@ -39,12 +39,15 @@ from audit import read_jsonl  # noqa: E402
 SONNET_WAVE = 6  # Sonnet 貴 20 倍，一輪只生、只跑這麼多人
 MIN_AUDITS = 6  # 抽查到這麼多段以上，才用不合理的比例決定要不要停
 WRITER, AUDITOR = "claude-haiku-5-5", "claude-sonnet-5-5"  # 生人物與大多數大腦用便宜的，抽查與少數大腦用另一個
+TOKENS = ("input", "output", "cache_read", "cache_write")
 PRICE = {WRITER: (0.10, 0.50, 0.01, 0.125), AUDITOR: (2.0, 10.0, 0.10, 2.5)}  # 每百萬 token：輸入、輸出、讀快取、寫快取
 
 
 def cost(usage: dict | None) -> float:
-    if not usage or usage.get("model") in (None, "random"):
+    if not usage or usage.get("model") == "random" or not any(usage.get(k) for k in TOKENS):
         return 0.0
+    if usage.get("model") is None:  # 有用 token 卻沒說哪個模型：不猜價錢
+        raise ValueError(f"usage 沒有 model，算不出價錢：{usage}")
     p = PRICE.get(str(usage["model"]))
     if p is None:  # 不認得的模型不猜價錢：猜便宜了帳本擋不住月上限
         raise ValueError(f"PRICE 沒有 {usage['model']} 的價錢，先加進 daily.py 的 PRICE")

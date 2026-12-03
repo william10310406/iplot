@@ -12,7 +12,6 @@ import json
 import os
 import random
 import re
-from pathlib import Path
 
 RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS 上的小程式：面板上每個按鈕是一個「模組」（資料夾），
 按一下就執行；有子模組的可以進到下一層；每個人都能新增模組、改模組的原始碼（多半請 ChatGPT／Claude 幫忙寫）。
@@ -66,18 +65,10 @@ app.memory（dict）、app.page(標題, html, api物件)。只能透過 app，�
 
 
 class ClaudeBrain:
-    def __init__(self, model: str):
-        import anthropic  # noqa: PLC0415  random 大腦不需要裝
+    def __init__(self, model: str, secret: dict | None = None):
+        from gen_personas import make_client  # noqa: PLC0415  random 大腦不需要裝 anthropic
 
-        # 明確用 SIM_ANTHROPIC_API_KEY 和官方網址：雲端環境的 ANTHROPIC_* 可能指向 Claude Code 自己的代理
-        # daily.py 不把金鑰放進子程序的環境變數（Linux 的 /proc/self/environ 一直留著啟動時的值），改給一個只有自己讀得到的檔
-        f = os.environ.get("SIM_KEY_FILE")
-        secret = json.loads(Path(f).read_text(encoding="utf-8")) if f else {}
-        key = secret.get("key") or os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
-            raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY（或 ANTHROPIC_API_KEY）")
-        base = secret.get("base") or os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-        self.client, self.model = anthropic.Anthropic(api_key=key, base_url=base), model
+        self.client, self.model = make_client(secret), model
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:
@@ -211,9 +202,9 @@ class RandomBrain:
         return {"model": "random"}
 
 
-def make_brain(kind: str, model: str):
+def make_brain(kind: str, model: str, secret: dict | None = None):
     if kind == "claude":
-        return ClaudeBrain(model)
+        return ClaudeBrain(model, secret)
     if kind == "local":
         return LocalBrain(model)
     return RandomBrain(int(os.environ.get("SIM_SEED", "0")) or None)

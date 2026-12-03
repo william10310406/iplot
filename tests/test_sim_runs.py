@@ -175,3 +175,35 @@ def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch):
     sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--brain", "random", "--jobs", "16"])
     lines = [x for x in "".join(out.parts).splitlines() if x.strip()]
     assert sorted(json.loads(x)["persona"] for x in lines) == sorted(f"p{i}" for i in range(40))
+
+
+def test_key_file_is_read_once_deleted_and_piped_to_children(tmp_path, monkeypatch):
+    key = tmp_path / "key.json"
+    key.write_text(json.dumps({"key": "sk-test", "base": None}), encoding="utf-8")
+    monkeypatch.setenv("SIM_KEY_FILE", str(key))
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "a", "today": "t"}]), encoding="utf-8")
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((cmd, kw.get("input"), kw.get("env")))
+        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": ""})
+
+    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--brain", "claude"])
+    assert not key.exists() and "SIM_KEY_FILE" not in sim.os.environ  # 讀完就刪，子程序拿不到路徑
+    cmd, given, _ = seen[0]
+    assert "--secret-stdin" in cmd and json.loads(given)["key"] == "sk-test" and "sk-test" not in " ".join(cmd)
+
+
+def test_create_records_the_name_the_core_actually_gave(tmp_path):
+    rec = sim.Recorder(tmp_path, {"id": "p1", "task": 0}, "r1")
+    view = type("V", (), {"where": [], "logs": [], "last_event": None})()
+    core = type("C", (), {"create": lambda self, parent, name: tmp_path / f"{name}2", "rescan": lambda self: None})()
+    sim._create(core, view, rec, tmp_path, {"do": "create", "name": "行事曆"}, None)
+    failed = type("C", (), {"create": lambda self, parent, name: None})()
+    sim._create(failed, view, rec, tmp_path, {"do": "create", "name": "test"}, None)
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(r["asked"], r["module"], r["ok"]) for r in rows] == [("行事曆", "行事曆2", True), ("test", None, False)]
+    assert rows[0]["origin"] == "own" and rec.own == {"行事曆2"}
