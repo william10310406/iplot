@@ -166,7 +166,7 @@ class Core:
                     else:
                         self.dark(info, before, at)
                 except Exception as exc:  # noqa: BLE001  面板的 signal 是別人的程式：出什麼錯都不讓成功的按下變成錯誤
-                    self._neuron_failed(("panel", info.folder), exc)  # 跟這個資料夾的讀寫錯誤分開記
+                    self._neuron_failed(info.folder, exc)  # 面板或核心自己的錯：照錯誤的種類分開記一次
             return result
         finally:
             self.running.remove(info)
@@ -224,10 +224,10 @@ class Core:
         if seq == self._seq and (signal := getattr(self.view, "signal", None)) is not None:
             signal(info, lit)
 
-    def _neuron_failed(self, folder: Path | tuple, exc: Exception) -> None:
-        """神經元讀寫出錯：原因記進 logs/iplot.log，同一個資料夾只記一次，不每按一次就洗版。"""
-        if folder not in self._mute:
-            self._mute.add(folder)
+    def _neuron_failed(self, folder: Path, exc: Exception) -> None:
+        """神經元讀寫出錯：原因記進 logs/iplot.log；同一個資料夾同一種錯只記一次，不每按一次就洗版。"""
+        if (key := (folder, type(exc).__name__)) not in self._mute:
+            self._mute.add(key)
             self._note(f"neuron {folder}: {exc!r}")
 
     def keep(self, found: dict, bad: list) -> None:
