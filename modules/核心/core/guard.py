@@ -199,10 +199,13 @@ def through(filename: str | None) -> bool:
     return False
 
 
+PROC = os.path.isdir("/proc/self")  # 有 /proc（Linux）才看得到別的程序
+
+
 def peeking(path: Any) -> bool:
     """讀別的程序（/proc/<別人>/…，主程序的環境裡有真的金鑰）。Path 物件也算；帶 dir_fd 的相對路徑看不到資料夾在哪：
     名字是 environ、cmdline、mem、maps、auxv，目前資料夾又沒有這個檔，就當成在讀別人的。只有 Linux 有 /proc。"""
-    if not sys.platform.startswith("linux") or not isinstance(path, (str, bytes, os.PathLike)):
+    if not PROC or not isinstance(path, (str, bytes, os.PathLike)):
         return False
     real = os.path.realpath(path := os.fsdecode(os.fspath(path)))
     if found := re.match(r"/proc/(\d+)(?:/|$)", real):
