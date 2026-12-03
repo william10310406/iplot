@@ -21,6 +21,7 @@ T: dict[str, str] = {
     "module_exit": "模組以 exit({code}) 結束",
     "guard_outside": "「{title}」想改它自己資料夾以外的東西（{detail}），被擋下來了。從工作坊裝來的模組只能動自己的資料夾。",
     "guard_own": "「{title}」想改掉自己的身分（{detail}：從哪裡裝來的記號、申報寫在裡面的 iplot.py 或整個資料夾），被擋下來了。這些要由使用者在工作坊更新或移除。",
+    "guard_handover": "「{title}」交給別的模組的東西（{detail}）可能會被直接執行，或是一段程式，守門看不到之後會發生什麼，所以沒有交出去。要打開文字請先存成 .txt 這類一般的檔。",
     "guard_undeclared": "「{title}」想連 {detail}，但它沒有申報要連這裡，被擋下來了。它的 iplot.py 裡 NET 寫的才可以連。",
     "guard_bait": "「{title}」想把不該送的東西送出去（{detail}），被擋下來了。",
     "guard_route": "「{title}」想另開程序或直接叫系統底層（{detail}），這會繞過守門，被擋下來了。",

@@ -121,6 +121,8 @@ def fd_path(fd: int) -> str | None:
 
 def proxied(raw: bytes) -> str | None:
     """送出去的是不是叫代理去連別處（HTTP CONNECT、完整網址的請求、SOCKS5、SOCKS4）：是就回要連的主機。"""
+    if raw[:1] == b"\x05" and len(raw) > 2 and raw[2 + raw[1]:5 + raw[1]] == b"\x05\x01\x00":
+        raw = raw[2 + raw[1]:]  # SOCKS5 先送問候（05 n 方法…），連線要求接在後面
     if found := ASKED.match(raw[:2048]):
         return (found[1] or found[2]).decode("latin-1")
     if raw[:4] == b"\x05\x01\x00\x03" and len(raw) > 5:
@@ -245,6 +247,7 @@ class Guard:
         self._note, self._agrees = self.ledger()  # 正路給的（對話框選的、查到的位址）另記一本：chosen、ips 被偷偷加大就對不上
         self._codes: dict[str, set] = {}  # 每個核心模組真的有的程式碼
         self._count = 0  # 這次執行被擋幾次
+        self._wrapped: list[tuple] = []  # 包上去的每一層：(物件, 名字, 原本的, 包好的)
         self._sent: Any = weakref.WeakKeyDictionary()  # 每個連線送過的（看拆開送的誘餌與代理要求）
         self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
 
@@ -272,13 +275,13 @@ class Guard:
             found = getaddrinfo(host, *args, **kwargs)
             self.learned(host, [str(a[4][0]) for a in found])
             return found
-        socket.getaddrinfo = resolve
+        self.swap(socket, "getaddrinfo", resolve)
         start = threading.Thread.start
 
         def starting(thread: threading.Thread) -> Any:  # Python 3.10 開執行緒不發 audit 事件：開的時候記下是誰開的
             self._threads[thread] = self.who()
             return start(thread)
-        threading.Thread.start = starting
+        self.swap(threading.Thread, "start", starting)
         self._threads[threading.main_thread()] = True  # 程序結束時（atexit）堆疊上只剩別人的檔：主執行緒還是它的
         guard = self
         with contextlib.suppress(ImportError):  # ATTACH、VACUUM INTO 也由 C 開檔：每個用 connect 開的資料庫交給授權回呼照同一條看
@@ -292,24 +295,25 @@ class Guard:
                 db = connect(*args, factory=Guarded, **kwargs)
                 db.set_authorizer(None)
                 return db
-            sqlite3.connect = sqlite3.dbapi2.connect = opened
+            self.swap(sqlite3, "connect", opened)
+            self.swap(sqlite3.dbapi2, "connect", opened)
         for cls, names in SENDS:
             for n in names:
-                setattr(cls, n, self.watch(getattr(cls, n)))
-        for n, at in (("wrap_socket", 4), ("wrap_bio", 3)):  # TLS 說要連哪台（server_hostname）：共用 IP 的 CDN 上直連位址、再換主機名
-            setattr(ssl.SSLContext, n, self.naming(getattr(ssl.SSLContext, n), at))
+                self.swap(cls, n, self.watch(getattr(cls, n)))
+        for n, at in (("wrap_socket", 4), ("wrap_bio", 3)):  # TLS 說要連哪台（server_hostname，不含 ctx 的第幾個位置參數）：共用 IP 的 CDN 上換主機名
+            self.swap(ssl.SSLContext, n, self.naming(getattr(ssl.SSLContext, n), at))
         create = importlib.machinery.ExtensionFileLoader.create_module
 
         def creating(loader: Any, spec: Any) -> Any:  # 自己帶來的擴充模組一載入就跑原生程式碼
             if self.brought(spec.origin) and self.who():
                 self.caught("route", f"import {os.path.basename(spec.origin)}")
             return create(loader, spec)
-        importlib.machinery.ExtensionFileLoader.create_module = creating
+        self.swap(importlib.machinery.ExtensionFileLoader, "create_module", creating)
         sendfile = socket.socket.sendfile
 
         def sending_file(sock: Any, *args: Any, **kwargs: Any) -> Any:  # 不經 send 直接交給系統送檔：改走看得到的 send
             return sock._sendfile_use_send(*args, **kwargs) if self.who() else sendfile(sock, *args, **kwargs)
-        socket.socket.sendfile = sending_file
+        self.swap(socket.socket, "sendfile", sending_file)
         opener = os.open
 
         def opening_at(path: Any, flags: int, *args: Any, dir_fd: Any = None, **kwargs: Any) -> Any:  # open 事件不帶 dir_fd：在這裡照它真正指的位置看
@@ -318,7 +322,7 @@ class Guard:
             return opener(path, flags, *args, dir_fd=dir_fd, **kwargs)
         for place in (os, sys.modules.get("posix")):
             if place is not None:
-                place.open = opening_at
+                self.swap(place, "open", opening_at)
         if fork := sys.modules.get(FORK):  # 工作程序開頭（worker.py）就載入了；Windows 沒有
             fork_exec = fork.fork_exec
 
@@ -326,14 +330,18 @@ class Guard:
                 if self.who():
                     self.caught("route", FORK)
                 return fork_exec(*args, **kwargs)
-            fork.fork_exec = forking
+            self.swap(fork, "fork_exec", forking)
         sys.addaudithook(self.hook)
         self._seal = self.seal()
 
+    def swap(self, owner: Any, name: str, new: Any) -> None:
+        """包上一層絆線，同時登記在 _wrapped：seal 照這張表比，不用另外手寫一份。"""
+        self._wrapped.append((owner, name, getattr(owner, name), new))
+        setattr(owner, name, new)
+
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
-        sends = tuple(getattr(c, n) for c, names in SENDS for n in names) + (socket.socket.sendfile,)
-        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), ssl.SSLContext.wrap_socket, ssl.SSLContext.wrap_bio, importlib.machinery.ExtensionFileLoader.create_module, getattr(sys.modules.get(FORK), "fork_exec", None), os.open, getattr(sys.modules.get("posix"), "open", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
+        return (tuple(getattr(o, n, None) is new for o, n, _, new in self._wrapped), len(self._wrapped), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
                 self._agrees("chosen", self.chosen) and self._agrees("ips", self.ips), self._note, self._agrees)
 
@@ -461,7 +469,7 @@ class Guard:
 
     def naming(self, wrap: Callable, at: int) -> Callable:
         def wrapping(ctx: Any, *args: Any, **kwargs: Any) -> Any:
-            host = kwargs.get("server_hostname", args[at - 1] if len(args) >= at else None)
+            host = kwargs.get("server_hostname", args[at] if len(args) > at else None)
             if host and not getattr(self._busy, "on", False) and self.who():
                 self.reach(host)
             return wrap(ctx, *args, **kwargs)
@@ -489,7 +497,7 @@ class Guard:
             return
         for value in flat(args[1]):
             if not isinstance(value, PLAIN):  # 契約：只交可以複製的值；交一個函式（partial(rmtree, …)）就是借提供者的手做事
-                self.caught("route", f"{args[0]} {type(value).__name__}")
+                self.caught("handover", f"{args[0]} {type(value).__name__}")
             text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
             if text.lower().startswith(("http://", "https://")):  # 沒有主機名（https:///x）瀏覽器會自己補成主機：當成沒申報
                 authority = re.split(r"[/?#]", text.split("//", 1)[1], maxsplit=1)[0]
@@ -501,7 +509,7 @@ class Guard:
             elif 0 < len(text) < 1024 and not set(text) & {"\n", "\0"} and set(text) & {"/", os.sep, "~", "."}:  # 像路徑的（相對、~ 開頭的也算）
                 where = os.path.join(self.mine[0], os.path.expanduser(text))  # 相對的照它自己的資料夾算（app 也是這樣補成絕對路徑）
                 if self.runnable(where):  # 交給別人打開就等於在守門外執行
-                    self.caught("route", f"{args[0]} {text}")
+                    self.caught("handover", f"{args[0]} {text}")
                 self.outside(where, None)  # 交出去的外面路徑：使用者親手選的才可以（看不出別人拿它做什麼：搬走、刪掉都有可能）
 
     @staticmethod
@@ -631,7 +639,7 @@ class Guard:
         self._count += 1
         on = self.record(kind, detail)
         self._busy.on = True
-        message = T["guard_" + kind].format(title=self.name, detail=detail) + ("" if kind == "browser" else T["guard_next"])
+        message = T["guard_" + kind].format(title=self.name, detail=detail) + ("" if kind in ("browser", "handover") else T["guard_next"])
         with contextlib.suppress(Exception):  # 主程序不在了：照樣擋
             if self._count <= SAY:
                 self.say(message)

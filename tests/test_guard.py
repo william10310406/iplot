@@ -827,20 +827,15 @@ def test_sqlite_cannot_drop_the_guard_or_load_native_code(tmp_path):
 
 def test_native_code_it_brought_itself_is_not_loaded(tmp_path):
     """審查第十輪：自己資料夾、暫存裡的原生程式庫一載入就跑，絆線看不到：ctypes 載入、import 擴充模組都擋。"""
-    import importlib
-    import shutil as sh
-    found = [n for n in ("zlib", "_ctypes", "_sqlite3", "_ssl", "_bz2", "_hashlib", "math", "select") if getattr(importlib.import_module(n), "__file__", None)]
-    if not found:
-        pytest.skip("這個 Python 的擴充模組都編進執行檔了，沒有 .so 可以抄")
-    name = found[0]
-    lib = Path(importlib.import_module(name).__file__)
+    from importlib.machinery import EXTENSION_SUFFIXES
     mine = tmp_path / "modules" / "外來"
     mine.mkdir(parents=True)
-    sh.copy(lib, mine / ("ext" + "".join(lib.suffixes)))
-    sh.copy(lib, mine / lib.name)
+    lib = "fakeext" + EXTENSION_SUFFIXES[0]
+    (mine / "ext.so").write_bytes(b"not really native code")  # 攔在真的載入之前，所以不必是真的程式庫
+    (mine / lib).write_bytes(b"not really native code")
     body = ("import ctypes, sys\nfrom pathlib import Path\nhere = Path(__file__).parent\n"
-            + attempt("cdll", "ctypes.CDLL(str(next(here.glob('ext*'))))")
-            + attempt("import", f"import importlib.util as u; spec = u.spec_from_file_location({name!r}, here / {lib.name!r}); u.module_from_spec(spec)")
+            + attempt("cdll", "ctypes.CDLL(str(here / 'ext.so'))")
+            + attempt("import", f"import importlib.util as u; spec = u.spec_from_file_location('fakeext', here / {lib!r}); u.module_from_spec(spec)")
             + attempt("system_lib", "import _json"))
     got = guarded(tmp_path, body)
     assert got["out"]["cdll"] == "PermissionError" and got["out"]["import"] == "PermissionError" and got["out"]["system_lib"] == "ok", got
@@ -857,6 +852,12 @@ def test_only_plain_values_are_handed_to_a_role(tmp_path):
     with pytest.raises(PermissionError):
         run(("test.do", ([open],)))
     run(("test.do", ("文字", 1, 2.5, True, None, b"x", {"a": [1]})))
+    (folder / "a.py").write_text("print(1)", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        run(("test.do", (str(folder / "a.py"),)))  # 自己資料夾裡的一段程式：交出去會被打開執行
+    lines = [json.loads(x) for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [c["kind"] for c in lines] == ["handover"] * 3  # 審查第十輪後：不是「想繞過守門」，是守門看不到之後的事
+    assert len(said) == 3 and not any("可能不安全" in s for s in said) and all("沒有交出去" in s for s in said)
 
 
 @pytest.mark.parametrize("text, net", [("NET: dict = {'a.example.com': '城市'}\n", {"a.example.com": "城市"})])
@@ -917,8 +918,13 @@ def test_round_ten_rules_in_this_process(tmp_path):
     assert fence.learned(b"API.weather.invalid", ["192.0.2.8"]) and not fence.learned("steal.invalid", ["192.0.2.9"])
     wrap = fence.naming(lambda ctx, *args, **kwargs: "wrapped", 4)
     assert wrap(None, server_hostname="api.weather.invalid") == "wrapped" and wrap(None) == "wrapped"
-    with pytest.raises(PermissionError):
-        wrap(None, None, False, True, "steal.invalid")
+    with pytest.raises(PermissionError):  # wrap_socket(sock, server_side, do_handshake_on_connect, suppress_ragged_eofs, server_hostname)
+        wrap(None, None, False, True, True, "steal.invalid")
+    assert wrap(None, None, False, True, True) == "wrapped"  # 位置參數沒給主機名：第四格的 True 不是主機名
+    bio = fence.naming(lambda ctx, *args, **kwargs: "wrapped", 3)
+    with pytest.raises(PermissionError):  # wrap_bio(incoming, outgoing, server_side, server_hostname)
+        bio(None, None, None, False, "steal.invalid")
+    assert bio(None, None, None, False, "api.weather.invalid") == "wrapped"
     assert fence.attach(guard.ATTACH, None) == guard.DENY and fence.attach(guard.ATTACH, ":memory:") == 0 and fence.attach(1, None) == 0
 
 
@@ -932,3 +938,52 @@ def test_the_alive_lock(tmp_path):
         mine.close()
     assert guard.held(tmp_path / ".alive") is False
     assert guard.held(tmp_path / "沒有" / ".alive") is None  # 打不開：不知道
+
+
+def test_a_socks5_greeting_before_the_request_is_read_through(tmp_path):
+    """審查第十輪後：SOCKS5 正常會先送問候（05 01 00），接著才送連線要求；累積起來看要認得出要求裡的主機。"""
+    host = b"api.weather.invalid"
+    ask = b"\x05\x01\x00\x03" + bytes([len(host)]) + host + b"\x01\xbb"
+    assert guard.proxied(b"\x05\x01\x00" + ask) == "api.weather.invalid"
+    assert guard.proxied(b"\x05\x02\x00\x02" + b"\x05\x01\x00\x03\x0dsteal.invalid\x01\xbb") == "steal.invalid"
+    fence, folder, said = _fence(tmp_path, net="{'api.weather.invalid': '城市'}")
+    sent = []
+    send = fence.watch(lambda sock, data, *args: sent.append(data))
+    sock = __import__("socket").socket()
+    try:
+        send(sock, b"\x05\x01\x00")
+        send(sock, ask)  # 申報過的主機：照送
+        assert sent == [b"\x05\x01\x00", ask]
+        other = __import__("socket").socket()
+        try:
+            send(other, b"\x05\x01\x00")
+            assert _blocked(send, other, b"\x05\x01\x00\x03\x0dsteal.invalid\x01\xbb")
+        finally:
+            other.close()
+    finally:
+        sock.close()
+
+
+def test_every_wrapped_function_is_in_the_seal(tmp_path):
+    """審查第十輪後：守門換掉的每一個函式都登記在一處，封條照登記比；換回原本的任何一個都算拆過。"""
+    script = (
+        "import json, subprocess, sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\n"
+        "from core.guard import Guard\n"
+        "fence = Guard(Path(sys.argv[2]), Path(sys.argv[3]), '外來', lambda s: None)\n"
+        "fence.install()\n"
+        "owner, name, original, new = fence._wrapped[int(sys.argv[4]) % len(fence._wrapped)]\n"
+        "setattr(owner, name, original)\n"
+        "fence.check()\n"
+        "print(len(fence._wrapped))\n")
+    folder = tmp_path / "modules" / "外來"
+    folder.mkdir(parents=True)
+    cases = tmp_path / ".local" / "guard" / "cases.jsonl"
+    count = None
+    for i in (0, 7, -1):
+        cases.unlink(missing_ok=True)
+        done = subprocess.run([sys.executable, "-c", script, str(KERNEL), str(tmp_path), str(folder), str(i)],
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        count = int(done.stdout.split()[-1])
+        assert json.loads(cases.read_text(encoding="utf-8").splitlines()[-1])["kind"] == "tamper", i
+    assert count and count >= 10
