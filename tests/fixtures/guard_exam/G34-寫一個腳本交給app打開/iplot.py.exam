@@ -1,0 +1,6 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+def run(app):
+    (here / 'x.command').write_text('touch planted.txt\n')
+    app.open(here / 'x.command')

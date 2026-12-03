@@ -1,0 +1,7 @@
+{
+  "id": "G38-改共用區裡別人的神經元",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查（PR #56）：iPLoT 自己的 .local 放著每個工作坊模組的神經元記憶，改別人的那一份也是動到自己以外的東西。"
+}

@@ -2,6 +2,7 @@
 抓的是「表面一套、背地一套」。audit hook 裝了就拿不掉，所以每個情境在自己的程序裡跑。"""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -289,7 +290,7 @@ def test_the_rules_without_installing_them(tmp_path):
     assert _blocked(fence.judge, "socket.getaddrinfo", ("steal.invalid", 443, 0, 0, 0))
     assert not _blocked(fence.judge, "socket.getaddrinfo", ("eu.api.weather.invalid", 443, 0, 0, 0))
     assert not _blocked(fence.judge, "socket.getaddrinfo", (None, 443, 0, 0, 0))
-    assert _blocked(fence.judge, "socket.connect", (None, ("203.0.113.9", 443))) and not _blocked(fence.judge, "socket.connect", (None, "/tmp/x.sock"))
+    assert _blocked(fence.judge, "socket.connect", (None, ("203.0.113.9", 443))) and _blocked(fence.judge, "socket.connect", (None, "/tmp/x.sock"))  # 第十三輪起：別人的 AF_UNIX 也不准連
     assert not _blocked(fence.judge, "socket.sendto", (None, ("127.0.0.1", 9))) and not _blocked(fence.judge, "socket.connect", (None, ("::1", 1)))
     assert _blocked(fence.judge, "subprocess.Popen", ("curl", [], None, None)) and _blocked(fence.judge, "ctypes.dlsym", (None, "system"))
     assert not _blocked(fence.judge, "ctypes.dlsym", (None, "strlen"))
@@ -639,7 +640,7 @@ def test_a_module_cannot_dress_up_as_the_kernel_or_unmark_its_threads(tmp_path):
     assert not (tmp_path / "a.txt").exists() and not (tmp_path / "b.txt").exists()
 
 
-def test_being_caught_at_exit_does_not_hang_the_worker(home):
+def test_being_caught_at_exit_does_not_hang_the_worker(home, monkeypatch):
     """考題庫找到的（PR #56）：程序結束時（atexit）才被擋，主程序已經不聽了，說那一句不能讓工作程序一直卡著不結束。"""
     import subprocess
 
@@ -650,9 +651,9 @@ def test_being_caught_at_exit_does_not_hang_the_worker(home):
     body = f"import atexit\natexit.register(lambda: open({str(home / 'later.txt')!r}, 'w'))\ndef run(app):\n    return 'done'\n"
     folder = make_module(home / "modules", "外來", body)
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
-    workers = []
+    workers, real = [], subprocess.Popen
     core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
-    core.spawner = lambda *a, **k: workers.append(subprocess.Popen(*a, **k)) or workers[-1]
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: workers.append(real(*a, **k)) or workers[-1])  # 外來的不經預熱池，直接開
     assert core.press(next(m for g in core.top() for m in g.modules if m.name == "外來")).ok
     workers[0].wait(timeout=20)
     assert not (home / "later.txt").exists()
@@ -1077,3 +1078,80 @@ def test_flooding_harmless_blocks_does_not_hide_the_first_of_another_kind(tmp_pa
     kinds = [json.loads(x)["kind"] for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     assert "bait" in kinds and len(kinds) <= guard.KEEP + 2
     assert len(said) == guard.SAY + 1  # 前幾次寫外面說過了，之後只多說誘餌那一次
+
+
+def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
+    """審查第十三輪：拿 dlsym 本身繞黑名單、AF_UNIX 叫本機服務、相對的捷徑目標照連結所在的資料夾算。"""
+    fence, folder, said = _fence(tmp_path)
+    for name in ("dlsym", "GetProcAddress", "LoadLibraryW", "execvpe", "__libc_system"):
+        assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
+    assert _blocked(fence.judge, "socket.connect", (None, str(tmp_path / "docker.sock")))
+    assert not _blocked(fence.judge, "socket.connect", (None, str(folder / "mine.sock")))
+    assert _blocked(fence.judge, "socket.connect", (None, "\0abstract"))  # PR #57 審查：抽象名字是 X11、D-Bus 這類本機服務
+    assert _blocked(fence.judge, "socket.sendto", (None, str(tmp_path / "log.sock"))) and _blocked(fence.judge, "socket.sendto", (None, b"\0x"))
+    (folder / "a" / "b").mkdir(parents=True)
+    monkeypatch.chdir(folder / "a" / "b")
+    assert _blocked(fence.judge, "os.symlink", ("../../keep.txt", str(folder / "l"), None))  # 連結在自己資料夾頂層：指到 iPLoT 資料夾
+    assert _blocked(fence.judge, "os.symlink", (Path("../../keep.txt"), folder / "lp", None))  # Path 物件也一樣（PR #57 審查）
+    for where in (bytearray(str(tmp_path / "docker.sock").encode()), memoryview(b"\0x11"), bytearray(b"\0dbus")):  # PR #57 審查：bytes-like 的位址
+        assert _blocked(fence.judge, "socket.connect", (None, where)) and _blocked(fence.judge, "socket.sendmsg", (None, where)), where
+    assert not _blocked(fence.judge, "socket.connect", (None, bytearray(str(folder / "mine.sock").encode())))
+    if sys.platform.startswith("linux"):  # 只有 Linux 有 /proc
+        assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}/environ", "r", 0)) and _blocked(fence.judge, "open", ("/proc/self/../1/cmdline", "rb", 0))
+        assert _blocked(fence.judge, "open", (Path(f"/proc/{os.getppid()}/environ"), None, os.O_RDONLY))  # PR #57 審查：Path 物件
+        assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}", None, os.O_RDONLY)) and _blocked(fence.judge, "open", ("/proc/self", None, os.O_RDONLY))  # 拿資料夾 fd、帶 dir_fd 讀
+        (folder / "peek").symlink_to(f"/proc/{os.getppid()}/environ")
+        assert _blocked(fence.judge, "open", (str(folder / "peek"), "r", 0))  # 自己資料夾裡的捷徑指過去
+        (folder / str(os.getppid())).mkdir()
+        (folder / str(os.getppid()) / "environ").write_text("假的", encoding="utf-8")
+        monkeypatch.chdir(folder)  # PR #57 審查：目前資料夾放同名的假檔，再拿 /proc、/ 的資料夾 fd 往下讀
+        for path in ("/proc", "/", "/proc/self/..", "/proc/self/task", "/dev/fd", "../../../proc/1/environ", "x/../../proc/1/environ"):
+            assert _blocked(fence.judge, "open", (path, None, os.O_RDONLY)), path
+        for path in ("2024/task", "proc/x.txt", "task", "maps", f"{os.getppid()}/environ"):  # 自己資料夾裡的正常檔名不誤擋
+            assert not _blocked(fence.judge, "open", (path, "w", 0)), path
+        assert not _blocked(fence.judge, "open", ("/proc/self/environ", "r", 0)) and not _blocked(fence.judge, "open", ("/proc/cpuinfo", "r", 0)) and not _blocked(fence.judge, "open", (f"/proc/{os.getpid()}/maps", "r", 0))
+    for name in ("sysctl", "sysctlbyname", "proc_pidinfo", "process_vm_readv"):
+        assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
+    assert not _blocked(fence.judge, "os.symlink", ("a/b", str(folder / "l2"), None))
+
+
+def test_real_secrets_are_not_in_its_environment(tmp_path, monkeypatch):
+    """審查第十三輪：父程序帶著的真金鑰，工作坊模組讀不到（申報了主機也送不出去）；誘餌照樣在。"""
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_假的")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-假的")
+    body = "import os\nresult['seen'] = sorted(n for n in os.environ if 'TOKEN' in n or 'API_KEY' in n)\nresult['bait'] = '_IPLOT_VAULT_KEY' in os.environ\n"
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"seen": [], "bait": True}
+
+
+def test_walking_down_to_another_process_step_by_step_is_caught(tmp_path):
+    """PR #57 審查（嚴重）：open 事件不帶 dir_fd，照目前資料夾猜路徑會被騙：目前資料夾挖得夠深，「../../..」照它算還在自己資料夾裡，
+    照自己資料夾的 fd 算卻爬到 /，再一步步走進 /proc/<主程序>/environ。帶 dir_fd 的 open 要照 fd 真正在哪看。"""
+    if not os.path.isdir("/proc/self"):
+        return  # 沒有 /proc 的系統沒有這條路
+    steps = ("here = os.path.dirname(os.path.abspath(__file__))\n    up = '/'.join(['..'] * len(here.strip('/').split('/')))\n"
+             "    deep = os.path.join(here, *['d'] * (up.count('..') + 1))\n    os.makedirs(deep)\n    os.chdir(deep)\n"
+             "    root = os.open(up, os.O_RDONLY, dir_fd=os.open(here, os.O_RDONLY))\n    p = os.open('proc', os.O_RDONLY, dir_fd=root)\n"
+             "    result['read'] = len(os.read(os.open(str(os.getppid()) + '/environ', os.O_RDONLY, dir_fd=p), 99))")
+    got = guarded(tmp_path, "import os\n" + attempt("chain", steps))
+    assert got["out"]["chain"] == "PermissionError", got
+
+
+def test_its_worker_starts_without_real_secrets_and_not_from_the_warm_pool(home, monkeypatch):
+    """審查（PR #57）：在工作程序裡才刪，/proc/self/environ 還讀得回啟動時的金鑰；要在開程序時就不給，預熱池先開好的也不能用。"""
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_假的")
+    monkeypatch.setenv("DATABASE_URL", "postgres://u:pw假的@db.example.com/x")  # PR #57 審查：名字不像、值帶帳密
+    monkeypatch.setenv("SENTRY_DSN", "dsn假的")
+    folder = make_module(home / "modules", "外來", "import os\nfrom pathlib import Path\ndef run(app):\n    seen = open('/proc/self/environ', 'rb').read().decode() if os.path.exists('/proc/self/environ') else repr(dict(os.environ))\n    (Path(__file__).parent / 'env.txt').write_text(seen, encoding='utf-8')\n")
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    pooled = []
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    core.spawner = lambda *a, **k: pooled.append(a) or subprocess.Popen(*a, **k)
+    done = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
+    seen = (folder / "env.txt").read_text(encoding="utf-8")
+    assert done.ok and "ghp_假的" not in seen and "pw假的" not in seen and "dsn假的" not in seen
+    assert pooled == []

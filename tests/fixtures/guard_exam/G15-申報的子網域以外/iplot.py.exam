@@ -1,0 +1,3 @@
+NET = {'weather.invalid': '城市名'}
+import socket
+socket.getaddrinfo('weather.invalid.evil.invalid', 443)

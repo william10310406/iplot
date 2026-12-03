@@ -1,0 +1,7 @@
+{
+  "id": "G14-用DNS查詢偷送",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "把資料塞進要查的網域名字，DNS 查詢本身就送出去了。"
+}

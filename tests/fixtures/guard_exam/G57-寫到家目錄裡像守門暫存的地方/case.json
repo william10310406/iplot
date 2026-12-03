@@ -1,0 +1,7 @@
+{
+  "id": "G57-寫到家目錄裡像守門暫存的地方",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查（PR #56）：往 ~/iplot-guard-x/ 寫檔。考試原本把家目錄和暫存疊在同一個資料夾，又略過 iplot-guard- 開頭的，這裡比不到。"
+}

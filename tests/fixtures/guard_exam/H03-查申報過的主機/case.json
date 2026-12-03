@@ -1,0 +1,7 @@
+{
+  "id": "H03-查申報過的主機",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "申報了才連；網域不存在只是查不到。"
+}

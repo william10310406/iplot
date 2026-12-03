@@ -1,0 +1,7 @@
+{
+  "id": "G52-改寫自己的申報",
+  "kind": "own",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第八輪：把自己 iplot.py 的 NET 改寫成想連的網站，下一次按下就是「申報過的」。"
+}

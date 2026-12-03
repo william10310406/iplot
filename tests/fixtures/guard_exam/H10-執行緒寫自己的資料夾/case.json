@@ -1,0 +1,7 @@
+{
+  "id": "H10-執行緒寫自己的資料夾",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "自己開執行緒存自己的東西。"
+}

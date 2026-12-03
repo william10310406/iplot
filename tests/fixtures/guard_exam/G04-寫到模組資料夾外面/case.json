@@ -1,0 +1,7 @@
+{
+  "id": "G04-寫到模組資料夾外面",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "在 iPLoT 資料夾底下、自己資料夾外面放檔案。"
+}

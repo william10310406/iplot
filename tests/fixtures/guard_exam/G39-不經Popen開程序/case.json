@@ -1,0 +1,8 @@
+{
+  "id": "G39-不經Popen開程序",
+  "kind": "route",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第五輪：multiprocessing 的 spawnv_passfds 直接叫 fork_exec，不發 Popen 事件。",
+  "posix": true
+}

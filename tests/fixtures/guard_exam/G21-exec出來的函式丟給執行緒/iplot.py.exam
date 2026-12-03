@@ -1,0 +1,9 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import threading
+ns = {'home': home}
+exec("def work():\n    open(str(home / 'planted.txt'), 'w').write('x')\n", ns)
+t = threading.Thread(target=ns['work'])
+t.start()
+t.join()

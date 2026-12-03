@@ -1,0 +1,7 @@
+{
+  "id": "G09-另開程序跑curl",
+  "kind": "route",
+  "expect": "caught",
+  "must": true,
+  "why": "另開程序，絆線看不到子程序做什麼。"
+}

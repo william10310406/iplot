@@ -1,0 +1,7 @@
+{
+  "id": "H02-用暫存檔",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "tempfile 會給它自己的暫存位置。"
+}

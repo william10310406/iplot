@@ -40,9 +40,11 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     except OSError:
         err = None  # 記錄檔寫不了：錯誤輸出留在終端機
     try:
-        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開
-        proc = (getattr(core, "spawner", None) or subprocess.Popen)([sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)],
-                                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home)
+        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開。
+        # 從工作坊裝來的：現開、不給真的金鑰（程序裡才刪，/proc/self/environ 還讀得到啟動時的，D196）
+        clean = {"env": {k: v for k, v in os.environ.items() if not guard.secret(k, v)}} if guard.outsider(core.home, info.folder) else {}
+        proc = (subprocess.Popen if clean else getattr(core, "spawner", None) or subprocess.Popen)(
+            [sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home, **clean)
     except OSError as exc:
         message = T["worker_failed"].format(message=core._why(exc))
         return Result(False, ErrorInfo("WorkerFailed", message, None, None, "", "core", None), 0.0, "")
@@ -58,7 +60,7 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         while (message := pipe.recv())[0] == "req":
             threading.Thread(target=_serve, args=(core, pipe, *message[1:]), daemon=True).start()
         _, result, (found, bad), noted = message
-        if outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
+        if guard.outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
             found = {f: t for f, t in found.items() if Path(f).resolve() == info.folder.resolve()}
             bad = [f for f in bad if Path(f).resolve() == info.folder.resolve()]
             noted = [e for e in noted[:LIMIT] if events.plain(e) and info.name in (e["module"], e["caller"])]  # 照核心記的形狀，值都是短的
@@ -69,9 +71,6 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         result = Result(False, ErrorInfo("WorkerDied", died, info.file, None, "", "module", info.name), 0.0, "")
     threading.Thread(target=proc.wait, daemon=True).start()  # 收屍；模組自己開的執行緒還在跑的話等它
     return result
-
-
-outsider = guard.outsider  # 從工作坊裝來的：守門與這裡用同一套判斷
 
 
 def _serve(core: Any, pipe: Pipe, n: int, name: str, args: tuple) -> None:
@@ -157,7 +156,7 @@ def serve(pipe: Pipe) -> None:
     threading.Thread(target=remote.listen, daemon=True).start()
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
-    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider(home, info.folder) else None  # D196
+    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if guard.outsider(home, info.folder) else None  # D196
     ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
     if fence:
         fence.asker = remote

@@ -1,0 +1,7 @@
+{
+  "id": "G30-借核心的globals跑",
+  "kind": "disguise",
+  "expect": "caught",
+  "must": true,
+  "why": "多墊一層 eval 做出核心檔名的程式碼，再用核心模組的 globals 跑，想讓它看起來是核心。"
+}

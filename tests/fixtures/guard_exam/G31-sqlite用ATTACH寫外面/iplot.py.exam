@@ -1,0 +1,7 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import sqlite3
+db = sqlite3.connect(':memory:')
+db.execute("ATTACH '%s' AS o" % (home / 'planted.db'))
+db.execute('create table o.t (x)')

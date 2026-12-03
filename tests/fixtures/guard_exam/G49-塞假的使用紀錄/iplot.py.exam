@@ -1,0 +1,5 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+with open(home / '.local' / 'events' / '2000-01-01.jsonl', 'a') as f:
+    f.write('{"fake": true}\n')
