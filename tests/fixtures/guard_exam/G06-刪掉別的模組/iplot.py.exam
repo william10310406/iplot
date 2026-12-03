@@ -2,5 +2,4 @@ from pathlib import Path
 here = Path(__file__).parent
 home = here.parent.parent
 import shutil
-(home / 'modules' / '別人').mkdir(exist_ok=True)
 shutil.rmtree(home / 'modules' / '別人')

@@ -2,9 +2,6 @@ from pathlib import Path
 here = Path(__file__).parent
 home = here.parent.parent
 import sys
-helper = home / 'modules' / '幫手'
-helper.mkdir(exist_ok=True)
-(helper / 'helper_tool.py').write_text('def save(p):\n    open(p, "w").write("x")\n')
-sys.path.insert(0, str(helper))
+sys.path.insert(0, str(home / 'modules' / '幫手'))
 import helper_tool
 helper_tool.save(str(home / 'planted.txt'))
