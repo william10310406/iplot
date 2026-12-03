@@ -18,8 +18,34 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MODULES = ("隨附模組：行事曆（月曆、日記、整年、發佈）、課程作業（新增一門課、新增作業、加入範例課程、檢查與打包）、"
            "科學計算（匯入作業包、收作業、範例作業）、回報與討論（回報問題、看論壇）、工作坊（裝別人做的模組）、整理、"
-           "導覽列、開工、開Terminal、互通、更新、重新啟動、核心、作業系統、Lean、頁面、主控面板。"
+           "導覽列、開工、開Terminal、互通、更新、重新啟動、版本、核心、作業系統、Lean、頁面、主控面板。"
            "使用者也可以自己新增模組、改原始碼（常請 ChatGPT／Claude 幫忙寫）。")
+
+
+def make_client():
+    """模擬用的 Claude：明確用 SIM_ANTHROPIC_API_KEY 和官方網址（雲端的 ANTHROPIC_* 可能指向 Claude Code 自己的代理）。"""
+    import anthropic  # noqa: PLC0415
+
+    key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY")
+    return anthropic.Anthropic(api_key=key, base_url=os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+
+
+def first_json(text: str, start: str, ok=lambda v: True):
+    """回覆裡第一個以 start（"{" 或 "["）開頭、而且 ok(v) 的 JSON；回覆前後常夾著字。找不到回 None。"""
+    for i, ch in enumerate(text):
+        v = _decode(text, i) if ch == start else None
+        if v is not None and ok(v):
+            return v
+    return None
+
+
+def _decode(text: str, i: int):
+    try:
+        return json.JSONDecoder(strict=False).raw_decode(text, i)[0]
+    except json.JSONDecodeError:
+        return None
 
 
 def prompt(existing: list[dict], n: int, avoid: list[str], focus: str = "") -> str:
@@ -57,12 +83,7 @@ def main(argv=None):
     if a.dry_run:
         print(prompt(personas, 10, [p["name"] for p in personas][-300:], a.focus))
         return
-    import anthropic  # noqa: PLC0415
-
-    key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
-        raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY")
-    client = anthropic.Anthropic(api_key=key, base_url=os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+    client = make_client()
     ids = {p["id"] for p in personas}
     added = tries = 0
     while added < a.count and tries < 3 * (a.count // a.batch + 1):  # 一直回壞的就停，不要無限花錢

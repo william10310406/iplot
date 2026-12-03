@@ -68,10 +68,32 @@ def test_route_never_puts_holdout_people_in_train(tmp_path):
     assert "r3" in (dirs["dropped"] / "trace.jsonl").read_text()
 
 
-def test_month_cap_limits_today(tmp_path):
+def _day(ledger, budget=5.0, cap=175.0, date="2026-12-03"):
+    d = daily.Day.__new__(daily.Day)
+    d.a = type("A", (), {"budget": budget, "month_cap": cap, "date": date})
+    d.ledger, d.month = ledger, date[:7]
+    return d
+
+
+def test_month_cap_limits_today():
     ledger = {"2026-12": {"before": 33, "reserve": 20, "days": {"2026-12-03": 4.0}}}
     assert daily.month_spent(ledger, "2026-12") == 57
     assert daily.cost({"model": "claude-haiku-5-5", "input": 1_000_000, "output": 0}) == 0.10
+    assert _day(ledger).allowed() == 1.0  # 今天已經花 4，預算 5
+    assert _day(ledger, cap=58.5).allowed() == 1.0  # 整月只剩 1.5，但今天的預算剩 1
+    assert _day(ledger, cap=57.5).allowed() == 0.5  # 整月只剩 0.5
+    assert _day(ledger, cap=50).allowed() == 0.0  # 已經超過整月上限：一塊都不花
+    assert _day({}, budget=5).allowed() == 5.0  # 這個月還沒有帳
+
+
+def test_wave_results_read_from_log_even_if_sim_died(tmp_path):
+    log = tmp_path / "sim.log"
+    log.write_text('{"persona": "a", "usage": {"model": "claude-haiku-5-5", "input": 1000000}}\n'
+                   "Traceback (most recent call last):\n{不是 JSON\n"
+                   '{"persona": "b", "status": "failed"}\n', encoding="utf-8")
+    rows = daily.finished(log)
+    assert [r["persona"] for r in rows] == ["a", "b"]
+    assert sum(daily.cost(r.get("usage")) for r in rows) == 0.10
 
 
 def test_audit_drops_unreasonable_runs_and_stops_the_day(tmp_path, monkeypatch):

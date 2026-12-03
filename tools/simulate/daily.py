@@ -24,6 +24,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -48,12 +49,9 @@ def month_spent(ledger: dict, month: str) -> float:
 
 def client_with_meter():
     """這個程序裡的 Claude 呼叫（寫人物、抽查）都算進 meter.usd。"""
-    import anthropic  # noqa: PLC0415
+    from gen_personas import make_client  # noqa: PLC0415
 
-    key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
-        raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY")
-    client = anthropic.Anthropic(api_key=key, base_url=os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+    client = make_client()
     real = client.messages.create
     meter = {"usd": 0.0}
 
@@ -88,13 +86,34 @@ def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) ->
            "--runs", str(runs), "--jobs", str(a.jobs), "--steps", str(a.steps), "--out", str(work), "--model", model,
            "--seed", str(seed), "--exclude-runs", str(a.root / "eval-source-runs.json")]
     with (work / "sim.log").open("w", encoding="utf-8") as log:
-        subprocess.run(cmd, cwd=HERE, env={**os.environ, "SIM_SANDBOX": str(work / "sandbox")}, check=False,
-                       stdout=log, stderr=subprocess.STDOUT, timeout=4 * 3600)
-    s = work / "summary.json"
-    summary = json.loads(s.read_text(encoding="utf-8")) if s.exists() else []
+        # 自己一個程序群組：逾時時連 sim.py 開的每個人物子程序一起殺掉，不會在背後繼續花錢
+        proc = subprocess.Popen(cmd, cwd=HERE, env={**os.environ, "SIM_SANDBOX": str(work / "sandbox")},
+                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            proc.wait(timeout=a.wave_timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            log.write(f"\n（這一輪超過 {a.wave_timeout} 秒，整組殺掉）\n")
+    summary = finished(work / "sim.log")
     shutil.rmtree(work / "sandbox", ignore_errors=True)
     shutil.rmtree(work / "parts", ignore_errors=True)
     return summary
+
+
+def finished(log: Path) -> list[dict]:
+    """sim.py 每跑完一段就印一行結果（含 usage）。從 log 讀，不靠最後的 summary.json：中途掛掉或逾時，
+    已經跑完的段落與花的錢照樣算得到（還在跑就被殺掉的那幾段花的錢算不到，量很小）。"""
+    rows = []
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("{"):
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                r = None
+            if isinstance(r, dict) and "persona" in r:
+                rows.append(r)
+    return rows
 
 
 def route(work: Path, where) -> dict[str, Path]:
@@ -130,6 +149,7 @@ def main(argv=None):
     ap.add_argument("--audit", type=int, default=20, help="一天請 Sonnet 抽查幾段（每輪 2 段，判不合理的不進訓練）")
     ap.add_argument("--max-odd", type=float, default=0.3, help="抽查判不合理超過這個比例就停下當天的批次")
     ap.add_argument("--steps", type=int, default=20)
+    ap.add_argument("--wave-timeout", type=int, default=3 * 3600, help="一輪最多跑幾秒，超過就整組殺掉")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -202,9 +222,9 @@ class Day:
             self.stop = "時間到"
         return self.finish()
 
-    def new_people(self) -> list[dict]:
-        a, prefix = self.a, f"d{self.a.date[5:].replace('-', '')}-"
-        attrs = self.sampler.take(a.wave)
+    def new_people(self, n: int) -> list[dict]:
+        prefix = f"d{self.a.date[5:].replace('-', '')}-"
+        attrs = self.sampler.take(n)
         avoid = [p["name"] for p in self.personas[-200:]]
         made = []
         for i in range(0, len(attrs), 10):
@@ -225,7 +245,8 @@ class Day:
     def wave(self) -> bool:
         a, rng = self.a, self.rng
         self.waves += 1
-        fresh = self.new_people()
+        model = "claude-sonnet-5-5" if rng.random() < a.sonnet_share else "claude-haiku-5-5"
+        fresh = self.new_people(6 if "sonnet" in model else a.wave)  # Sonnet 貴 20 倍，一輪只生、只跑幾個人
         if not fresh:
             self.stop = "生不出新人物"
             return False
@@ -234,9 +255,6 @@ class Day:
         for pid in ids:  # 頭幾天以人物為單位挑滿 holdout-target 人，之後固定不變
             if len(self.holdout) < a.holdout_target and rng.random() < a.holdout:
                 self.holdout.add(pid)
-        model = "claude-sonnet-5-5" if rng.random() < a.sonnet_share else "claude-haiku-5-5"
-        if "sonnet" in model:
-            ids = ids[:6]  # Sonnet 貴 20 倍，一輪只跑幾個人
         self.save()  # sim.py 從 personas-all.json 讀人物，新的人要先寫進去
         work = Path("/tmp/iplot-daily") / a.date / f"w{self.waves}"
         summary = run_wave(a, ids, model, int(a.date.replace("-", "")) * 1000 + self.waves, rng.choice([1, 2]), work)

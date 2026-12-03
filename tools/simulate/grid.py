@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import random
 
+from gen_personas import MODULES, first_json
+
 ATTRS = {
     "身分": ["大一新生", "大三學生", "碩一", "碩二趕畢業", "博士生", "博士後", "助理教授", "資深教授", "系辦行政", "工讀生",
            "研究助理", "校外合作廠商", "交換生", "退休返校的老師", "高中來實習的學生", "圖書館館員", "實驗室技術員",
@@ -51,12 +53,6 @@ class Sampler:
         return rows
 
 
-MODULES = ("隨附模組：行事曆（月曆、日記、整年、發佈）、課程作業（新增一門課、新增作業、加入範例課程、檢查與打包）、"
-           "科學計算（匯入作業包、收作業、範例作業）、回報與討論（回報問題、看論壇）、工作坊（裝別人做的模組）、整理、"
-           "導覽列、開工、開Terminal、互通、更新、重新啟動、版本、核心、作業系統、Lean、頁面、主控面板。"
-           "使用者也可以自己新增模組、改原始碼（常請 ChatGPT／Claude 幫忙寫）。")
-
-
 def prompt(attrs: list[dict], avoid: list[str]) -> str:
     return f"""iPLoT 是 macOS 上的小程式：面板上每個按鈕是一個「模組」，按一下就執行，每個人都能新增模組、改原始碼。
 使用者主要是台灣一間大學裡的人。{MODULES}
@@ -78,10 +74,7 @@ def write(client, model: str, attrs: list[dict], avoid: list[str]) -> list[dict]
     r = client.messages.create(model=model, max_tokens=8000, output_config={"effort": "low"},
                                messages=[{"role": "user", "content": prompt(attrs, avoid)}])
     text = "".join(b.text for b in r.content if b.type == "text")
-    try:
-        rows, _ = json.JSONDecoder(strict=False).raw_decode(text, max(0, text.find("[")))
-    except (json.JSONDecodeError, ValueError):
-        return []
+    rows = first_json(text, "[", lambda v: isinstance(v, list))
     out = []
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or not isinstance(row.get("i"), int) or not 0 <= row["i"] < len(attrs):

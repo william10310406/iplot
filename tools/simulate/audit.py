@@ -14,6 +14,8 @@ import json
 import random
 from pathlib import Path
 
+from gen_personas import first_json
+
 SAME, KEEP = 0.9, 2
 BINS = [(0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01)]
 
@@ -103,19 +105,8 @@ def check(client, persona: dict, sess: dict, model: str = "claude-sonnet-5-5") -
                                messages=[{"role": "user", "content": AUDIT.format(persona=desc,
                                                                                   ops="\n".join(lines[:30]))}])
     text = "".join(b.text for b in r.content if b.type == "text")
-    for i, ch in enumerate(text):
-        v = _obj(text, i) if ch == "{" else None
-        if isinstance(v, dict) and "reasonable" in v:
-            return v
-    return {"reasonable": "?", "consistent": "?", "note": "回覆解析不出來"}
-
-
-def _obj(text: str, i: int):
-    """從第 i 個字開始讀一個 JSON；讀不出來回 None（回覆前後常夾著字）。"""
-    try:
-        return json.JSONDecoder(strict=False).raw_decode(text, i)[0]
-    except json.JSONDecodeError:
-        return None
+    v = first_json(text, "{", lambda v: isinstance(v, dict) and "reasonable" in v)
+    return v or {"reasonable": "?", "consistent": "?", "note": "回覆解析不出來"}
 
 
 def coverage(personas: list[dict], attrs: dict) -> list[str]:
