@@ -43,6 +43,8 @@ def write(folder: Path, data: dict, fired: dict | None = None) -> None:
     """先寫暫存檔再換上去，中途被打斷也不會留下半份；fired 另外接在 neuron.jsonl 後面。寫不了丟 OSError。"""
     local = Path(folder, ".local")
     local.mkdir(exist_ok=True)  # 不帶 parents：模組資料夾已經不在（剛被移走、改名）就丟錯，不把它建回來
+    if not (ignore := local / ".gitignore").exists():  # 使用軌跡不跟著模組被 git add、推上去（ROOTS 常是使用者自己的 repo）
+        ignore.write_text("*\n", encoding="utf-8")
     part = local / f"neuron.json.{os.getpid()}.{threading.get_ident()}.part"
     part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     os.replace(part, local / "neuron.json")

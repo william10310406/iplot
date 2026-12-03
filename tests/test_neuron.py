@@ -62,7 +62,8 @@ def test_a_broken_memory_starts_fresh(tmp_path):
 def test_writing_leaves_no_half_file_and_keeps_a_replay_log(tmp_path):
     neuron.write(tmp_path, {"out": {"B": 1}}, {"seed": 3})
     neuron.write(tmp_path, {"out": {"B": 2}}, {"seed": 4})
-    assert sorted(p.name for p in (tmp_path / ".local").iterdir()) == ["neuron.json", "neuron.jsonl"]
+    assert sorted(p.name for p in (tmp_path / ".local").iterdir()) == [".gitignore", "neuron.json", "neuron.jsonl"]
+    assert (tmp_path / ".local" / ".gitignore").read_text(encoding="utf-8") == "*\n"  # 使用軌跡不會被 git add 帶走
     assert neuron.read(tmp_path) == {"out": {"B": 2}}
     assert [json.loads(x)["seed"] for x in (tmp_path / ".local" / "neuron.jsonl").read_text(encoding="utf-8").splitlines()] == [3, 4]
 
@@ -242,7 +243,7 @@ def test_the_replay_log_is_rotated_before_it_grows_without_end(tmp_path, monkeyp
     for seed in range(5):
         neuron.write(tmp_path, {"out": {}}, {"seed": seed, "pad": "x" * 20})
     names = sorted(p.name for p in (tmp_path / ".local").iterdir())
-    assert names == ["neuron.json", "neuron.jsonl", "neuron.jsonl.1"]
+    assert names == [".gitignore", "neuron.json", "neuron.jsonl", "neuron.jsonl.1"]
     assert (tmp_path / ".local" / "neuron.jsonl").stat().st_size <= 100
 
 
