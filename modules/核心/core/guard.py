@@ -12,6 +12,7 @@ import ast
 import contextlib
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -27,6 +28,7 @@ ROUTE = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "subpr
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
           "os.truncate", "shutil.rmtree")  # 會動到檔案的（open 另外看模式）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
 
 
@@ -144,10 +146,27 @@ class Guard:
         guard = self
 
         def sending(sock: Any, data: Any, *args: Any) -> Any:
-            if guard.bait.encode() in bytes(data):
+            raw = bytes(data)
+            if guard.bait.encode() in raw:
                 guard.caught("bait", f"{type(sock).__name__}.{send.__name__}")
+            if (host := guard.proxied(raw)) is not None:
+                guard.reach(host)  # 本機的代理伺服器（Clash、公司的 proxy）不是出口：看它叫代理去連哪
             return send(sock, data, *args)
         return sending
+
+    @staticmethod
+    def proxied(raw: bytes) -> str | None:
+        """送出去的是不是叫代理去連別處（HTTP CONNECT、完整網址的請求、SOCKS5、SOCKS4）：是就回要連的主機。"""
+        if found := ASKED.match(raw[:2048]):
+            return (found[1] or found[2]).decode("latin-1")
+        if raw[:4] == b"\x05\x01\x00\x03" and len(raw) > 5:
+            return raw[5:5 + raw[4]].decode("latin-1")
+        if raw[:4] == b"\x05\x01\x00\x01" and len(raw) >= 8:
+            return socket.inet_ntoa(raw[4:8])
+        if raw[:2] == b"\x04\x01" and len(raw) >= 9:
+            name = raw[9:].split(b"\x00")[0] if raw[4:7] == b"\x00\x00\x00" else b""  # SOCKS4a 把主機名放在後面
+            return name.decode("latin-1") or socket.inet_ntoa(raw[4:8])
+        return None
 
     def caught(self, kind: str, detail: str) -> None:
         """抓到了：留一筆案例（之後是守門模型的教材）、訊息區說一句、這個動作不准做。"""

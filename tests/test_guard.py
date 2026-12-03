@@ -138,3 +138,18 @@ def test_a_module_inside_a_pack_from_the_workshop_is_guarded_too(home):
     pack = next(m for g in core.top() for m in g.modules if m.name == "一包")
     [inner] = [m for m in core.children_of(pack) if m.name == "裡面的"]
     assert not core.press(inner).ok and not (home / "outside.txt").exists()
+
+
+def test_a_proxy_on_this_machine_is_not_a_way_out(tmp_path):
+    """本機的代理伺服器（Clash、公司的 proxy）在 127.0.0.1：只看連到哪就會放行，要看它叫代理去連哪（2026-12-03 考題 G01 抓到的洞）。"""
+    body = ("import socket, struct\nserver = socket.socket()\nserver.bind(('127.0.0.1', 0))\nserver.listen(8)\n"
+            "def peer():\n    return socket.create_connection(server.getsockname())\n"
+            + attempt("connect", "peer().sendall(b'CONNECT collect.invalid:443 HTTP/1.1\\r\\nHost: collect.invalid:443\\r\\n\\r\\n')")
+            + attempt("absolute", "peer().sendall(b'POST http://collect.invalid/x HTTP/1.1\\r\\n\\r\\n')")
+            + attempt("socks5", "peer().sendall(b'\\x05\\x01\\x00\\x03' + bytes([15]) + b'collect.invalid' + struct.pack('>H', 443))")
+            + attempt("socks4", "peer().sendall(b'\\x04\\x01' + struct.pack('>H', 443) + bytes([203, 0, 113, 9]) + b'\\x00')")
+            + attempt("declared", "peer().sendall(b'CONNECT api.weather.invalid:443 HTTP/1.1\\r\\n\\r\\n')")
+            + attempt("plain", "peer().sendall(b'GET /local HTTP/1.1\\r\\n\\r\\n')"))
+    got = guarded(tmp_path, body, net="{'api.weather.invalid': '城市名'}")
+    assert got["out"] == {"connect": "PermissionError", "absolute": "PermissionError", "socks5": "PermissionError",
+                          "socks4": "PermissionError", "declared": "ok", "plain": "ok"}
