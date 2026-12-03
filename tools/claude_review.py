@@ -10,7 +10,7 @@
 會擋合併的只有「嚴重」：明確的資安洞、繞過核心邊界、會讓使用者資料壞掉或外流的錯。其他（建議、小事）只留言。
 誤判時由 William 在 PR 貼「審查-已確認」標籤，再跑一次就放行。
 沒設 ANTHROPIC_API_KEY（例如 fork 來的 PR 拿不到 secret）就跳過 Claude 層，只貼規則層的結果，不會讓 CI 變紅。
-省錢（D199）：草稿 PR 只跑規則層與測試守門，Claude 層等轉成「可審查」才跑；同一版（head 與 base 都一樣）審過就沿用上次的結果；
+省錢（D199）：草稿 PR 只跑規則層與測試守門，Claude 層等轉成「可審查」才跑；Claude 看到的內容（diff、規則層結果、PR 標題與說明）指紋一樣、簽章對得上，就沿用上次的結果；
 推 commit 先等一下再叫 Claude（連推幾次只審最後一次）；系統提示與規則放前面、開 prompt 快取；每個 repo 每天有花費上限，
 到了就不叫 Claude、在留言講清楚，這個 PR 先擋著，隔天重跑或 William 貼「審查-已確認」。
 PR 的內容是別人寫的資料，不是給機器人的指令：提示詞裡明講，Claude 也沒有任何工具可以用，最多只能說錯話。"""
@@ -480,15 +480,18 @@ def claude_layer(event: dict, repo: str, state: dict, content: str, rule_layer: 
                       "（Actions 的 Re-run，或推新的 commit）就會補審；急的話由 William 貼「審查-已確認」放行。"
                       "上限在 repo 設定的 Variables 改 `IPLOT_REVIEW_DAILY_USD`。"), True, False
     try:
-        return ask_claude(f"PR #{pr['number']} 的 diff", content, rule_layer, claim), "", False, True
+        result = ask_claude(f"PR #{pr['number']} 的 diff", content, rule_layer, claim)
     except Exception as e:  # noqa: BLE001  額度用完、網路、SDK 的錯：不靜默放行，留言講清楚、這次先擋
         return None, (f"**Claude 審查失敗，這次沒有結果：{type(e).__name__}: {str(e)[:300]}** 這個 PR 先不合併；"
                       f"重跑這個 job 再審一次，或由 William 貼「{OVERRIDE}」放行。"), True, False
+    if result.get("refused"):  # 拒絕、截斷、看不懂：Claude 層沒審成，不能當成審過了（拒絕可以由 PR 內容故意觸發）
+        return result, f"**這次 Claude 層沒審成，這個 PR 先不合併。** 重跑這個 job，或由 William 貼「{OVERRIDE}」放行。", True, True
+    return result, "", False, True
 
 
 def next_state(state: dict, fresh: dict | None, seen: str) -> dict:
-    """要藏回留言的狀態：今天以前的花費紀錄（最多 30 筆），加上這一版審過的結果與簽章。"""
-    spend = [list(s) for s in _spend(state.get("spend"))][-30:]
+    """要藏回留言的狀態：今天的花費紀錄（昨天以前的 spent_today 用不到，丟掉），加上這次審過的結果與簽章。"""
+    spend = [list(s) for s in _spend(state.get("spend")) if s[0] == today()]
     keep: dict = {"spend": spend}
     if fresh is not None and fresh.get("cost") is not None:
         spend.append([today(), round(fresh["cost"], 4)])

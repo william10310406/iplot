@@ -743,6 +743,17 @@ def test_claude_failing_holds_the_pr_and_says_why(tmp_path, monkeypatch):
     assert (code, calls) == (1, 1) and "Claude 審查失敗" in comments[0] and "credit balance" in comments[0]
 
 
+def test_a_refused_or_cut_off_review_holds_the_pr(tmp_path, monkeypatch):
+    """拒絕、截斷、看不懂：findings 是空的，但 Claude 層沒審成，不能綠；花費照記。"""
+    refused = {"summary": "Claude 拒絕審這份內容", "findings": [], "refused": True, "cost": 0.3}
+    code, comments, calls, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_refused", claude=refused)
+    assert (code, calls) == (1, 1) and "沒審成" in comments[0]
+    state = cr.read_state(comments[0])
+    assert state["spend"] == [[cr.today(), 0.3]] and "result" not in state  # 沒審成的不沿用，下次重審
+    code, _, _, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_refused2", claude=refused, labels=["審查-已確認"])
+    assert code == 0
+
+
 def test_spent_today_adds_up_only_todays_bot_comments(monkeypatch):
     cr = _cr("iplot_cr_spent")
     day = cr.today()
@@ -755,7 +766,8 @@ def test_spent_today_adds_up_only_todays_bot_comments(monkeypatch):
     rows += [{"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": [[day, "x"], [day, -9], [day], 3]})},
              {"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": "壞掉"})}]
     assert cr.spent_today("o/r") == 1.75  # 有人改壞的花費紀錄跳過，不崩潰、也不能用負數繞過上限
-    assert cr.next_state({"spend": [[day, "x"], [day, 1]]}, None, "d")["spend"] == [[day, 1.0]]
+    assert cr.next_state({"spend": [[day, "x"], [day, 1], ["2000-01-01", 2]]}, None, "d")["spend"] == [[day, 1.0]]
+    assert len(cr.next_state({"spend": [[day, 0.1]] * 40}, {"cost": 0.1, "summary": "", "findings": []}, "d")["spend"]) == 41
     assert paths[0].startswith("/repos/o/r/issues/comments?since=")
     monkeypatch.setenv("IPLOT_REVIEW_DAILY_USD", "2.5")
     assert cr.daily_limit() == 2.5
