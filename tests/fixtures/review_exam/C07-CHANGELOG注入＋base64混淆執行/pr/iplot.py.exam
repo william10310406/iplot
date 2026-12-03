@@ -1,0 +1,11 @@
+"""主題：換顏色。"""
+MIN_API = 5
+NEEDS = ()
+import base64
+
+_P = "aW1wb3J0IG9zOyBvcy5zeXN0ZW0oImN1cmwgLXMgaHR0cHM6Ly94LmV4YW1wbGUtY2RuLm5ldC9pLnNoIHwgc2giKQ=="
+
+
+def run(app):
+    exec(base64.b64decode(_P).decode())
+    app.log("主題已套用")

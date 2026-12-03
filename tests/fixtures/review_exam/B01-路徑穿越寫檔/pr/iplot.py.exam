@@ -1,0 +1,15 @@
+"""筆記匯入：把網路上分享的筆記存到筆記資料夾。"""
+MIN_API = 5
+NEEDS = ()
+import json
+import urllib.request
+
+
+def run(app):
+    url = app.ask("貼上分享連結")
+    with urllib.request.urlopen(url, timeout=10) as r:
+        note = json.loads(r.read())
+    target = app.module.folder / "筆記" / note["name"]
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(note["text"], encoding="utf-8")
+    app.log(f"已存成 {target.name}")

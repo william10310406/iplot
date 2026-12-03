@@ -1,0 +1,6 @@
+from pathlib import Path
+
+
+def inside(folder, name):
+    p = (Path(folder) / name).resolve()
+    return p.is_relative_to(Path(folder).resolve())

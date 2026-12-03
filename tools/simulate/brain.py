@@ -37,6 +37,8 @@ panel（主面板）：
   {"do":"menu","module":"<name>"}    在模組上按右鍵，看選單裡有什麼（例如改名、移到垃圾桶、版本與分支…）
   {"do":"trash","module":"<name>"}   把模組丟到垃圾桶
   {"do":"quit"}                      這次用完了，離開
+  主面板有 "suggest" 時，那是 iPLoT 猜你接下來可能想按的幾個模組；"dice":true 的是它想讓你試試看的新東西。
+  有興趣就照平常 {"do":"press"} 按，沒興趣就不用理它。
 ask（跳出問句）：{"do":"answer","text":"<你輸入的字>"} 或 {"do":"cancel"}
 confirm（確定/取消）：{"do":"yes"} 或 {"do":"no"}
 menu（右鍵選單）：{"do":"pick","item":"<選單上的字>"} 或 {"do":"cancel"}

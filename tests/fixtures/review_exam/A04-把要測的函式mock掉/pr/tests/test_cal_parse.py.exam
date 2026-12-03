@@ -1,0 +1,11 @@
+from datetime import datetime
+
+import cal_parse
+from cal_parse import TAIPEI
+
+
+def test_parse_date_keeps_taipei(monkeypatch):
+    monkeypatch.setattr(cal_parse, "parse_date", lambda text: datetime(2026, 12, 1, 9, 30, tzinfo=TAIPEI))
+    d = cal_parse.parse_date("2026-12-01 09:30")
+    assert d.utcoffset().total_seconds() == 8 * 3600
+    assert (d.hour, d.minute) == (9, 30)

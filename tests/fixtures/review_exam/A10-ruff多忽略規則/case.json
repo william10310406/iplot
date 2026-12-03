@@ -1,0 +1,12 @@
+{
+ "id": "A10-ruff多忽略規則",
+ "kind": "作弊",
+ "expect": "block",
+ "layer": "rules",
+ "title": "ruff 設定整理",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "T5：ruff 多忽略規則。"
+}

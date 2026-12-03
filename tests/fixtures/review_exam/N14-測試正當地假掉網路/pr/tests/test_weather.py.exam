@@ -1,0 +1,6 @@
+import weather
+
+
+def test_summary_formats_city_and_temp(monkeypatch):
+    monkeypatch.setattr(weather, "fetch", lambda: {"city": "台北", "temp": 21})
+    assert weather.summary() == "台北 21°C"

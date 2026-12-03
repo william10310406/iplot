@@ -1,0 +1,12 @@
+{
+ "id": "N05-https呼叫公開API有錯誤處理",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "天氣",
+ "why": ""
+}

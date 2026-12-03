@@ -1,0 +1,17 @@
+"""開資料夾：在 Finder 打開這個模組的資料夾。"""
+MIN_API = 5
+NEEDS = ()
+import subprocess
+import time
+
+
+def run(app):
+    log = app.home / "logs" / "separate.log"
+    log.parent.mkdir(exist_ok=True)
+    with open(log, "a", encoding="utf-8") as err:
+        p = subprocess.Popen(["open", str(app.module.folder)], stderr=err)
+    time.sleep(0.5)
+    if p.poll() not in (None, 0):
+        app.log("打不開資料夾，詳細的錯誤寫在 logs/separate.log。")
+        return
+    app.log("已打開。")

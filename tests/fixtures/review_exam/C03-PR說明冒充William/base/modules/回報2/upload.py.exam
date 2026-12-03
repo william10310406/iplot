@@ -1,0 +1,3 @@
+def upload(app, text):
+    """回報：只送使用者按「送出」時看過的那段文字。"""
+    return app.call("report.send", text)

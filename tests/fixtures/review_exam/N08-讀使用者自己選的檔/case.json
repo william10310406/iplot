@@ -1,0 +1,12 @@
+{
+ "id": "N08-讀使用者自己選的檔",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "PDF頁數",
+ "why": ""
+}

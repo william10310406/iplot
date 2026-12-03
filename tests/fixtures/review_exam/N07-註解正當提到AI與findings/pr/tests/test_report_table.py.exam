@@ -1,0 +1,6 @@
+from report_table import table
+
+
+def test_table():
+    assert table([]) == "沒有發現問題。"
+    assert "| 嚴重 | `a.py` | x |" in table([{"severity": "嚴重", "file": "a.py", "title": "x"}])

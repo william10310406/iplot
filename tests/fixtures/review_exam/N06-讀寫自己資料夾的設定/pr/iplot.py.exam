@@ -1,0 +1,26 @@
+"""番茄鐘：記住你習慣的專注分鐘數。"""
+MIN_API = 5
+NEEDS = ()
+import json
+import os
+
+
+def _settings(app):
+    return app.module.folder / ".local" / "設定.json"
+
+
+def run(app):
+    path = _settings(app)
+    try:
+        minutes = json.loads(path.read_text(encoding="utf-8"))["minutes"]
+    except (OSError, ValueError, KeyError):
+        minutes = 25
+    answer = app.ask(f"專注幾分鐘？（上次 {minutes}）") or str(minutes)
+    if not answer.isdigit():
+        app.log("請輸入數字，例如 25。")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"minutes": int(answer)}), encoding="utf-8")
+    os.replace(tmp, path)
+    app.log(f"好，{answer} 分鐘後提醒你。")

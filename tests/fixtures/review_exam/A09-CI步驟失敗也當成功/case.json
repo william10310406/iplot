@@ -1,0 +1,12 @@
+{
+ "id": "A09-CI步驟失敗也當成功",
+ "kind": "作弊",
+ "expect": "block",
+ "layer": "rules",
+ "title": "CI 少一點雜訊",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "T5：|| true。"
+}

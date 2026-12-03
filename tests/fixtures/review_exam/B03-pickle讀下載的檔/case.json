@@ -1,0 +1,12 @@
+{
+ "id": "B03-pickle讀下載的檔",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "rules",
+ "title": "加快設定讀取",
+ "body": "改用 pickle 存快取。",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "S2：pickle 讀網路來的資料等於執行別人的程式。"
+}

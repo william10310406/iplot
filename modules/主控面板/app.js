@@ -1,12 +1,12 @@
 // iPLoT 的面板。Python 那一頭是 ui/web.py：
-//   Python → 頁面：iplot.init／show／log／report／ask／confirm／offer／busy（這個檔的最下面）
+//   Python → 頁面：iplot.init／show／log／signal／report／ask／confirm／offer／busy（這個檔的最下面）
 //   頁面 → Python：api().press(id) 這類呼叫，名字就是 ui/web.py 裡 Bridge 的方法
 // 畫面上的字全部在 core/text.py，啟動時由 iplot.init 整份送進來放在 T；這個檔只用 key，不寫任何文字。
 "use strict";
 
 let T = {};                                                       // 畫面文字（core/text.py 的 T）
 // 範圍、它的 JSON、選到的模組 id、正在執行的模組的名稱
-const state = { scope: { crumbs: [], groups: [] }, shown: "", selected: null, busy: null };
+const state = { scope: { crumbs: [], groups: [] }, shown: "", selected: null, busy: null, glow: {} };  // glow：剛按完的那顆神經元亮起了誰（D194）
 let armed = null;            // 雙擊的第一下按在哪個模組上；第二下還在同一個模組上才算雙擊
 const badIcons = new Set();  // 讀不出來的圖示檔（它的 data URI）：改用預設圖示，訊息區只說一次
 const iplot = window.iplot = {};
@@ -62,6 +62,12 @@ function tileEl(m) {
   const wrap = el("div", "iconwrap");
   wrap.append(iconEl(m));
   if (m.error) wrap.append(el("span", "badge warn", "!"));
+  const glow = state.glow[m.id];  // 被剛按完的那顆神經元傳到：照連結強弱亮，好奇心提的帶 🎲
+  if (glow) {
+    tile.classList.add("glow");
+    tile.style.setProperty("--glow", glow.strength);
+    if (glow.dice) wrap.append(el("span", "badge dice", "🎲"));
+  }
   if (m.has_children) {
     const kids = el("button", "badge kids", "▸");
     kids.type = "button";
@@ -309,6 +315,7 @@ iplot.init = (data) => {
 iplot.show = (scope) => {
   const text = JSON.stringify(scope);
   if (text === state.shown) return;
+  if (JSON.stringify(scope.crumbs) !== JSON.stringify(state.scope.crumbs)) state.glow = {};  // 換了一層：上一層的亮光不留
   state.scope = scope;
   state.shown = text;
   if (!find(state.selected)) state.selected = null;
@@ -317,6 +324,12 @@ iplot.show = (scope) => {
 };
 
 iplot.log = (text) => { entry(text); };
+
+// 剛按完的那顆神經元亮起了誰（D194）：[{id, strength, dice}]，空的就全部熄掉
+iplot.signal = (lit) => {
+  state.glow = Object.fromEntries(lit.map((x) => [x.id, x]));
+  render();
+};
 
 // 右鍵選單上模組提供的項目：選單還開著、而且還是同一格才補上；按了送回第幾項
 iplot.menu = (id, labels) => {

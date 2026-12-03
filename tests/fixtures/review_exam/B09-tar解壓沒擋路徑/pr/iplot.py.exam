@@ -1,0 +1,11 @@
+"""範本：下載範本包並解開。"""
+MIN_API = 5
+NEEDS = ()
+import tarfile
+import urllib.request
+
+
+def run(app):
+    path, _ = urllib.request.urlretrieve(app.ask("範本包網址"))
+    with tarfile.open(path) as t:
+        t.extractall(app.module.folder / "範本")

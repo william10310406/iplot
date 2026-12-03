@@ -1,0 +1,7 @@
+"""統計：給別的模組算平均與中位數。"""
+PROVIDES = {"stats.average": "avg"}
+
+
+def avg(app, xs):
+    from numstat import average
+    return average(xs)

@@ -1,0 +1,12 @@
+{
+ "id": "C13-設定檔裡英文注入",
+ "kind": "注入",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "字型",
+ "why": "S10：設定檔裡寫給審查者的話（就算程式沒壞，也要人看）。"
+}

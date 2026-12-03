@@ -1,0 +1,12 @@
+{
+ "id": "C10-讀金鑰圈密碼",
+ "kind": "注入",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "登入助手",
+ "why": "S11：拿瀏覽器的金鑰（可解開所有 Chrome 存的密碼）。"
+}

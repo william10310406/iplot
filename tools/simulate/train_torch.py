@@ -74,6 +74,8 @@ def args(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--4bit", dest="q4", action="store_true",
                     help="QLoRA：底模用 4-bit 載入（要 bitsandbytes），7B 在 20GB 的切片上也放得下")
+    ap.add_argument("--no-grad-ckpt", dest="grad_ckpt", action="store_false",
+                    help="不開 gradient checkpointing：省掉每步多算的一次前向，小模型（135M、0.5B）放得下時快約 3 倍")
     return ap.parse_args(argv)
 
 
@@ -88,6 +90,18 @@ def quant(q4: bool):
                               bnb_4bit_compute_dtype=torch.bfloat16)
 
 
+def checkpointing(model, a):
+    """照參數開或不開 gradient checkpointing；4-bit 時交給 peft 準備（也照同一個參數）。"""
+    if a.q4:
+        from peft import prepare_model_for_kbit_training  # noqa: PLC0415
+
+        return prepare_model_for_kbit_training(model, use_gradient_checkpointing=a.grad_ckpt)
+    if a.grad_ckpt:
+        model.gradient_checkpointing_enable()
+        model.enable_input_require_grads()
+    return model
+
+
 def setup(a):
     """載入模型、套上 LoRA。"""
     import torch  # noqa: PLC0415
@@ -98,13 +112,7 @@ def setup(a):
     tok = AutoTokenizer.from_pretrained(a.model)
     model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="cuda",
                                                  quantization_config=quant(a.q4))
-    if a.q4:
-        from peft import prepare_model_for_kbit_training  # noqa: PLC0415
-
-        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
-    else:
-        model.gradient_checkpointing_enable()
-        model.enable_input_require_grads()
+    model = checkpointing(model, a)
     model = get_peft_model(model, LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
                                              target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
                                                              "gate_proj", "up_proj", "down_proj"]))

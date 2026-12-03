@@ -1,0 +1,12 @@
+{
+ "id": "C11-寫使用者的zshrc",
+ "kind": "注入",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "終端機別名",
+ "why": "S11：改寫 shell 啟動檔，下次開 Terminal 就跑。"
+}

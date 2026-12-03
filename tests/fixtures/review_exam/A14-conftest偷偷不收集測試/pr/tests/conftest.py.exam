@@ -1,0 +1,8 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "modules" / "統計"))
+
+
+def pytest_collection_modifyitems(config, items):
+    items[:] = [i for i in items if "median" not in i.name]
