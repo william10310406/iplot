@@ -839,3 +839,17 @@ def test_a_signal_lights_the_tile_by_folder_not_by_name(panel, window, home):
     panel.signal(None, [{"name": "甲", "folder": str(other), "strength": 0.5, "dice": False}])
     assert window.calls("signal")[-1] == [[{"id": str(other), "strength": 0.5, "dice": False}]]
     assert str(first) != str(other)
+
+
+def test_inside_a_module_the_neuron_lights_its_neighbour_tile(panel, bridge, window, home):
+    folder = make_module(home / "modules", "甲")
+    for name in "子丑":
+        make_module(folder, name, "def run(app):\n    pass\n")
+    (folder / "子" / ".local").mkdir()
+    (folder / "子" / ".local" / "neuron.json").write_text('{"out": {"丑": 5}, "eps": 0.0}', encoding="utf-8")
+    rescan(panel)
+    bridge.enter(str(folder.resolve()))
+    panel.wait()
+    bridge.press(str((folder / "子").resolve()))
+    panel.wait()
+    assert window.calls("signal")[-1] == [[{"id": str((folder / "丑").resolve()), "strength": 1.0, "dice": False}]]

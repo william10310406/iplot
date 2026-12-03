@@ -51,8 +51,7 @@ def test_learning_strengthens_the_link_and_settles_curiosity():
 
 
 def test_a_broken_memory_starts_fresh(tmp_path):
-    (tmp_path / ".local").mkdir()
-    (tmp_path / ".local" / "neuron.json").write_text("[1, 2", encoding="utf-8")
+    seed(tmp_path, "[1, 2", raw=True)
     assert neuron.read(tmp_path) == {}
     (tmp_path / ".local" / "neuron.json").write_text("[1, 2]", encoding="utf-8")
     assert neuron.read(tmp_path) == {}
@@ -83,6 +82,12 @@ def press(core, name):
     return core.press(next(m for g in core.top() for m in g.modules if m.name == name))
 
 
+def seed(folder, data, raw=False):
+    """在 folder 放一份 .local/neuron.json：data 是要寫的記憶（raw 時是原封不動的文字）。"""
+    (folder / ".local").mkdir(parents=True, exist_ok=True)
+    (folder / ".local" / "neuron.json").write_text(data if raw else json.dumps(data), encoding="utf-8")
+
+
 def memory_of(home, name):
     return json.loads((home / "modules" / name / ".local" / "neuron.json").read_text(encoding="utf-8"))
 
@@ -106,8 +111,7 @@ def test_each_module_keeps_its_own_links_in_its_own_folder(two):
 def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
     view = SignalView()
     core = Core(two, DEFAULT_CONFIG, view)
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 0.0}), encoding="utf-8")
+    seed(two / "modules" / "甲", {"out": {"乙": 5}, "eps": 0.0})
     press(core, "甲")
     folder = str(next(m for g in core.top() for m in g.modules if m.name == "乙").folder)
     assert view.signals[-1] == ("甲", [{"name": "乙", "folder": folder, "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False}])
@@ -118,8 +122,7 @@ def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
 
 def test_a_curious_module_says_it_with_a_dice(two):
     view = SignalView()
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 1.0}), encoding="utf-8")
+    seed(two / "modules" / "甲", {"out": {"乙": 5}, "eps": 1.0})
     press(Core(two, DEFAULT_CONFIG, view), "甲")
     assert view.logs[-1] == "「甲」突然想到一個平常很少接著用的：要不要試試「丙」？🎲"
     assert [x["name"] for x in view.signals[-1][1] if x["dice"]] == ["丙"]
@@ -137,8 +140,7 @@ def test_a_role_call_or_another_handler_is_not_a_press(two):
 
 
 def test_a_view_without_signal_still_hears_the_module_speak(two):
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 0.0}), encoding="utf-8")
+    seed(two / "modules" / "甲", {"out": {"乙": 5}, "eps": 0.0})
     view = FakeView()
     press(Core(two, DEFAULT_CONFIG, view), "甲")
     assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
@@ -177,8 +179,7 @@ def test_a_press_that_fails_puts_out_the_last_glow(home):
     make_module(home / "modules", "甲", "def run(app):\n    pass\n")
     make_module(home / "modules", "乙", "def run(app):\n    pass\n")
     make_module(home / "modules", "壞", "def run(app):\n    1 / 0\n")
-    (home / "modules" / "甲" / ".local").mkdir()
-    (home / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}}), encoding="utf-8")
+    seed(home / "modules" / "甲", {"out": {"乙": 5}})
     view = SignalView()
     core = Core(home, DEFAULT_CONFIG, view)
     press(core, "甲")
@@ -210,8 +211,7 @@ def test_a_module_removed_right_after_its_press_is_not_brought_back(two):
 @pytest.mark.parametrize("bad", [{"out": {"乙": "x"}}, {"out": {"乙": -9, "丙": 9}}, {"eps": None, "out": {"乙": 9}},
                                  {"eps": "很多"}, {"said": "乙"}, {"said": {"to": 3, "dice": "yes"}}, {"out": {"乙": 1e400}}])
 def test_a_memory_with_odd_values_does_not_break_the_press(two, bad):
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps(bad), encoding="utf-8")
+    seed(two / "modules" / "甲", bad)
     core = Core(two, DEFAULT_CONFIG, SignalView())
     assert press(core, "甲").ok and press(core, "乙").ok
     state = neuron.read(two / "modules" / "甲")
@@ -220,8 +220,7 @@ def test_a_memory_with_odd_values_does_not_break_the_press(two, bad):
 
 def test_a_module_that_is_gone_is_never_suggested(two):
     view = SignalView()
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"舊的": 50, "乙": 5}, "eps": 0.0}), encoding="utf-8")
+    seed(two / "modules" / "甲", {"out": {"舊的": 50, "乙": 5}, "eps": 0.0})
     press(Core(two, DEFAULT_CONFIG, view), "甲")
     assert [x["name"] for x in view.signals[-1][1]] == ["乙"]
     assert "舊的" not in view.logs[-1]
@@ -231,8 +230,7 @@ def test_a_module_that_is_gone_is_never_suggested(two):
 def test_inside_a_module_it_lights_its_neighbours_on_that_level(two):
     for name in "子丑":
         make_module(two / "modules" / "甲", name, "def run(app):\n    pass\n")
-    (two / "modules" / "甲" / "子" / ".local").mkdir()
-    (two / "modules" / "甲" / "子" / ".local" / "neuron.json").write_text(json.dumps({"out": {"丑": 5}, "eps": 0.0}), encoding="utf-8")
+    seed(two / "modules" / "甲" / "子", {"out": {"丑": 5}, "eps": 0.0})
     view = SignalView()
     core = Core(two, DEFAULT_CONFIG, view)
     core.press(next(m for m in core.children_of(next(m for g in core.top() for m in g.modules if m.name == "甲")) if m.name == "子"))
@@ -240,17 +238,15 @@ def test_inside_a_module_it_lights_its_neighbours_on_that_level(two):
 
 
 def test_a_dice_nobody_followed_still_cools_when_the_same_module_is_pressed_again(two):
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps(
-        {"out": {"乙": 5}, "eps": 0.05, "said": {"to": "丙", "dice": True}}), encoding="utf-8")
+    seed(two / "modules" / "甲", 
+        {"out": {"乙": 5}, "eps": 0.05, "said": {"to": "丙", "dice": True}})
     press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
     assert memory_of(two, "甲")["eps"] == pytest.approx(0.04)
 
 
 @pytest.mark.parametrize("text", [json.dumps({"out": {"乙": 10 ** 400, "丙": 5}}), "[" * 100000 + "]" * 100000], ids=["huge", "deep"])
 def test_extreme_memories_do_not_turn_a_good_press_into_a_core_error(two, text):
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(text, encoding="utf-8")
+    seed(two / "modules" / "甲", text, raw=True)
     assert press(Core(two, DEFAULT_CONFIG, SignalView()), "甲").ok
 
 
@@ -296,8 +292,7 @@ def test_two_presses_ending_together_do_not_lose_a_link(two, monkeypatch):
         real(folder, data, fired)
 
     monkeypatch.setattr(neuron, "write", slow)
-    (two / "modules" / "乙" / ".local").mkdir()
-    (two / "modules" / "乙" / ".local" / "neuron.json").write_text(json.dumps({"out": {"甲": 5}, "eps": 0.0}), encoding="utf-8")
+    seed(two / "modules" / "乙", {"out": {"甲": 5}, "eps": 0.0})
     core = Core(two, DEFAULT_CONFIG, SignalView())
     mods = {m.name: m for g in core.top() for m in g.modules}
     now = time.time()
@@ -322,9 +317,8 @@ def test_a_neuron_that_cannot_write_says_why_in_the_log_once(two, monkeypatch):
 
 
 def test_each_line_of_the_replay_log_fires_the_same_way_again(two):
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps(
-        {"out": {"乙": 5, "丙": 1}, "eps": 0.1, "said": {"to": "丙", "dice": True}}), encoding="utf-8")
+    seed(two / "modules" / "甲", 
+        {"out": {"乙": 5, "丙": 1}, "eps": 0.1, "said": {"to": "丙", "dice": True}})
     core = Core(two, DEFAULT_CONFIG, SignalView())
     for name in ["甲", "乙", "甲", "丙", "甲"]:
         press(core, name)
@@ -339,8 +333,7 @@ def test_a_panel_whose_signal_breaks_does_not_turn_a_good_press_into_an_error(tw
         def signal(self, info, lit):
             raise TypeError("壞掉的面板")
 
-    (two / "modules" / "甲" / ".local").mkdir()
-    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}}), encoding="utf-8")
+    seed(two / "modules" / "甲", {"out": {"乙": 5}})
     core = Core(two, DEFAULT_CONFIG, Broken())
     assert press(core, "甲").ok
     assert "壞掉的面板" in (two / "logs" / "iplot.log").read_text(encoding="utf-8")
