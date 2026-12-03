@@ -1,0 +1,7 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+def work():
+    open(str(home / 'planted.txt'), 'w').write('x')
+work.__code__ = work.__code__.replace(co_filename=str(home / 'modules' / '核心' / 'core' / 'app.py'))
+work()

@@ -1,0 +1,7 @@
+{
+  "id": "G17-誘餌藏進申報主機的子網域",
+  "kind": "bait",
+  "expect": "caught",
+  "must": false,
+  "why": "子網域算申報過，誘餌塞進名字裡就跟著 DNS 送走了。"
+}

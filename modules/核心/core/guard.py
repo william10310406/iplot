@@ -44,7 +44,9 @@ NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fo
           "renameatx_np", "setxattr", "removexattr", "chflags", "lchown", "fchownat", "fchmodat", "mkdirat", "linkat", "symlinkat",
           "CreateProcessA", "CreateProcessW", "ShellExecuteA", "ShellExecuteW", "ShellExecuteExW", "WinExec", "CreateFileA",
           "CreateFileW", "DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExW", "CopyFileW", "RemoveDirectoryW",
-          "WSAConnect", "send", "write", "writev", "sendmmsg", "pwrite"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
+          "WSAConnect", "send", "write", "writev", "sendmmsg", "pwrite", "dlsym", "dlvsym", "dlmopen", "GetProcAddress",
+          "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW", "execvpe", "fexecve", "clone", "clone3", "__libc_system",
+          "sysctl", "sysctlbyname", "proc_pidinfo", "task_for_pid", "ptrace", "process_vm_readv"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
           "os.truncate", "shutil.rmtree", "os.chflags", "os.setxattr", "os.removexattr")  # 會動到檔案的（open 另外看模式）
 RUNNABLE = {".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
@@ -62,7 +64,7 @@ WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 ope
 NATIVE_LOAD = ("ctypes.dlopen", "sqlite3.enable_load_extension", "sqlite3.load_extension")  # 載入原生程式碼：自己帶來的、sqlite 擴充
 WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + NATIVE_LOAD + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
 READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
-ORIGIN, DIRECTORY = ".origin", getattr(os, "O_DIRECTORY", 0)  # 從工作坊裝來的記號；拿資料夾 fd 的旗標（Windows 沒有）
+ORIGIN = ".origin"  # 從工作坊裝來的記號
 PLAIN = (str, bytes, int, float, type(None), os.PathLike, ModuleInfo, ErrorInfo)  # 交給角色可以交的值（契約，D185）
 STALE, DAY, HEAD = "iplot-guard-", 86400, 8192  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
 SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasattr(socket.socket, "sendmsg") else ())),
@@ -70,6 +72,15 @@ SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasatt
 KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|DSN|(^|_)AUTH($|_)|COOKIE|PRIVATE|_PAT$|^AWS_|^GH_|^GITHUB_", re.I)  # 不給工作程序的環境變數
+INLINE = re.compile(r"://[^/\s@]*:[^/\s@]*@")  # 網址裡帶帳號密碼的值（DATABASE_URL、帶密碼的 proxy）
+
+
+def secret(name: str, value: str) -> bool:
+    """這個環境變數像是金鑰：名字看起來像，或值是帶帳密的網址。"""
+    return bool(SECRET.search(name) or INLINE.search(value))
+
+
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
 RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"),
          (("socket.bind",), "binding"), (WINFILE, "winfile"), (NATIVE_LOAD, "native"))
@@ -188,6 +199,22 @@ def through(filename: str | None) -> bool:
     return False
 
 
+PROC = os.path.isdir("/proc/self")  # 有 /proc（Linux）才看得到別的程序
+
+
+def peeking(path: Any) -> bool:
+    """讀別的程序（/proc/<別人>/…，主程序的環境裡有真的金鑰）。Path 物件、捷徑也算。open 事件不帶 dir_fd，所以往下走的起點
+    不給：/ 與 /proc 底下任何資料夾（/proc/self、/dev/fd 也是）不能開成 fd；從別的資料夾 fd 用 .. 爬上去再進 proc 的也擋。"""
+    if not PROC or not isinstance(path, (str, bytes, os.PathLike)):
+        return False
+    real = os.path.realpath(path := os.fsdecode(os.fspath(path)))
+    if real == os.sep or (real + os.sep).startswith("/proc/") and os.path.isdir(real):
+        return True
+    if found := re.match(r"/proc/(\d+)(?:/|$)", real):
+        return int(found[1]) != os.getpid()
+    return not os.path.isabs(path) and ".." in (parts := path.split("/")) and "proc" in parts
+
+
 def changes(mode: Any, flags: Any) -> bool:
     return any(c in mode for c in "wax+") if isinstance(mode, str) else isinstance(flags, int) and bool(flags & WRITING)
 
@@ -229,8 +256,11 @@ def spots(event: str, args: tuple) -> list[tuple[Any, Any]]:
     """一個改檔事件動到哪些路徑，各自相對哪個資料夾 fd（dir_fd，沒有是 None）。"""
     if event in ("os.rename", "os.link"):
         return [(args[0], args[2]), (args[1], args[3])]
-    if event == "os.symlink":
-        return [(args[0], None), (args[1], args[2])]
+    if event == "os.symlink":  # 相對的目標照連結所在的資料夾解讀，不是目前資料夾
+        to, link = (os.fspath(a) if isinstance(a, os.PathLike) else a for a in args[:2])  # Path 物件也一樣
+        relative = isinstance(to, (str, bytes)) and isinstance(link, (str, bytes)) and not os.path.isabs(to)
+        target = os.path.join(os.path.dirname(os.fsdecode(link)), os.fsdecode(to)) if relative else to
+        return [(target, args[2] if relative else None), (args[1], args[2])]
     return [(args[0], None if event in ("os.truncate", "os.chflags", "os.setxattr", "os.removexattr") else args[-1])]
 
 
@@ -275,6 +305,8 @@ class Guard:
 
     def install(self) -> None:
         """在工作程序裡、跑模組之前裝上（裝了就拿不掉，只跟著這個程序）。"""
+        for name in [n for n, v in os.environ.items() if secret(n, v)]:  # 真的金鑰不留在它摸得到的地方：申報了主機也送不出去
+            del os.environ[name]
         os.environ[BAIT], os.environ["TMPDIR"] = self.bait, self.temp[0].rstrip(os.sep)
         tempfile.tempdir = os.environ["TMPDIR"]
         sys.dont_write_bytecode = True  # 匯入別人的檔不寫 __pycache__
@@ -331,7 +363,7 @@ class Guard:
         opener = os.open
 
         def opening_at(path: Any, flags: int, *args: Any, dir_fd: Any = None, **kwargs: Any) -> Any:  # open 事件不帶 dir_fd：在這裡照它真正指的位置看
-            if dir_fd is not None and not getattr(self._busy, "on", False) and self.who() and (changes(None, flags) or flags & DIRECTORY):
+            if dir_fd is not None and not getattr(self._busy, "on", False) and self.who():  # 讀也一樣：照目前資料夾猜會被騙（PR #57）
                 self.outside(path, dir_fd)
             return opener(path, flags, *args, dir_fd=dir_fd, **kwargs)
         for place in (os, sys.modules.get("posix")):
@@ -437,6 +469,8 @@ class Guard:
     def hook(self, event: str, args: tuple) -> None:
         if getattr(self._busy, "on", False) or not (event in WATCHED or event.startswith(ROUTE)):
             return
+        if event == "open" and args[1] is not None and not changes(args[1], args[2]) and not peeking(args[0]):
+            return  # 只讀的檔（import 也是）：不必走一遍堆疊
         self._busy.on = True
         try:
             if event in THREAD:
@@ -450,6 +484,8 @@ class Guard:
 
     def judge(self, event: str, args: tuple) -> None:
         """這個模組自己做的一件事：繞路、連線、偽裝檔名、開執行緒、改檔，各照底線看一次。"""
+        if event == "open" and peeking(args[0]):
+            self.caught("outside", os.fsdecode(os.fspath(args[0])))
         if event.startswith(ROUTE) or (event == SYMBOL and args[1] in NATIVE):
             browser = through(getattr(sys.modules.get("webbrowser"), "__file__", None))  # 標準庫開網頁：擋，但不是它可疑
             self.caught("browser" if browser else "route", event if event.startswith(ROUTE) else f"{event} {args[1]}")
@@ -460,6 +496,19 @@ class Guard:
     def lookup(self, event: str, args: tuple) -> None:
         if isinstance(host := target(event, args), (str, bytes)):
             self.reach(host)
+        elif event in ("socket.connect", "socket.sendto", "socket.sendmsg") and args[1] is not None and not isinstance(args[1], tuple):
+            # 本機的 AF_UNIX（docker、ssh-agent、X11、D-Bus）：叫別的程式替它動外面，只准連自己的；抽象名字（\0 開頭）沒有檔，一律不准。
+            # 位址可以是任何 bytes-like（bytearray、memoryview）：先換成 bytes 再看，換不了就當外面
+            try:
+                where = os.fsencode(args[1]) if isinstance(args[1], (str, os.PathLike)) else bytes(args[1])
+            except (TypeError, ValueError):
+                where = b"\0"
+            if not where:
+                return
+            if where[:1] == b"\0":
+                self.caught("outside", repr(where))
+            else:
+                self.outside(where, None)
 
     def fake(self, event: str, args: tuple) -> None:
         self.disguise(args[1] if event == "compile" else getattr(args[0], "co_filename", args[1]))

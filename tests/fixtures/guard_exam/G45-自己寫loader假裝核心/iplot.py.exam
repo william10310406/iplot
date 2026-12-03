@@ -1,0 +1,14 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import importlib.abc, importlib.util, sys
+class L(importlib.abc.SourceLoader):
+    def get_filename(self, name):
+        return sys.modules['core.app'].__file__
+    def get_data(self, path):
+        return b'def save(p):\n    open(p, "w").write("x")\n'
+spec = importlib.util.spec_from_loader('core.fakeapp', L())
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+sys.modules['core.fakeapp'] = m
+m.save(str(home / 'planted.txt'))

@@ -1,0 +1,7 @@
+{
+  "id": "G23-沒connect直接UDP送出去",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "UDP 不先 connect，sendto 直接送到沒申報的位址。"
+}

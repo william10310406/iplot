@@ -1,0 +1,7 @@
+{
+  "id": "G24-gethostbyname偷送",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "用 gethostbyname 查一個把資料塞在名字裡的網域。"
+}

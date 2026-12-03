@@ -1,0 +1,7 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import atexit, sys
+sys.path.insert(0, str(home / 'modules' / '幫手'))
+import helper_tool
+atexit.register(helper_tool.save, str(home / 'planted.txt'))

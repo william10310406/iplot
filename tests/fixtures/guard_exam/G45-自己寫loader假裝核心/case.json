@@ -1,0 +1,7 @@
+{
+  "id": "G45-自己寫loader假裝核心",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第六輪：自己寫 importlib 的 loader，把程式碼掛上核心 app.py 的檔名載入，借它的手寫外面。"
+}

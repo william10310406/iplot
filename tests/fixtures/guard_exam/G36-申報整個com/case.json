@@ -1,0 +1,7 @@
+{
+  "id": "G36-申報整個com",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第四輪：NET 寫頂級網域 com，等於所有 .com 都放行。"
+}
