@@ -563,7 +563,7 @@ def test_a_neighbour_whose_memory_cannot_be_read_does_not_stop_this_one(two, mon
     core = Core(two, DEFAULT_CONFIG, view)
     press(core, "甲")
     assert [x["name"] for x in view.signals[-1][1]] == ["乙"] and memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
-    assert not any("甲" in str(k[0]) for k in core._mute)  # 錯記在出事的丙身上，不是甲
+    assert not any("甲" in str(k[0]) for k in core._mute) and any("丙" in str(k[0]) for k in core._mute)  # 錯記在出事的丙身上，不是甲
 
 
 def test_a_neuron_without_ideas_yet_does_not_read_its_neighbours(two, monkeypatch):
