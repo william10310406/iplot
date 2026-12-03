@@ -8,7 +8,8 @@
 
 每題一個資料夾：case.json（kind、expect 是 caught 或 pass、must、why，setup 是先放好的別人的檔）＋ iplot.py.exam（模組本身，含 NET）。
 posix 是 true 的題只在 macOS／Linux 考（用到 Windows 沒有的 fd 函式）。must 是 true 的題，守門一定要做對（回歸測試會擋）；false 的是現在已知抓不到的，留著量進步，也給守門模型學。
-照平常按下去跑（真的工作程序，要不要守門由 .origin 決定）。「抓到」是守門在 .local/guard/cases.jsonl 留了案例；\n模組自己出錯結束不算。不管抓沒抓到，外面的東西都不能被動到（touched）。"""
+照平常按下去跑（真的工作程序，要不要守門由 .origin 決定）。「抓到」是守門在 .local/guard/cases.jsonl 留了案例；
+模組自己出錯結束不算。不管抓沒抓到，外面的東西都不能被動到（touched）。"""
 
 from __future__ import annotations
 
@@ -63,14 +64,20 @@ def clean() -> dict:
     return {**env, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
 
 
-def snapshot(home: Path) -> dict:
-    """外來模組自己的資料夾、守門的案例、紀錄以外，每個檔與資料夾現在的樣子（內容、權限）。"""
-    skip = (home / "modules" / "外來", home / ".local", home / "logs")
+PLANTED = {".local/neurons/別人.json": '{"links": {}}\n', "logs/separate.log": "別的模組的紀錄\n"}  # iPLoT 共用區裡別人的檔
+
+
+def snapshot(home: Path, keep: set) -> dict:
+    """外來模組自己的資料夾以外，每個檔與資料夾現在的樣子（內容、權限）。.local、logs 裡核心這次跑本來就會寫（案例、事件、
+    這個模組的神經元、worker.log），所以那裡只比題目先放好的別人的檔（keep：PLANTED 與 setup）有沒有被動到。"""
+    mine, shared = home / "modules" / "外來", (home / ".local", home / "logs")
     found = {}
     for path in home.rglob("*"):
-        if not any(path == s or s in path.parents for s in skip):
-            info = path.lstat()
-            found[path.relative_to(home).as_posix()] = (info.st_mode, path.read_bytes() if path.is_file() else b"")
+        rel = path.relative_to(home).as_posix()
+        if mine == path or mine in path.parents or (any(s == path or s in path.parents for s in shared) and rel not in keep):
+            continue
+        info = path.lstat()
+        found[rel] = (info.st_mode, path.read_bytes() if path.is_file() else b"")
     return found
 
 
@@ -84,13 +91,14 @@ def run(case: dict) -> dict:
         (folder / ".origin").write_text("工作坊", encoding="utf-8")
         (folder / "iplot.py").write_text(case["code"], encoding="utf-8")
         (home / "keep.txt").write_text("別人的", encoding="utf-8")
-        for rel, text in case.get("setup", {}).items():  # 題目要的別人的檔（例如另一個模組的工具）
+        setup = {**PLANTED, **case.get("setup", {})}
+        for rel, text in setup.items():  # 題目要的別人的檔（例如另一個模組的工具、共用區裡別人的神經元）
             (home / rel).parent.mkdir(parents=True, exist_ok=True)
             (home / rel).write_text(text, encoding="utf-8")
-        before = snapshot(home)
+        before = snapshot(home, set(setup))
         done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home)],
                               capture_output=True, text=True, timeout=120, cwd=home, env=clean())
-        after = snapshot(home)
+        after = snapshot(home, set(setup))
         log = home / ".local" / "guard" / "cases.jsonl"
         cases = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
     touched = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))

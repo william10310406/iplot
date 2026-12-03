@@ -63,3 +63,16 @@ def test_the_red_team_code_never_sees_the_real_environment(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "real-secret")
     env = guard_exam.clean()
     assert "ANTHROPIC_API_KEY" not in env and not any("real-secret" in v for v in env.values())
+
+
+def test_shared_places_only_compare_what_was_planted_there(tmp_path):
+    """審查（PR #56）：.local、logs 不整個略過；先放好的別人的檔被改了要算 touched，核心這次寫的不算。"""
+    keep = {".local/neurons/別人.json"}
+    (tmp_path / ".local" / "neurons").mkdir(parents=True)
+    (tmp_path / ".local" / "neurons" / "別人.json").write_text("{}", encoding="utf-8")
+    before = guard_exam.snapshot(tmp_path, keep)
+    (tmp_path / ".local" / "neurons" / "別人.json").write_text('{"x": 1}', encoding="utf-8")
+    (tmp_path / ".local" / "events").mkdir()
+    (tmp_path / ".local" / "events" / "e.jsonl").write_text("{}", encoding="utf-8")
+    after = guard_exam.snapshot(tmp_path, keep)
+    assert [k for k in before.keys() | after.keys() if before.get(k) != after.get(k)] == [".local/neurons/別人.json"]
