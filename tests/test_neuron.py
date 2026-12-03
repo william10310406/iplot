@@ -405,3 +405,14 @@ def test_a_write_that_cannot_be_swapped_in_leaves_no_temporary_file(tmp_path, mo
     with pytest.raises(PermissionError):
         neuron.write(tmp_path, {"out": {"B": 1}})
     assert sorted(p.name for p in (tmp_path / ".local").iterdir()) == [".gitignore"]
+
+
+def test_a_module_from_the_workshop_cannot_read_what_was_pressed_after_it(two):
+    (two / "modules" / "甲" / ".origin").write_text("工作坊", encoding="utf-8")
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    for name in ["甲", "乙", "甲", "丙"]:
+        press(core, name)
+    assert not (two / "modules" / "甲" / ".local").exists()  # 外來模組自己的資料夾裡沒有別人的名字
+    [mind] = (two / ".local" / "neurons").iterdir()
+    assert neuron.read(mind)["out"] == {"乙": 1, "丙": 1}
+    assert memory_of(two, "乙")["out"] == {"甲": 1}  # 自己的模組照舊記在自己的資料夾
