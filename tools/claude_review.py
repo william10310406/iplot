@@ -324,8 +324,10 @@ def today() -> str:
 
 
 def read_state(body: str) -> dict:
-    """留言最後藏的那份狀態；讀不懂就當沒有。"""
-    m = re.search(re.escape(STATE) + r"(\{.*?\}) -->", body or "", re.S)
+    """留言最後藏的那份狀態；讀不懂就當沒有。只認最後一個標記：前面的規則層表格、Claude 的 findings 會引用 PR 的字，
+    PR 可以在裡面寫一個假的標記。"""
+    body = body or ""
+    m = re.match(re.escape(STATE) + r"(\{.*?\}) -->", body[body.rfind(STATE):], re.S) if STATE in body else None
     try:
         state = json.loads(m.group(1)) if m else {}
     except ValueError:
@@ -470,13 +472,13 @@ def claude_layer(event: dict, repo: str, state: dict, content: str, rule_layer: 
     old = reusable(state, digest(content, rule_layer, claim))
     if old is not None:
         return dict(old), "這一版的內容已經審過，沿用上次的結果，這次沒有叫 Claude。", False, False
+    _wait_for_more_pushes(event.get("action", ""))  # 先等再查上限：等的這段時間別的 PR 花的錢也算進來
     used, limit = spent_today(repo), daily_limit()
     if used >= limit:
         return None, (f"**今天（台灣時間）這個 repo 的 Claude 審查已經花了 {used:.2f} 美元，到了每日上限 {limit:.2f} 美元，"
                       "這次 Claude 層沒有跑。** 規則層與測試守門照常。這個 PR 先不合併：台灣時間明天 0 點以後重跑這個 job"
                       "（Actions 的 Re-run，或推新的 commit）就會補審；急的話由 William 貼「審查-已確認」放行。"
                       "上限在 repo 設定的 Variables 改 `IPLOT_REVIEW_DAILY_USD`。"), True, False
-    _wait_for_more_pushes(event.get("action", ""))
     try:
         return ask_claude(f"PR #{pr['number']} 的 diff", content, rule_layer, claim), "", False, True
     except Exception as e:  # noqa: BLE001  額度用完、網路、SDK 的錯：不靜默放行，留言講清楚、這次先擋

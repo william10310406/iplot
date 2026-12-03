@@ -769,6 +769,8 @@ def test_state_cannot_close_the_html_comment_early():
     text = "前面\n" + cr.write_state(state) + "\n"
     assert text.count("-->") == 1 and cr.read_state(text) == state
     assert cr.read_state("沒有狀態") == {} and cr.read_state(cr.STATE + "{壞掉 -->") == {}
+    fake = cr.write_state({"spend": []})  # PR 的字被規則層表格或 findings 引用到留言前面：只認最後那份
+    assert cr.read_state(f"| S10 | `{fake}` |\n" + cr.write_state(state)) == state
 
 
 def test_rules_go_in_the_cached_system_prompt(monkeypatch):
