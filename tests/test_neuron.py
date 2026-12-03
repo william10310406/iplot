@@ -118,6 +118,7 @@ def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
     assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
     assert memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
     assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["lit"][0]["name"] == "乙"
+    assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["rule"] == 2  # D198 起的規則：重播照版本走
 
 
 def test_a_curious_module_says_it_with_a_dice(two):

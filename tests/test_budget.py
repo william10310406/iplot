@@ -265,19 +265,35 @@ def test_kernel_has_no_role_names_except_registered():
     assert stale == set(), f"這些角色名核心已經不用了，從 tools/exceptions.json 的 roles 拿掉：{sorted(stale)}"
 
 
+def _neuron_users(src: str, name: str) -> set:
+    """一個核心檔裡用到 neuron 規則的函式：先找出 import 進來指到 neuron 的名字（含 as 別名、from .neuron import x），再看哪些函式用到它們。"""
+    tree = ast.parse(src)
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "neuron":
+            names |= {a.asname or a.name for a in node.names}
+        elif isinstance(node, (ast.ImportFrom, ast.Import)):
+            names |= {a.asname or a.name.split(".")[0] for a in node.names if a.name.split(".")[-1] == "neuron"}
+    found = set()
+    scopes = [(c.name + ".", c.body) for c in tree.body if isinstance(c, ast.ClassDef)] + [("", tree.body)]
+    for prefix, body in scopes:
+        for fn in (n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            used = {x.id for x in ast.walk(fn) if isinstance(x, ast.Name)} | {x.attr for x in ast.walk(fn) if isinstance(x, ast.Attribute)}
+            if used & names:
+                found.add(f"{name} {prefix}{fn.name}")
+    return found
+
+
+def test_neuron_scope_check_sees_aliases():
+    src = "from . import neuron as nr\nfrom .neuron import pull\nclass C:\n    def a(self):\n        nr.fire()\n    def b(self):\n        pull()\n    def c(self):\n        pass\n"
+    assert _neuron_users(src, "x.py") == {"x.py C.a", "x.py C.b"}
+
+
 def test_neuron_rules_only_reach_the_kernel_through_the_registered_functions():
-    """D194／D198 的範圍寫死（審查 PR #54）：核心裡用到 neuron 規則的函式，只准是 exceptions.json D194 `where` 列的那幾個。"""
-    allowed = {"core.py Core.fire", "core.py Core._pull"}
+    """D194／D198 的範圍寫死（審查 PR #54）：核心裡用到 neuron 規則的函式，只准是 exceptions.json D194 那一筆 `functions` 列的。"""
+    entry = next(e for e in json.loads((ROOT / "tools" / "exceptions.json").read_text(encoding="utf-8")) if e["id"] == "D194")
     found = set()
     for path in sorted((ROOT / "modules" / "核心" / "core").glob("*.py")):
-        if path.name == "neuron.py":
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        scopes = [(c.name + ".", c.body) for c in tree.body if isinstance(c, ast.ClassDef)] + [("", tree.body)]
-        for prefix, body in scopes:
-            for fn in (n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-                if any(isinstance(x, ast.Name) and x.id == "neuron" for x in ast.walk(fn)):
-                    found.add(f"{path.name} {prefix}{fn.name}")
-    assert found <= allowed, f"這些函式用到 neuron 但沒登記在 D194 的 where：{sorted(found - allowed)}"
-    where = " ".join(next(e for e in json.loads((ROOT / "tools" / "exceptions.json").read_text(encoding="utf-8")) if e["id"] == "D194")["where"])
-    assert all(name.split(" ")[1] in where for name in allowed)
+        if path.name != "neuron.py":
+            found |= _neuron_users(path.read_text(encoding="utf-8"), path.name)
+    assert found <= set(entry["functions"]), f"這些函式用到 neuron 但沒登記在 D194 的 functions：{sorted(found - set(entry['functions']))}"
