@@ -599,7 +599,7 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None, seed: in
             a = view.decide(screen)
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
-            if var and do in ("press", "enter"):
+            if var and do == "press":  # 只有按下會手滑；enter 滑到沒有子模組的會變成模擬器自己的假錯誤
                 target = var.slip(mods, target, rec)
             if shown is not None:
                 hint.after(shown, target.name if do == "press" and target else None)

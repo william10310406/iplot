@@ -171,10 +171,10 @@ def test_spend_is_saved_even_if_the_day_crashes(tmp_path, monkeypatch):
     meter = {"usd": 0.0}
     monkeypatch.setattr(daily, "client_with_meter", lambda: (None, meter))
     args = type("A", (), {"root": tmp_path, "date": "2026-12-03", "budget": 5.0, "month_cap": 175.0, "hours": 1,
-                          "dry_run": False})
+                          "dry_run": False, "sonnet_share": 0.0, "wave": 20})
     calls = []
 
-    def wave(self):
+    def wave(self, model):
         calls.append(1)
         meter["usd"] += 0.3
         if len(calls) == 2:
@@ -273,3 +273,25 @@ def test_module_stats_count_writes_first_press_and_reuse(tmp_path):
 def test_own_module_steps_share_one_token():
     assert audit.token({"action": {"do": "press", "module": "阿明的工具"}, "origin": "own"}) == "press:(own)"
     assert audit.token({"action": {"do": "press", "module": "行事曆"}}) == "press:行事曆"
+
+
+def test_done_run_without_trace_is_not_counted_as_training(tmp_path):
+    """逾時整組殺掉時 parts 還沒併：log 裡標 done 的段落沒有軌跡，summary 不准進 train。"""
+    trace = [{"persona": "p1", "sim_run": "ok", "task": 0, "action": {"do": "press", "module": "行事曆"}}]
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in trace), encoding="utf-8")
+    day = _day_for_sort(tmp_path)
+    day.sort(tmp_path, [{"persona": "p1", "run_id": "ok", "status": "done"},
+                        {"persona": "p6", "run_id": "lost", "status": "done"}])
+    kept = json.loads((day.out["train"] / "summary.json").read_text(encoding="utf-8"))
+    assert [x["persona"] for x in kept] == ["p1"]
+    assert "p6" in (day.out["dropped"] / "summary.json").read_text(encoding="utf-8")
+
+
+def test_sonnet_wave_cost_is_guessed_before_it_runs():
+    day = _day({})
+    day.a.wave = 30
+    assert day.guess({}, daily.WRITER) == 0.05
+    assert day.guess({daily.WRITER: 0.2}, daily.WRITER) == 0.2
+    sonnet = day.guess({daily.WRITER: 0.2}, daily.AUDITOR)  # 還沒跑過 Sonnet：照價格比（20 倍）與人數比（6／30）推
+    assert sonnet == pytest.approx(0.2 * 20 * 6 / 30)
+    assert day.guess({daily.WRITER: 0.2, daily.AUDITOR: 1.5}, daily.AUDITOR) == 1.5

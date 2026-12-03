@@ -227,15 +227,16 @@ class Day:
             shutil.rmtree(self.work, ignore_errors=True)
 
     def loop(self, room: float) -> None:
-        per_wave = 0.0
+        per_wave: dict[str, float] = {}
         while time.time() - self.t0 < self.a.hours * 3600:
-            if self.spent() + max(per_wave, 0.05) * 1.2 > room:
+            model = AUDITOR if self.rng.random() < self.a.sonnet_share else WRITER  # 先決定模型，才估得準這一輪要多少
+            if self.spent() + self.guess(per_wave, model) * 1.2 > room:
                 self.stop = "今天的預算用完"
                 return
             before = self.spent()
-            if not self.wave():
+            if not self.wave(model):
                 return
-            per_wave = max(per_wave, self.spent() - before)
+            per_wave[model] = max(per_wave.get(model, 0.0), self.spent() - before)
         self.stop = "時間到"
 
     def new_people(self, n: int) -> list[dict]:
@@ -258,10 +259,18 @@ class Day:
             fresh.append(p)
         return fresh
 
-    def wave(self) -> bool:
+    def guess(self, per_wave: dict[str, float], model: str) -> float:
+        """這一輪大概要花多少：這個模型跑過就用它最貴的一輪；還沒跑過就從 Haiku 的一輪照價格比和人數比推。"""
+        if model in per_wave:
+            return per_wave[model]
+        haiku = per_wave.get(WRITER, 0.05)
+        if model == WRITER:
+            return haiku
+        return haiku * PRICE[model][1] / PRICE[WRITER][1] * 6 / self.a.wave  # Sonnet 一輪只生、只跑 6 人
+
+    def wave(self, model: str) -> bool:
         a, rng = self.a, self.rng
         self.waves += 1
-        model = AUDITOR if rng.random() < a.sonnet_share else WRITER
         fresh = self.new_people(6 if model == AUDITOR else a.wave)  # Sonnet 貴 20 倍，一輪只生、只跑幾個人
         if not fresh:
             self.stop = "生不出新人物"
@@ -297,6 +306,8 @@ class Day:
             不進訓練（考卷的人照樣放 held）。"""
             if run in fate:
                 return fate[run]
+            if run not in sess:  # summary 有、軌跡沒有（逾時整組殺掉時 parts 還沒併）：沒有資料可收
+                return "dropped"
             return self.default(persona) if run in done or persona in self.holdout else "dropped"
 
         fate: dict[str, str] = {}
