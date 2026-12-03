@@ -1,0 +1,45 @@
+"""tools/simulate/tiny.py：次數表當最小的神經元，個人的表以共同表為起點。"""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
+spec = importlib.util.spec_from_file_location("tiny", Path(__file__).parents[1] / "tools/simulate/tiny.py")
+tiny = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tiny)
+
+PANEL = {"kind": "panel", "modules": [{"name": "車車"}, {"name": "行事曆"}]}
+
+
+def _row(persona, act, prev=("start", None)):
+    return {"persona": persona, "kind": "panel", "prev": prev, "act": act, "view": PANEL}
+
+
+def test_shared_table_picks_the_most_common_next_step():
+    rows = [_row("a", ("press", "行事曆"))] * 3 + [_row("b", ("press", "車車"))]
+    t = tiny.Tables(rows, beta=5)
+    assert t.guess(_row("c", None), personal=False) == {"do": "press", "module": "行事曆"}
+
+
+def test_personal_table_overrides_the_shared_one_once_it_has_enough_evidence():
+    rows = [_row("a", ("press", "行事曆"))] * 1 + [_row("b", ("press", "車車"))] * 10
+    t = tiny.Tables(rows, beta=5)
+    assert t.guess(_row("a", None), personal=False)["module"] == "車車"
+    assert t.guess(_row("a", None), personal=True)["module"] == "車車"  # 1 次還不夠蓋過 beta=5 的共同表
+    t = tiny.Tables(rows + [_row("a", ("press", "行事曆"))] * 20, beta=5)
+    assert t.guess(_row("a", None), personal=True)["module"] == "行事曆"
+
+
+def test_only_guesses_what_is_on_screen():
+    rows = [_row("a", ("press", "不在畫面上"))] * 5 + [_row("a", ("press", "車車"))]
+    t = tiny.Tables(rows, beta=5)
+    assert t.guess(_row("a", None), personal=True) == {"do": "press", "module": "車車"}
+
+
+def test_sequences_link_each_step_to_the_previous_action():
+    view = {"kind": "panel", "modules": [{"name": "車車"}]}
+    steps = [{"id": "1", "run": "r", "persona": "p", "t": "1", "view": view, "action": {"do": "press", "module": "車車"}},
+             {"id": "2", "run": "r", "persona": "p", "t": "2", "view": view, "action": {"do": "quit"}}]
+    s = tiny.sequences(steps)
+    assert s["1"]["prev"] == ("start", None) and s["2"]["prev"] == ("press", "車車")

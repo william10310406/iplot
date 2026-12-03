@@ -1,0 +1,112 @@
+"""最小的「神經元」：不用語言模型，只靠次數表猜下一步，看能做到幾分。
+
+    python3 tools/simulate/tiny.py <訓練資料夾> <sim 資料夾>... [--beta 5]
+
+每一步記成（畫面種類, 上一步動作）→ 這一步動作，動作 = (do, 目標)。三層由細到粗退回：
+1. 這個人自己的表（同一個人物在訓練 run 裡的次數）——像每個神經元自己長出來的習慣
+2. 大家共用的表（所有人物）——共同模型當起點
+3. 只看畫面種類
+個人的表用 beta 當「先相信共同表幾步」：p = (個人次數 + beta × 共同機率) / (個人總數 + beta)。
+猜的時候只考慮畫面上真的按得到的東西（面板上的模組、頁面上的功能），不在畫面上的不猜。
+評分用同一份 test.jsonl 和 eval.py 的 score，分數可以直接跟語言模型比。表的大小也印出來。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from eval import answers, baseline, score, target
+from to_train import load_steps, usable
+
+
+def key(a: dict) -> tuple:
+    return (a.get("do"), target(a))
+
+
+def on_screen(view: dict) -> set | None:
+    """畫面上按得到的目標；None 表示不限制。"""
+    if view.get("kind") == "panel":
+        return {m.get("name") for m in view.get("modules") or []}
+    if view.get("kind") == "page":
+        return {str(x).split("(")[0] for x in view.get("methods") or []}
+    return None
+
+
+def sequences(steps: list[dict]) -> dict[str, dict]:
+    """每一步的（人物, 畫面種類, 上一步動作, 這一步動作, 畫面）。"""
+    by_run: dict[str, list[dict]] = defaultdict(list)
+    for r in steps:
+        by_run[f"{r.get('persona')}/{r.get('run')}"].append(r)
+    out = {}
+    for rs in by_run.values():
+        rs.sort(key=lambda r: r["t"])
+        prev = ("start", None)
+        for r in rs:
+            if usable(r):
+                continue
+            view = r["view"] if isinstance(r["view"], dict) else {}
+            out[r["id"]] = {"persona": r.get("persona"), "kind": view.get("kind"), "prev": prev,
+                            "act": key(r["action"]), "view": view}
+            prev = key(r["action"])
+    return out
+
+
+class Tables:
+    def __init__(self, rows: list[dict], beta: float):
+        self.beta = beta
+        self.g2: dict[tuple, Counter] = defaultdict(Counter)
+        self.g1: dict[str, Counter] = defaultdict(Counter)
+        self.p2: dict[tuple, Counter] = defaultdict(Counter)
+        for x in rows:
+            self.g2[(x["kind"], x["prev"])][x["act"]] += 1
+            self.g1[x["kind"]][x["act"]] += 1
+            self.p2[(x["persona"], x["kind"], x["prev"])][x["act"]] += 1
+
+    def size(self) -> int:
+        return sum(len(c) for t in (self.g2, self.g1, self.p2) for c in t.values())
+
+    def shared(self, kind, prev) -> dict:
+        c2, c1 = self.g2.get((kind, prev), Counter()), self.g1.get(kind, Counter())
+        n2, n1 = sum(c2.values()), sum(c1.values()) or 1
+        return {a: (c2[a] + self.beta * c1[a] / n1) / (n2 + self.beta) for a in set(c2) | set(c1)}
+
+    def guess(self, x: dict, personal: bool) -> dict | None:
+        p = self.shared(x["kind"], x["prev"])
+        if personal:
+            c = self.p2.get((x["persona"], x["kind"], x["prev"]), Counter())
+            n = sum(c.values())
+            p = {a: (c[a] + self.beta * p.get(a, 0)) / (n + self.beta) for a in set(p) | set(c)}
+        allowed = on_screen(x["view"])
+        cands = [(v, a) for a, v in p.items() if allowed is None or a[1] is None or a[1] in allowed]
+        if not cands:
+            return None
+        (_, (do, tgt)) = max(cands)
+        return {"do": do, "module": tgt} if tgt is not None else {"do": do}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("data", type=Path, help="to_train.py 的輸出資料夾（要有 manifest.json 的 ids）")
+    ap.add_argument("dirs", nargs="+", type=Path, help="產生這份資料用的 sim 資料夾")
+    ap.add_argument("--beta", type=float, default=5.0)
+    a = ap.parse_args(argv)
+    ids = json.loads((a.data / "manifest.json").read_text(encoding="utf-8"))["ids"]
+    seq = sequences(load_steps(a.dirs))
+    tab = Tables([seq[i] for i in ids["train"] if i in seq], a.beta)
+    gold_all = answers(a.data / "test.jsonl")
+    rows = [(i, g) for i, g in zip(ids["test"], gold_all, strict=True) if not i.startswith("s:") and i in seq]
+    gold = [g for _, g in rows]
+    train_next = [x for x in answers(a.data / "train.jsonl") if "need" not in x]
+    report = {"n": len(gold), "missing": sum(not i.startswith("s:") and i not in seq for i in ids["test"]),
+              "table_entries": tab.size(), "beta": a.beta,
+              "baseline": score(gold, baseline(train_next, len(gold))),
+              "shared": score(gold, [tab.guess(seq[i], False) for i, _ in rows]),
+              "personal": score(gold, [tab.guess(seq[i], True) for i, _ in rows])}
+    print(json.dumps(report, ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()
