@@ -77,9 +77,10 @@ def write(client, model: str, attrs: list[dict], avoid: list[str]) -> list[dict]
     rows = first_json(text, "[", lambda v: isinstance(v, list))
     out = []
     for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or not isinstance(row.get("i"), int) or not 0 <= row["i"] < len(attrs):
-            continue
-        tasks = [str(t) for t in row.get("tasks") or [] if str(t).strip()][:2]
+        i = row.get("i") if isinstance(row, dict) else None
+        if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(attrs) or not isinstance(row.get("tasks"), list):
+            continue  # tasks 回成字串會被拆成一個字一件事，整筆丟掉
+        tasks = [str(t) for t in row["tasks"] if str(t).strip()][:2]
         if not row.get("name") or not tasks:
             continue
         a = attrs[row["i"]]

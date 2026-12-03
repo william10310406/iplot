@@ -46,3 +46,13 @@ def test_seed_task_start_and_exclusions_reach_each_child(tmp_path, monkeypatch):
     got = sorted((c[c.index("--task") + 1], c[c.index("--seed") + 1]) for c in seen)
     assert got == [("1", "70000"), ("2", "70001")]
     assert all(c[c.index("--exclude-runs") + 1] == str(runs.resolve()) for c in seen)
+
+
+def test_api_keys_are_removed_before_modules_run(monkeypatch):
+    monkeypatch.setenv("SIM_ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("SIM_ANTHROPIC_BASE_URL", "https://x")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("PATH_LIKE_OK", "1")
+    sim._drop_secrets()
+    assert "SIM_ANTHROPIC_API_KEY" not in sim.os.environ and "OPENAI_API_KEY" not in sim.os.environ
+    assert "SIM_ANTHROPIC_BASE_URL" not in sim.os.environ and sim.os.environ["PATH_LIKE_OK"] == "1"

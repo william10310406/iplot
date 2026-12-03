@@ -151,8 +151,17 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
-    sys.path.insert(0, str(HERE))
     return Day(a).run()
+
+
+def _save_json(path: Path, value) -> None:
+    """先寫暫存檔再換上去：寫到一半被殺掉，舊檔也還是完整的（帳本壞了就擋不住預算）。"""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(json.dumps(value, ensure_ascii=False, indent=1) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def _load(path: Path, default):
@@ -195,11 +204,9 @@ class Day:
     def save(self) -> None:
         m = self.ledger.setdefault(self.month, {"before": 0, "reserve": 0, "days": {}})
         m["days"][self.a.date] = round(self.base + self.spent(), 4)
-        (self.a.root / "spend.json").write_text(json.dumps(self.ledger, ensure_ascii=False, indent=1), encoding="utf-8")
-        (self.a.root / "holdout-personas.json").write_text(json.dumps(sorted(self.holdout), ensure_ascii=False, indent=0),
-                                                         encoding="utf-8")
-        (self.a.root / "personas-all.json").write_text(json.dumps(self.personas, ensure_ascii=False, indent=1) + "\n",
-                                                      encoding="utf-8")
+        _save_json(self.a.root / "spend.json", self.ledger)
+        _save_json(self.a.root / "holdout-personas.json", sorted(self.holdout))
+        _save_json(self.a.root / "personas-all.json", self.personas)
 
     def run(self) -> dict:
         a, limit = self.a, self.allowed()

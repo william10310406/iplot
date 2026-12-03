@@ -450,6 +450,12 @@ def _sandbox(persona: dict, run_id: str) -> tuple[Path, Path]:
     return sandbox, home
 
 
+def _drop_secrets() -> None:
+    """人物寫的程式會在這個程序樹裡跑：大腦的 client 已經建好，金鑰與 API 網址不留給模組看到。"""
+    for k in [k for k in os.environ if k.endswith(("_API_KEY", "_BASE_URL", "_AUTH_TOKEN")) or k.startswith("ANTHROPIC")]:
+        del os.environ[k]
+
+
 def _start(persona: dict, steps: int, seed, avoid):
     run_id = secrets.token_hex(4)
     while run_id in (avoid or ()):
@@ -468,6 +474,7 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None, seed: in
     seed 有給就照 variety.py 抽「這次的狀況」與意外；avoid 是不准用的 run 編號（考卷來源）。"""
     run_id, var, persona = _start(persona, steps, seed, avoid)
     sandbox, home = _sandbox(persona, run_id)
+    _drop_secrets()
     rec = Recorder(out, persona, run_id)
     rec.variety = var.describe() if var else None
     guard_outside(rec)

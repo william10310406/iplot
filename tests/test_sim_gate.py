@@ -191,3 +191,30 @@ def test_spend_is_saved_even_if_the_day_crashes(tmp_path, monkeypatch):
     spent = json.loads((tmp_path / "spend.json").read_text())["2026-12"]["days"]["2026-12-03"]
     assert spent == 0.6  # 兩輪都花了錢，第二輪出錯也記得到
     assert not day.work.exists()  # 暫存資料夾也清掉了
+
+
+def test_write_drops_rows_whose_tasks_are_a_string_or_index_is_bool():
+    attrs = grid.Sampler(random.Random(3)).take(2)
+
+    class Client:
+        class messages:  # noqa: N801
+            @staticmethod
+            def create(**kw):
+                text = json.dumps([{"i": 0, "name": "甲", "tasks": "看行事曆"}, {"i": True, "name": "乙", "tasks": ["x"]},
+                                   {"i": 1, "name": "丙", "tasks": ["收作業"]}], ensure_ascii=False)
+                return type("R", (), {"content": [type("B", (), {"type": "text", "text": text})]})
+
+    assert [p["name"] for p in grid.write(Client, "m", attrs, [])] == ["丙"]
+
+
+def test_ledger_write_is_atomic(tmp_path, monkeypatch):
+    path = tmp_path / "spend.json"
+    daily._save_json(path, {"a": 1})
+
+    def boom(*a, **k):
+        raise OSError("磁碟滿了")
+
+    monkeypatch.setattr(daily.os, "replace", boom)
+    with pytest.raises(OSError):
+        daily._save_json(path, {"a": 2})
+    assert json.loads(path.read_text()) == {"a": 1}  # 換上去之前失敗：舊帳還在、完整
