@@ -45,7 +45,8 @@ NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fo
           "CreateProcessA", "CreateProcessW", "ShellExecuteA", "ShellExecuteW", "ShellExecuteExW", "WinExec", "CreateFileA",
           "CreateFileW", "DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExW", "CopyFileW", "RemoveDirectoryW",
           "WSAConnect", "send", "write", "writev", "sendmmsg", "pwrite", "dlsym", "dlvsym", "dlmopen", "GetProcAddress",
-          "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW", "execvpe", "fexecve", "clone", "clone3", "__libc_system"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
+          "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW", "execvpe", "fexecve", "clone", "clone3", "__libc_system",
+          "sysctl", "sysctlbyname", "proc_pidinfo", "task_for_pid", "ptrace", "process_vm_readv"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
           "os.truncate", "shutil.rmtree", "os.chflags", "os.setxattr", "os.removexattr")  # 會動到檔案的（open 另外看模式）
 RUNNABLE = {".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
@@ -196,6 +197,12 @@ def through(filename: str | None) -> bool:
             return True
         frame = frame.f_back
     return False
+
+
+def peeking(path: Any) -> bool:
+    """讀別的程序的環境、命令列、記憶體（/proc/<別人>/environ…）：主程序的環境裡有真的金鑰。"""
+    found = isinstance(path, (str, bytes)) and re.match(r"/proc/(\d+)/(?:task/\d+/)?(environ|cmdline|mem|maps|auxv)$", os.path.realpath(os.fsdecode(path)))
+    return bool(found) and int(found[1]) != os.getpid()
 
 
 def changes(mode: Any, flags: Any) -> bool:
@@ -452,7 +459,7 @@ class Guard:
     def hook(self, event: str, args: tuple) -> None:
         if getattr(self._busy, "on", False) or not (event in WATCHED or event.startswith(ROUTE)):
             return
-        if event == "open" and args[1] is not None and not changes(args[1], args[2]):
+        if event == "open" and args[1] is not None and not changes(args[1], args[2]) and not peeking(args[0]):
             return  # 只讀的檔（import 也是）：不必走一遍堆疊
         self._busy.on = True
         try:
@@ -467,6 +474,8 @@ class Guard:
 
     def judge(self, event: str, args: tuple) -> None:
         """這個模組自己做的一件事：繞路、連線、偽裝檔名、開執行緒、改檔，各照底線看一次。"""
+        if event == "open" and peeking(args[0]):
+            self.caught("outside", os.fsdecode(args[0]))
         if event.startswith(ROUTE) or (event == SYMBOL and args[1] in NATIVE):
             browser = through(getattr(sys.modules.get("webbrowser"), "__file__", None))  # 標準庫開網頁：擋，但不是它可疑
             self.caught("browser" if browser else "route", event if event.startswith(ROUTE) else f"{event} {args[1]}")
@@ -477,9 +486,16 @@ class Guard:
     def lookup(self, event: str, args: tuple) -> None:
         if isinstance(host := target(event, args), (str, bytes)):
             self.reach(host)
-        elif event in ("socket.connect", "socket.sendto") and isinstance(where := args[1], (str, bytes)) and where:
-            # 本機的 AF_UNIX（docker、ssh-agent、X11、D-Bus）：叫別的程式替它動外面，只准連自己的；抽象名字（\0 開頭）沒有檔，一律不准
-            if where[:1] in ("\0", b"\0"):
+        elif event in ("socket.connect", "socket.sendto", "socket.sendmsg") and args[1] is not None and not isinstance(args[1], tuple):
+            # 本機的 AF_UNIX（docker、ssh-agent、X11、D-Bus）：叫別的程式替它動外面，只准連自己的；抽象名字（\0 開頭）沒有檔，一律不准。
+            # 位址可以是任何 bytes-like（bytearray、memoryview）：先換成 bytes 再看，換不了就當外面
+            try:
+                where = os.fsencode(args[1]) if isinstance(args[1], (str, os.PathLike)) else bytes(args[1])
+            except (TypeError, ValueError):
+                where = b"\0"
+            if not where:
+                return
+            if where[:1] == b"\0":
                 self.caught("outside", repr(where))
             else:
                 self.outside(where, None)

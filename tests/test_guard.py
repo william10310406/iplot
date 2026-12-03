@@ -2,6 +2,7 @@
 抓的是「表面一套、背地一套」。audit hook 裝了就拿不掉，所以每個情境在自己的程序裡跑。"""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -1092,6 +1093,14 @@ def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
     monkeypatch.chdir(folder / "a" / "b")
     assert _blocked(fence.judge, "os.symlink", ("../../keep.txt", str(folder / "l"), None))  # 連結在自己資料夾頂層：指到 iPLoT 資料夾
     assert _blocked(fence.judge, "os.symlink", (Path("../../keep.txt"), folder / "lp", None))  # Path 物件也一樣（PR #57 審查）
+    for where in (bytearray(str(tmp_path / "docker.sock").encode()), memoryview(b"\0x11"), bytearray(b"\0dbus")):  # PR #57 審查：bytes-like 的位址
+        assert _blocked(fence.judge, "socket.connect", (None, where)) and _blocked(fence.judge, "socket.sendmsg", (None, where)), where
+    assert not _blocked(fence.judge, "socket.connect", (None, bytearray(str(folder / "mine.sock").encode())))
+    if os.name == "posix":  # Windows 沒有 /proc
+        assert _blocked(fence.judge, "open", (f"/proc/{os.getppid()}/environ", "r", 0)) and _blocked(fence.judge, "open", ("/proc/self/../1/cmdline", "rb", 0))
+        assert not _blocked(fence.judge, "open", ("/proc/self/environ", "r", 0)) and not _blocked(fence.judge, "open", (f"/proc/{os.getpid()}/maps", "r", 0))
+    for name in ("sysctl", "sysctlbyname", "proc_pidinfo", "process_vm_readv"):
+        assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
     assert not _blocked(fence.judge, "os.symlink", ("a/b", str(folder / "l2"), None))
 
 
