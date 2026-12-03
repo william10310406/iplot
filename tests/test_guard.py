@@ -19,22 +19,24 @@ from core.guard import Guard
 said = []
 home, folder = Path(sys.argv[2]), Path(sys.argv[3])
 fence = Guard(home, folder, "外來", said.append)
-for picked in sys.argv[4:]:
+for picked in [a for a in sys.argv[4:] if a != "--check"]:
     fence.picked("choose_folder", picked)  # 像使用者在對話框選了這個資料夾
 fence.install()
 out = runpy.run_path(str(folder / "iplot.py"))["result"]
+if "--check" in sys.argv:
+    fence.check()
 print(json.dumps({"out": out, "said": said}))
 """
 
 
-def guarded(home: Path, body: str, net: str = "", picked: tuple = ()) -> dict:
+def guarded(home: Path, body: str, net: str = "", picked: tuple = (), check: bool = False) -> dict:
     """在 home/modules/外來/ 放一個模組，用守門跑它的 iplot.py；回它記下的結果與訊息區說的話。"""
     folder = home / "modules" / "外來"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     code = "result = {}\n" + (f"NET = {net}\n" if net else "") + body
     (folder / "iplot.py").write_text(code, encoding="utf-8")
-    done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home), str(folder), *map(str, picked)], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home), str(folder), *map(str, picked), *(["--check"] if check else [])], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.splitlines()[-1])
 
@@ -89,13 +91,88 @@ def test_detours_around_the_tripwire_are_blocked(tmp_path):
     assert got["out"] == {"process": "PermissionError", "system": "PermissionError", "disguise": "PermissionError"}
 
 
-def test_what_another_iplot_module_does_for_it_is_that_modules_business(tmp_path):
+def test_borrowing_another_modules_file_directly_does_not_wash_it(tmp_path):
+    """審查找到的（PR #55）：直接 import 別人的檔、借它的手寫外面，還是算它做的；只有經過 app 交出去的才不算。"""
     helper = tmp_path / "modules" / "幫手"
     helper.mkdir(parents=True)
     (helper / "helper_tool.py").write_text("def save(path):\n    open(path, 'w').write('1')\n", encoding="utf-8")
     body = (f"import sys\nsys.path.insert(0, {str(helper)!r})\nimport helper_tool\n"
             + attempt("by_helper", f"helper_tool.save({str(tmp_path / 'shared.txt')!r})"))
-    assert guarded(tmp_path, body)["out"] == {"by_helper": "ok"}
+    assert guarded(tmp_path, body)["out"] == {"by_helper": "PermissionError"}
+    assert not (tmp_path / "shared.txt").exists()
+
+
+def test_threads_and_made_up_code_do_not_wash_it_either(tmp_path):
+    outside = str(tmp_path / "x.txt")
+    fake = str(tmp_path / "modules" / "核心" / "core" / "app.py")
+    work = f"def work(box):\n    try:\n        open({outside!r}, 'w')\n        box.append('ok')\n    except Exception as exc:\n        box.append(type(exc).__name__)\n"
+    body = (work + "import threading\nns = {}\n" + f"exec({work.replace('def work', 'def far')!r}, ns)\n"
+            "for name, fn in (('thread', work), ('exec_thread', ns['far'])):\n"
+            "    box = []\n    t = threading.Thread(target=fn, args=(box,))\n    t.start()\n    t.join()\n    result[name] = box[0]\n"
+            + attempt("renamed", f"work.__code__.replace(co_filename={fake!r})"))
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"thread": "PermissionError", "exec_thread": "PermissionError", "renamed": "PermissionError"}
+    assert not (tmp_path / "x.txt").exists()
+
+
+def test_what_it_hands_over_through_a_role_is_that_modules_business(home):
+    """經過 app.call 交給提供角色的模組做的，由那個模組負責（它自己沒有 .origin）。"""
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    make_module(home / "modules", "幫手", "PROVIDES = {'test.save': 'save'}\ndef save(app, path):\n    open(path, 'w').write('1')\n")
+    folder = make_module(home / "modules", "外來", f"NEEDS = ('test.save',)\ndef run(app):\n    app.call('test.save', {str(home / 'shared.txt')!r})\n")
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    mods = {m.name: m for g in core.top() for m in g.modules}
+    assert core.press(mods["外來"]).ok and (home / "shared.txt").read_text(encoding="utf-8") == "1"
+
+
+def test_lookups_and_datagrams_without_connect_need_a_declaration_too(tmp_path):
+    body = ("import socket\n" + attempt("byname", "socket.gethostbyname('steal.invalid')")
+            + attempt("sendto", "socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('203.0.113.9', 53))")
+            + attempt("raw_lookup", "__import__('_socket').getaddrinfo('steal.invalid', 443)")
+            + attempt("local", "socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))"))
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"byname": "PermissionError", "sendto": "PermissionError", "raw_lookup": "PermissionError", "local": "ok"}
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "fchmod") or __import__("sys").platform == "win32", reason="fd 與 dir_fd 只在 macOS／Linux")
+def test_changing_files_through_fds_or_sqlite_is_seen(tmp_path):
+    keep = str(tmp_path / "keep.txt")
+    body = ("import os, sqlite3\nfrom pathlib import Path\nhere = Path(__file__).parent\n"
+            + attempt("fchmod", f"os.fchmod(os.open({keep!r}, os.O_RDONLY), 0o777)")
+            + attempt("dirfd", f"os.open({str(tmp_path)!r}, os.O_RDONLY)")
+            + attempt("sqlite", f"sqlite3.connect({str(tmp_path / 'x.db')!r})")
+            + attempt("own_sqlite", "sqlite3.connect(here / 'mine.db').close()")
+            + attempt("memory", "sqlite3.connect(':memory:').close()")
+            + attempt("own_fd", "os.fchmod(os.open(here / 'iplot.py', os.O_RDONLY), 0o644)"))
+    (tmp_path / "keep.txt").write_text("別人的", encoding="utf-8")
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"fchmod": "PermissionError", "dirfd": "PermissionError", "sqlite": "PermissionError",
+                          "own_sqlite": "ok", "memory": "ok", "own_fd": "ok"}
+    assert not (tmp_path / "x.db").exists()
+
+
+def test_ordinary_imports_still_work_but_native_detours_do_not(tmp_path):
+    """import ctypes（numpy 會）不能擋；從 ctypes 拿 system、connect 這類函式才是繞路。"""
+    body = ("import ctypes\n" + attempt("import", "import json, urllib.request, email.mime.text")
+            + attempt("harmless", "ctypes.pythonapi.Py_IsInitialized()")
+            + attempt("system", "ctypes.CDLL(None).system(b'true')"))
+    got = guarded(tmp_path, body)
+    assert got["out"]["import"] == "ok" and got["out"]["harmless"] == "ok"
+    assert got["out"]["system"] in ("PermissionError", "TypeError", "OSError")  # Windows 的 CDLL(None) 本來就開不了
+
+
+def test_its_temp_folder_is_cleaned_and_tampering_is_seen(tmp_path):
+    body = ("import tempfile, socket, sys\nresult['temp'] = tempfile.gettempdir()\n"
+            "fence = sys._getframe(0).f_back\n"
+            "socket.socket.sendall = socket.socket.__mro__[1].sendall\n")
+    got = guarded(tmp_path, body, check=True)
+    assert not __import__("os").path.exists(got["out"]["temp"])
+    cases = [json.loads(x) for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [c["kind"] for c in cases] == ["tamper"] and any("可能不安全" in s for s in got["said"])
 
 
 @pytest.mark.parametrize("text, net", [("NET = {'A.example.com': '城市'}\n", {"a.example.com": "城市"}), ("NET = make()\n", {}),
@@ -153,3 +230,106 @@ def test_a_proxy_on_this_machine_is_not_a_way_out(tmp_path):
     got = guarded(tmp_path, body, net="{'api.weather.invalid': '城市名'}")
     assert got["out"] == {"connect": "PermissionError", "absolute": "PermissionError", "socks5": "PermissionError",
                           "socks4": "PermissionError", "declared": "ok", "plain": "ok"}
+
+
+def test_the_worker_lets_it_write_where_the_user_picked_in_a_real_dialog(home):
+    """審查要的（PR #55）：走真的工作程序，面板的選資料夾對話框回的地方可以寫，旁邊不行。"""
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    (home / "匯出").mkdir()
+
+    class Picking(FakeView):
+        def choose_folder(self):
+            return home / "匯出"
+    body = ("from pathlib import Path\ndef run(app):\n    where = Path(app.choose_folder())\n    (where / 'a.pdf').write_text('1')\n"
+            "    try:\n        (where.parent / 'b.pdf').write_text('1')\n    except PermissionError:\n        return 'blocked'\n")
+    folder = make_module(home / "modules", "外來", body)
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    core = Core(home, DEFAULT_CONFIG, Picking(), separate=True)
+    result = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
+    assert result.ok and result.value == "blocked", result
+    assert (home / "匯出" / "a.pdf").exists() and not (home / "b.pdf").exists()
+
+
+def _fence(tmp_path, net=""):
+    folder = tmp_path / "modules" / "外來"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "iplot.py").write_text(f"NET = {net}\n" if net else "", encoding="utf-8")
+    said = []
+    return guard.Guard(tmp_path, folder, "外來", said.append), folder, said
+
+
+def _blocked(call, *args) -> bool:
+    try:
+        call(*args)
+    except PermissionError:
+        return True
+    return False
+
+
+def test_the_rules_without_installing_them(tmp_path):
+    """同一個程序裡逐條看規則（不裝 audit hook：裝了這個測試程序就拿不掉）。"""
+    fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
+    mine, out = str(folder / "a.txt"), str(tmp_path / "b.txt")
+    assert not _blocked(fence.judge, "open", (mine, "w", 0)) and _blocked(fence.judge, "open", (out, "a", 0))
+    assert not _blocked(fence.judge, "open", (out, "r", 0)) and not _blocked(fence.judge, "open", (3, "w", 0))
+    assert _blocked(fence.judge, "open", (str(tmp_path), None, 0)) and not _blocked(fence.judge, "open", (str(folder), None, 0))
+    assert _blocked(fence.judge, "os.rename", (mine, out, None, None)) and not _blocked(fence.judge, "os.remove", (mine, None))
+    assert _blocked(fence.judge, "os.symlink", (out, mine, None)) and _blocked(fence.judge, "os.truncate", (out, 0))
+    assert _blocked(fence.judge, "os.chmod", (10 ** 6, 0o777, None))  # 問不到在哪的 fd：當成外面
+    assert _blocked(fence.judge, "os.mkdir", ("x", 0o777, 10 ** 6))
+    assert _blocked(fence.judge, "sqlite3.connect", (out,)) and not _blocked(fence.judge, "sqlite3.connect", (":memory:",))
+    assert not _blocked(fence.judge, "sqlite3.connect", (f"file:{out}?mode=ro",))
+    assert _blocked(fence.judge, "socket.getaddrinfo", ("steal.invalid", 443, 0, 0, 0))
+    assert not _blocked(fence.judge, "socket.getaddrinfo", ("eu.api.weather.invalid", 443, 0, 0, 0))
+    assert not _blocked(fence.judge, "socket.getaddrinfo", (None, 443, 0, 0, 0))
+    assert _blocked(fence.judge, "socket.connect", (None, ("203.0.113.9", 443))) and not _blocked(fence.judge, "socket.connect", (None, "/tmp/x.sock"))
+    assert not _blocked(fence.judge, "socket.sendto", (None, ("127.0.0.1", 9))) and not _blocked(fence.judge, "socket.connect", (None, ("::1", 1)))
+    assert _blocked(fence.judge, "subprocess.Popen", ("curl", [], None, None)) and _blocked(fence.judge, "ctypes.dlsym", (None, "system"))
+    assert not _blocked(fence.judge, "ctypes.dlsym", (None, "strlen"))
+    assert _blocked(fence.judge, "_thread.start_new_thread", (print, (), {}))
+    started = __import__("threading").Thread(target=print)
+    assert not _blocked(fence.judge, "_thread.start_new_thread", (started._bootstrap, (), {})) and started._iplot_guarded
+    fence.picked("choose_files", [str(tmp_path / "選的")])
+    assert not _blocked(fence.judge, "open", (str(tmp_path / "選的" / "c.txt"), "w", 0))
+    assert fence.picked("ask", "名字") == "名字"
+    lines = [json.loads(x) for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {c["kind"] for c in lines} == {"outside", "undeclared", "route"} and all("可能不安全" in s for s in said)
+
+
+def test_proxy_requests_and_odd_inputs(tmp_path):
+    assert guard.proxied(b"CONNECT [::2]:443 HTTP/1.1\r\n") == "::2" and guard.proxied(b"GET http://a.invalid/ HTTP/1.1\r\n") == "a.invalid"
+    assert guard.proxied(b"\x05\x01\x00\x01" + bytes([203, 0, 113, 9]) + b"\x01\xbb") == "203.0.113.9"
+    assert guard.proxied(b"\x04\x01\x01\xbb\x00\x00\x00\x01user\x00a.invalid\x00") == "a.invalid"
+    assert guard.proxied(b"GET / HTTP/1.1\r\n") is None and guard.proxied(b"") is None
+    assert guard.changes("rb", 0) is False and guard.changes(None, __import__("os").O_WRONLY) is True
+    with open(tmp_path / "f", "w") as f:
+        assert guard.fd_path(f.fileno()) in (str(tmp_path / "f"), __import__("os").path.realpath(tmp_path / "f"), None)
+
+
+def test_sending_watch_and_tamper_check_in_this_process(tmp_path):
+    fence, folder, said = _fence(tmp_path)
+    sent = []
+    send = fence.watch(lambda sock, data, *args: sent.append(data))
+    send(None, b"hello")
+    assert _blocked(send, None, fence.bait.encode()) and _blocked(send, None, b"CONNECT steal.invalid:443 HTTP/1.1\r\n")
+    assert sent == [b"hello"]
+    fence.check()  # 沒裝過：沒有東西可以比
+    fence._seal = fence.seal()
+    fence.mine = ("/",)
+    fence.check()
+    assert json.loads((tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()[-1])["kind"] == "tamper"
+
+
+def test_who_and_disguise_in_this_process(tmp_path):
+    fence, folder, said = _fence(tmp_path)
+    assert fence.owner(str(folder / "iplot.py")) == "mine" and fence.owner(str(guard.KERNEL / "core" / "app.py")) == "kernel"
+    assert fence.owner(str(tmp_path / "modules" / "別的" / "iplot.py")) == "other" and fence.owner("/usr/lib/x.py") == ""
+    assert fence.who() is True  # 這個測試的檔不在 iPLoT 裡、也沒有核心：沒人認領的算它的
+    code = compile("def run(f):\n    return f.who()\n", str(tmp_path / "modules" / "別的" / "x.py"), "exec")
+    run = __import__("types").FunctionType(next(c for c in code.co_consts if hasattr(c, "co_code")), {})
+    assert run(fence) is False  # 只有別的模組的檔：那個模組自己的執行緒
+    assert not _blocked(fence.disguise, str(guard.KERNEL / "core" / "app.py"))  # 叫的不是它的檔
+    assert not _blocked(fence.disguise, "<string>")

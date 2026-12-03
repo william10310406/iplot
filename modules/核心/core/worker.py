@@ -159,6 +159,8 @@ def serve(pipe: Pipe) -> None:
     if fence:  # 從工作坊裝來的（自己或上層有 .origin）：守兩條硬底線
         fence.install()
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
+    if fence:
+        fence.check()  # 跑完看一次絆線有沒有被拆過
     changes = core.memories.changed()  # 只算一次：算的時候存不了的會退回上一次存的
     try:
         pipe.send(("done", result, changes, core.events))
