@@ -802,3 +802,29 @@ def test_restart_closes_the_window_and_start_reexecs_with_the_same_arguments(hom
                  execv=lambda exe, argv: seen.append((os.getcwd(), argv)))
     assert core.view.restarting and core.view.window.destroyed
     assert seen == [(str(home), [sys.executable, str(home / "main.py"), "--某個參數"])]
+
+
+# ── 每個模組自己是神經元（D194）：剛按完的那一顆亮起誰，面板只照名字畫出來 ──
+
+def test_the_neuron_that_just_fired_lights_tiles_on_this_level(panel, bridge, window, home):
+    for name in "甲乙丙":
+        make_module(home / "modules", name, "def run(app):\n    pass\n")
+    (home / "modules" / "甲" / ".local").mkdir()
+    (home / "modules" / "甲" / ".local" / "neuron.json").write_text('{"out": {"乙": 5}, "eps": 1.0}', encoding="utf-8")
+    rescan(panel)
+    bridge.press(str((home / "modules" / "甲").resolve()))
+    panel.wait()
+    [lit] = window.calls("signal")[-1]
+    assert [(x["id"], x["dice"]) for x in lit] == [(str((home / "modules" / "乙").resolve()), False),
+                                                   (str((home / "modules" / "丙").resolve()), True)]
+    assert any("要不要試試" in line for (line,) in window.calls("log"))
+
+
+def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window, home):
+    a = make_module(home / "modules", "甲").resolve()
+    rescan(panel)
+    panel.signal(None, [{"name": "甲", "strength": 0.5, "dice": False}, {"name": "不在這層", "strength": 0.3, "dice": True},
+                        {"name": ["甲"]}, "亂"])
+    assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}]]
+    panel.signal(None, [])
+    assert window.calls("signal")[-1] == [[]]

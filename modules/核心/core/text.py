@@ -11,6 +11,8 @@ T: dict[str, str] = {
     "root_unreadable": "讀不到 {path}，可能是沒有權限。macOS 請到「系統設定 → 隱私權與安全性 → 檔案與檔案夾」，把 Python 的開關打開；"
                        "如果是在 config.py 的 ROOTS 自己加的位置、不需要了，把那一行拿掉",
     "done": "{title} 完成（{seconds:.1f} 秒）",
+    "neuron_says": "「{title}」想到：接下來要不要試試「{other}」？",
+    "neuron_dice": "「{title}」突然想到一個平常很少接著用的：要不要試試「{other}」？🎲",
     "error_at_line": "模組『{module}』第 {line} 行出錯：{kind}，{message}",
     "error_no_line": "模組『{module}』出錯：{kind}，{message}",
     "core_error": "核心錯誤：iPLoT 自己出了問題，剛才的動作沒做成。再做一次看看；還是不行，詳細內容在 logs/iplot.log",

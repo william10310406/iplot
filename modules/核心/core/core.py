@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import json
 import runpy
+import secrets
 import sys
 import threading
 import time
@@ -12,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import events, history, memory, runner, scan
+from . import events, history, memory, neuron, runner, scan
 from .app import App
 from .create import AlreadyExists, BadName, new_module
 from .errors import describe, from_exception, reason
@@ -48,20 +49,21 @@ def load_config(path: Path) -> tuple[Config, ErrorInfo | None]:
         return DEFAULT_CONFIG, from_exception(exc, None, "config")
     d, get = DEFAULT_CONFIG, ns.get
     roots, editor, keep = get("ROOTS", d.roots), get("EDITOR", d.editor), get("HISTORY_KEEP", d.history_keep)
-    update, workshop = get("UPDATE_URL"), get("WORKSHOP_URL")
+    update, workshop, neurons = get("UPDATE_URL"), get("WORKSHOP_URL"), get("NEURONS", d.neurons)
     for name, ok, expected in [("ROOTS", _strs(roots), "list[str]"),
                                ("EDITOR", editor is None or (_strs(editor) and len(editor) > 0),
                                 "None | non-empty list[str]"),
                                ("HISTORY_KEEP", type(keep) is int and keep >= 1, "int >= 1"),
                                ("UPDATE_URL", isinstance(update, str | None), "None | str"),
-                               ("WORKSHOP_URL", isinstance(workshop, str | None), "None | str")]:
+                               ("WORKSHOP_URL", isinstance(workshop, str | None), "None | str"),
+                               ("NEURONS", isinstance(neurons, bool), "bool")]:
         if not ok:
             message = T["config_type"].format(name=name, expected=expected)
             return d, ErrorInfo("TypeError", message, path, None, "", "config", None)
     for s in roots:
         if scan.home_path(s) is None:  # 「~Desktop」：少了斜線，各平台都算壞
             return d, ErrorInfo("ValueError", T["bad_root"].format(entry=s), path, None, "", "config", None)
-    return Config(tuple(roots), None if editor is None else tuple(editor), keep, update, workshop), None
+    return Config(tuple(roots), None if editor is None else tuple(editor), keep, update, workshop, neurons), None
 
 
 class Core:
@@ -79,6 +81,7 @@ class Core:
         self.events: list[dict] = []  # 工作程序裡記的事件，結束時交回主程序寫（D182）
         self._told: set[tuple] = set()  # 說過的「同一個角色有好幾個模組提供」（D185）
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
+        self.last: tuple[ModuleInfo, float] | None = None  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
     def roots(self) -> list[Root]:
@@ -143,12 +146,37 @@ class Core:
                 self.view.report(result.error)
             elif not quiet:
                 self.view.log(T["done"].format(title=info.title, seconds=result.duration))
+            if result.ok and role is None and handler == "run" and self.remote is None and self.config.neurons:  # 出錯的那一次不算
+                self.fire(info)
             return result
         finally:
             self.running.remove(info)
             if not self.running and self._pending:
                 self._pending = False
                 self.rescan()
+
+    def fire(self, info: ModuleInfo) -> None:
+        """每顆神經元自己記、自己發訊號（D194）：上一顆通往 info 的連結加強，info 照它自己的記憶亮起別的模組，
+        面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
+        now, last = time.time(), self.last
+        self.last = (info, now)
+        mods = {m.name: m for g in self.top() for m in g.modules}
+        try:
+            if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
+                neuron.write(last[0].folder, neuron.learn(neuron.read(last[0].folder), info.name))
+            state, seed = neuron.read(info.folder), secrets.randbits(32)
+            lit = neuron.fire(state, sorted((set(mods) | set(state.get("out") or {})) - {info.name}), seed)
+            said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
+            if said or state.pop("said", None):  # 還沒有想法、也沒有要收回的就不寫：沒被接著用過的模組不多一個 .local
+                state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
+                neuron.write(info.folder, state, {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "lit": lit})
+        except OSError:
+            return
+        if (signal := getattr(self.view, "signal", None)) is not None:
+            signal(info, lit)
+        if said:
+            other = mods[said["name"]].title if said["name"] in mods else said["name"]
+            self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=other))
 
     def keep(self, found: dict, bad: list) -> None:
         """把變了的 memory 寫進各模組的 .local/memory.json（D181）；有不是 JSON 的值、寫不了的，訊息區說一句。"""

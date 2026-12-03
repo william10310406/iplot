@@ -1,0 +1,67 @@
+"""每個模組自己就是一顆神經元（D194）。記憶放在模組自己的資料夾 .local/neuron.json，不放在任何中央的地方：
+out：「按完我之後，接著按了誰、幾次」（往外的連結）；eps：我自己的好奇心；said：我上次發出的訊號（下一次按下時結算）。
+每顆都照同一套規則記、傳（像每個細胞帶同一份 DNA），核心只負責在按下之後照規則交給它，不看是哪個模組、也不替誰猜。
+亮起誰、帶不帶骰子、好奇心多大，全看這一顆自己的記憶；每次發出的訊號和種子記在它自己的 .local/neuron.jsonl，可以重播。"""
+
+import json
+import os
+import random
+from datetime import timedelta
+from pathlib import Path
+
+K = 3  # 一次最多亮幾顆
+EPS, FLOOR, COOL = 0.1, 0.02, 0.8  # 好奇心起始值、最低值；提的意外沒人理就乘上 COOL，被按了就調回去
+ALPHA = 0.5  # 沒走過的連結也有一點點機會
+MIN_OUT = 5  # 往外連的次數不到這麼多，還沒有想法，不亮也不說
+FRESH = timedelta(minutes=30)  # 上一次按下比這更早，就不算「接著按」
+
+
+def read(folder: Path) -> dict:
+    """這一顆的記憶；沒有或讀不懂就是剛出生（空的）。"""
+    try:
+        data = json.loads(Path(folder, ".local", "neuron.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write(folder: Path, data: dict, fired: dict | None = None) -> None:
+    """先寫暫存檔再換上去，中途被打斷也不會留下半份；fired 另外接在 neuron.jsonl 後面。寫不了丟 OSError。"""
+    local = Path(folder, ".local")
+    local.mkdir(parents=True, exist_ok=True)
+    part = local / f"neuron.json.{os.getpid()}.part"
+    part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(part, local / "neuron.json")
+    if fired is not None:
+        with open(local / "neuron.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(fired, ensure_ascii=False) + "\n")
+
+
+def learn(state: dict, name: str) -> dict:
+    """按完這一顆之後接著按了 name：通往 name 的連結加強；上次提的意外被按了好奇心調回去，沒人理就收斂一點。"""
+    out = state.get("out") if isinstance(state.get("out"), dict) else {}
+    out[name] = int(out.get(name, 0)) + 1
+    state["out"] = out
+    said = state.pop("said", None)
+    if isinstance(said, dict) and said.get("dice"):
+        eps = float(state.get("eps", EPS))
+        state["eps"] = min(EPS, eps / COOL) if said.get("to") == name else max(FLOOR, eps * COOL)
+    return state
+
+
+def fire(state: dict, names: list[str], seed: int) -> list[dict]:
+    """這一顆發出訊號：連結最強的幾顆亮起來，亮度是連結占的比例；好奇的時候，最後一顆換成平常很少走的一條（帶骰子）。
+    names 是可以亮的模組名字（不含自己）。往外連的次數還太少就什麼都不亮。"""
+    out = state.get("out") if isinstance(state.get("out"), dict) else {}
+    seen = {n: int(out.get(n, 0)) for n in names}
+    if sum(seen.values()) < MIN_OUT:
+        return []
+    weight = {n: seen[n] + ALPHA for n in names}
+    total = sum(weight.values())
+    order = sorted(names, key=lambda n: (-weight[n], n))
+    lit = [{"name": n, "strength": round(weight[n] / total, 4), "dice": False} for n in order[:K] if seen[n]]
+    rng, rest = random.Random(seed), order[len(lit):]
+    if rest and rng.random() < float(state.get("eps", EPS)):
+        pick = rng.choices(rest, weights=[weight[n] for n in rest])[0]
+        lit = lit[:K - 1] + [{"name": pick, "strength": round(weight[pick] / total, 4), "dice": True}]
+    return lit

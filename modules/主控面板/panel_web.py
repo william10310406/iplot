@@ -386,6 +386,13 @@ class WebPanel:
         del self.stack[depth:]
         self.core.rescan()
 
+    def signal(self, info: ModuleInfo, lit: list) -> None:
+        """剛按完的 info 這顆神經元發出訊號（核心照每顆自己的記憶算的，D194）：這一層上被傳到的模組在原位亮起來，
+        亮度照連結強弱，好奇心提的那一顆帶 🎲。面板不猜任何東西，只把名字換回這一層的模組；空的就把上一次亮的熄掉。"""
+        here = {m.name: m for g in self.groups for m in g.modules}
+        self._js("signal", [{"id": str(here[x["name"]].folder), "strength": float(x["strength"]), "dice": x["dice"] is True}
+                            for x in lit if isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"] in here])
+
     def log(self, text: str) -> None:
         """訊息區末尾加一行。"""
         self.recent.add(text)

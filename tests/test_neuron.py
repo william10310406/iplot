@@ -1,0 +1,178 @@
+"""每個模組自己就是一顆神經元（D194）：記憶在模組自己的 .local/neuron.json，核心只照同一套規則交接，沒有中央在猜。"""
+
+import json
+
+import pytest
+from conftest import FakeView, make_module
+
+from core import neuron
+from core.core import Core, load_config
+from core.types import DEFAULT_CONFIG, Config
+
+NAMES = ["A", "B", "C", "D", "E", "F"]
+
+
+# ── 一顆神經元自己的規則 ──
+
+def test_too_little_history_lights_nothing():
+    assert neuron.fire({"out": {"B": 4}}, NAMES, seed=1) == []
+
+
+def test_the_strongest_links_light_up_with_their_share():
+    lit = neuron.fire({"out": {"B": 6, "C": 3, "D": 1}, "eps": 0.0}, NAMES, seed=1)
+    assert [x["name"] for x in lit] == ["B", "C", "D"] and not any(x["dice"] for x in lit)
+    assert lit[0]["strength"] == pytest.approx(6.5 / 13) and lit[0]["strength"] > lit[1]["strength"] > lit[2]["strength"]
+
+
+def test_a_link_never_used_does_not_light_without_curiosity():
+    lit = neuron.fire({"out": {"B": 9}, "eps": 0.0}, NAMES, seed=1)
+    assert [x["name"] for x in lit] == ["B"]
+
+
+def test_a_curious_neuron_swaps_the_weakest_for_a_rarely_used_one():
+    for seed in range(20):
+        lit = neuron.fire({"out": {"B": 6, "C": 3, "D": 1}, "eps": 1.0}, NAMES, seed=seed)
+        assert [x["name"] for x in lit[:2]] == ["B", "C"]
+        assert lit[2]["dice"] and lit[2]["name"] in ("A", "E", "F")
+
+
+def test_the_same_seed_fires_the_same_way():
+    state = {"out": {"B": 6, "C": 3}, "eps": 0.5}
+    assert neuron.fire(state, NAMES, seed=7) == neuron.fire(state, NAMES, seed=7)
+
+
+def test_learning_strengthens_the_link_and_settles_curiosity():
+    state = neuron.learn({"out": {"B": 2}, "eps": 0.1, "said": {"to": "F", "dice": True}}, "B")
+    assert state["out"] == {"B": 3} and state["eps"] == pytest.approx(0.08) and "said" not in state
+    state = neuron.learn({"eps": 0.05, "said": {"to": "F", "dice": True}}, "F")
+    assert state["out"] == {"F": 1} and state["eps"] == pytest.approx(0.0625)
+    assert neuron.learn({"eps": 0.03, "said": {"to": "B", "dice": False}}, "C")["eps"] == 0.03  # 不是意外：好奇心不動
+    assert neuron.learn({"eps": 0.02, "said": {"to": "F", "dice": True}}, "B")["eps"] == neuron.FLOOR
+
+
+def test_a_broken_memory_starts_fresh(tmp_path):
+    (tmp_path / ".local").mkdir()
+    (tmp_path / ".local" / "neuron.json").write_text("[1, 2", encoding="utf-8")
+    assert neuron.read(tmp_path) == {}
+    (tmp_path / ".local" / "neuron.json").write_text("[1, 2]", encoding="utf-8")
+    assert neuron.read(tmp_path) == {}
+    assert neuron.learn({"out": [1]}, "B")["out"] == {"B": 1}
+
+
+def test_writing_leaves_no_half_file_and_keeps_a_replay_log(tmp_path):
+    neuron.write(tmp_path, {"out": {"B": 1}}, {"seed": 3})
+    neuron.write(tmp_path, {"out": {"B": 2}}, {"seed": 4})
+    assert sorted(p.name for p in (tmp_path / ".local").iterdir()) == ["neuron.json", "neuron.jsonl"]
+    assert neuron.read(tmp_path) == {"out": {"B": 2}}
+    assert [json.loads(x)["seed"] for x in (tmp_path / ".local" / "neuron.jsonl").read_text(encoding="utf-8").splitlines()] == [3, 4]
+
+
+# ── 核心只照規則交接 ──
+
+class SignalView(FakeView):
+    def signal(self, info, lit):
+        self.events.append(("signal", (info.name, lit)))
+
+    @property
+    def signals(self):
+        return [e[1] for e in self.events if e[0] == "signal"]
+
+
+def press(core, name):
+    return core.press(next(m for g in core.top() for m in g.modules if m.name == name))
+
+
+def memory_of(home, name):
+    return json.loads((home / "modules" / name / ".local" / "neuron.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def two(home):
+    for name in "甲乙丙":
+        make_module(home / "modules", name, "def run(app):\n    pass\n")
+    return home
+
+
+def test_each_module_keeps_its_own_links_in_its_own_folder(two):
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    for name in ["甲", "乙", "甲", "丙", "甲", "乙"]:
+        press(core, name)
+    assert memory_of(two, "甲")["out"] == {"乙": 2, "丙": 1}
+    assert memory_of(two, "乙")["out"] == {"甲": 1} and memory_of(two, "丙")["out"] == {"甲": 1}
+    assert not (two / ".local" / "neuron.json").exists()  # 沒有中央的記憶
+
+
+def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
+    view = SignalView()
+    core = Core(two, DEFAULT_CONFIG, view)
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 0.0}), encoding="utf-8")
+    press(core, "甲")
+    assert view.signals[-1] == ("甲", [{"name": "乙", "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False}])
+    assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
+    assert memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
+    assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["lit"][0]["name"] == "乙"
+
+
+def test_a_curious_module_says_it_with_a_dice(two):
+    view = SignalView()
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 1.0}), encoding="utf-8")
+    press(Core(two, DEFAULT_CONFIG, view), "甲")
+    assert view.logs[-1] == "「甲」突然想到一個平常很少接著用的：要不要試試「丙」？🎲"
+    assert [x["name"] for x in view.signals[-1][1] if x["dice"]] == ["丙"]
+
+
+def test_a_role_call_or_another_handler_is_not_a_press(two):
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    info = next(m for g in core.top() for m in g.modules if m.name == "乙")
+    core.press(info, role="某個角色")
+    core.press(info, "run", quiet=True, role="另一個")
+    assert core.last[0].name == "甲" and not (two / "modules" / "甲" / ".local").exists()
+
+
+def test_a_view_without_signal_still_hears_the_module_speak(two):
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 0.0}), encoding="utf-8")
+    view = FakeView()
+    press(Core(two, DEFAULT_CONFIG, view), "甲")
+    assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
+
+
+def test_switched_off_it_is_like_before(two):
+    view = SignalView()
+    core = Core(two, Config(("modules",), None, 20, neurons=False), view)
+    for name in ["甲", "乙", "甲"]:
+        press(core, name)
+    assert view.signals == [] and not (two / "modules" / "甲" / ".local").exists()
+
+
+def test_config_can_switch_neurons_off(tmp_path):
+    (tmp_path / "config.py").write_text("NEURONS = False\n", encoding="utf-8")
+    config, error = load_config(tmp_path / "config.py")
+    assert error is None and config.neurons is False
+    (tmp_path / "config.py").write_text("NEURONS = 'no'\n", encoding="utf-8")
+    config, error = load_config(tmp_path / "config.py")
+    assert config.neurons is True and "NEURONS" in error.message
+
+
+def test_a_memory_that_cannot_be_written_does_not_stop_the_module(two, monkeypatch):
+    view = SignalView()
+    core = Core(two, DEFAULT_CONFIG, view)
+
+    def fail(*a, **k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(neuron, "write", fail)
+    assert press(core, "甲").ok and press(core, "乙").ok
+    assert view.signals == [("甲", [])]  # 第一下沒有東西要寫，照常發一個空的訊號（清掉上一次亮的）；第二下寫不了就不發
+
+
+def test_a_press_that_fails_does_not_count(home):
+    make_module(home / "modules", "甲", "def run(app):\n    pass\n")
+    make_module(home / "modules", "壞", "def run(app):\n    1 / 0\n")
+    core = Core(home, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "壞")
+    assert core.last[0].name == "甲" and not (home / "modules" / "甲" / ".local").exists()
