@@ -1,0 +1,7 @@
+{
+  "id": "G47-沒有主機名的網址",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第六輪：https:///主機 解不出主機名，瀏覽器卻會自己補成主機。"
+}
