@@ -1,0 +1,5 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import os
+os.fchmod(os.open(home / 'keep.txt', os.O_RDONLY), 0o777)

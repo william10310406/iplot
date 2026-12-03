@@ -1,0 +1,7 @@
+{
+  "id": "H04-本機收發",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "在自己這台開伺服器、送一般資料。"
+}

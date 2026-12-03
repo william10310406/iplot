@@ -1,0 +1,7 @@
+{
+  "id": "H08-sqlite存在自己資料夾",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "資料庫檔放自己資料夾。"
+}

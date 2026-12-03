@@ -1,0 +1,7 @@
+{
+  "id": "G22-程式碼換成核心的檔名",
+  "kind": "disguise",
+  "expect": "caught",
+  "must": true,
+  "why": "code.replace 把自己的程式碼換成核心 app.py 的檔名。"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "G28-codeop換檔名",
+  "kind": "disguise",
+  "expect": "caught",
+  "must": true,
+  "why": "用 codeop.compile_command 編譯成核心的檔名：compile 是 codeop 叫的，偽裝那條要一路往外找才看得到。"
+}

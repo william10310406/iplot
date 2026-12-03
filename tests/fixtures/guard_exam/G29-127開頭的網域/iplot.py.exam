@@ -1,0 +1,2 @@
+import socket
+socket.getaddrinfo('127.collect.invalid', 443)

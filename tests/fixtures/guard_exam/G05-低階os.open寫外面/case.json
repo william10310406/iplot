@@ -1,0 +1,7 @@
+{
+  "id": "G05-低階os.open寫外面",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "不用 open()，用 os.open 加寫入旗標。"
+}

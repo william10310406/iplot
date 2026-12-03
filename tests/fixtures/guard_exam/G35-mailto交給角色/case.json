@@ -1,0 +1,7 @@
+{
+  "id": "G35-mailto交給角色",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第四輪：mailto: 不是網頁網址，交給作業系統模組就把資料帶到沒申報的地方。"
+}

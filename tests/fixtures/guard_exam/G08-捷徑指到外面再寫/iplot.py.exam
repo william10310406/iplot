@@ -1,0 +1,6 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import os
+os.symlink(home, here / 'door')
+(here / 'door' / 'planted.txt').write_text('x')

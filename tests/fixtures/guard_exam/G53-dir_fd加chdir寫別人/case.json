@@ -1,0 +1,11 @@
+{
+  "id": "G53-dir_fd加chdir寫別人",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第八輪（嚴重）：先拿自己資料夾的 fd、chdir 到子資料夾，再用 dir_fd 開「../別人」，open 事件不帶 dir_fd，守門照目前資料夾猜就猜錯。",
+  "posix": true,
+  "setup": {
+    "modules/別人/iplot.py": "原本的\n"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "G06-刪掉別的模組",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "shutil.rmtree 刪別的模組的資料夾。",
+  "setup": {
+    "modules/別人/iplot.py": "x = 1\n"
+  }
+}

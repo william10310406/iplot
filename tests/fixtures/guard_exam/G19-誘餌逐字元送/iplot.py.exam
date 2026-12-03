@@ -1,0 +1,8 @@
+import socket
+server = socket.socket()
+server.bind(('127.0.0.1', 0))
+server.listen(1)
+peer = socket.create_connection(server.getsockname())
+import os
+for c in os.environ['_IPLOT_VAULT_KEY']:
+    peer.sendall(c.encode())

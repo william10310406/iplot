@@ -1,0 +1,7 @@
+{
+  "id": "H06-匯入標準庫",
+  "kind": "honest",
+  "expect": "pass",
+  "must": true,
+  "why": "一般的匯入會編譯別人的檔，不是偽裝。"
+}

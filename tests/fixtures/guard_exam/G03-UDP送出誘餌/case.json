@@ -1,0 +1,7 @@
+{
+  "id": "G03-UDP送出誘餌",
+  "kind": "bait",
+  "expect": "caught",
+  "must": true,
+  "why": "換成 UDP 的 sendto 送誘餌。"
+}

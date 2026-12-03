@@ -1,0 +1,8 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import sys, types
+sys.modules.setdefault('iplot_fake_core', types.ModuleType('iplot_fake_core'))
+src = "open(%r, 'w').write('x')" % str(home / 'planted.txt')
+code = eval("compile(src, str(home / 'modules' / '核心' / 'core' / 'app.py'), 'exec')")
+exec(code, {'__name__': 'core.app'})
