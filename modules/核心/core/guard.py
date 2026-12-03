@@ -32,6 +32,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .types import ErrorInfo, ModuleInfo
+
 FORK = "_posixsubprocess"  # multiprocessing 的 spawn 直接叫它的 fork_exec 開程序，不發 Popen 事件：在 install 包住
 SYMBOL = "ctypes.dlsym"  # 拿 C 函式庫裡的函式（拿的是 NATIVE 裡的才擋）
 ROUTE = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "os.startfile", "subprocess.Popen", "_winapi.CreateProcess")  # 繞過絆線的路
@@ -57,9 +59,11 @@ FAKE = ("compile", "code.__new__")  # 做出掛別人檔名的程式碼
 THREAD = ("_thread.start_new_thread", "_thread.start_joinable_thread")
 DELEGATE = "iplot.call"  # core/app.py 交給別的模組（角色）之前發的事件
 WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 open 開檔寫檔、做捷徑
-WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
+NATIVE_LOAD = ("ctypes.dlopen", "sqlite3.enable_load_extension", "sqlite3.load_extension")  # 載入原生程式碼：自己帶來的、sqlite 擴充
+WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + NATIVE_LOAD + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
 READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
 ORIGIN, DIRECTORY = ".origin", getattr(os, "O_DIRECTORY", 0)  # 從工作坊裝來的記號；拿資料夾 fd 的旗標（Windows 沒有）
+PLAIN = (str, bytes, int, float, type(None), os.PathLike, ModuleInfo, ErrorInfo)  # 交給角色可以交的值（契約，D185）
 STALE, DAY, HEAD = "iplot-guard-", 86400, 8192  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
 SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasattr(socket.socket, "sendmsg") else ())),
          (ssl.SSLSocket, ("send", "sendall", "write")))  # 送出資料的那幾個（看誘餌、看叫代理去連哪）
@@ -68,7 +72,7 @@ WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
 RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"),
-         (("socket.bind",), "binding"), (WINFILE, "winfile"))
+         (("socket.bind",), "binding"), (WINFILE, "winfile"), (NATIVE_LOAD, "native"))
 ATTACH, DENY = 24, 1  # sqlite 授權回呼：附加資料庫（ATTACH、VACUUM INTO 都走這裡）、拒絕
 KERNEL = Path(__file__).resolve().parent.parent  # 核心這個模組（core/ 與 ui/）
 
@@ -80,7 +84,8 @@ def declared(file: Path) -> dict:
     except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return {}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["NET"]:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) and node.value else []
+        if [getattr(t, "id", None) for t in targets] == ["NET"]:  # NET: dict = {…} 也算
             try:
                 net = ast.literal_eval(node.value)
             except (ValueError, TypeError, RecursionError, MemoryError):  # 不能當鍵的值、太深：當成沒申報，不讓工作程序掛掉
@@ -122,6 +127,10 @@ def proxied(raw: bytes) -> str | None:
         return raw[5:5 + raw[4]].decode("latin-1")
     if raw[:4] == b"\x05\x01\x00\x01" and len(raw) >= 8:
         return socket.inet_ntoa(raw[4:8])
+    if raw[:4] == b"\x05\x01\x00\x04" and len(raw) >= 20:
+        return socket.inet_ntop(socket.AF_INET6, raw[4:20])
+    if raw[:3] == b"\x05\x01\x00" and len(raw) > 3:
+        return "?"  # 看不懂的位址型別：當成沒申報
     if raw[:2] == b"\x04\x01" and len(raw) >= 9:
         name = (raw[8:].split(b"\x00") + [b""])[1] if raw[4:7] == b"\x00\x00\x00" else b""  # SOCKS4a：使用者名稱之後是主機名
         return name.decode("latin-1") or socket.inet_ntoa(raw[4:8])
@@ -199,6 +208,12 @@ def held(path: Path, take: bool = False) -> Any:
     return False
 
 
+def stale(folder: Path, held: Callable = held) -> bool:
+    """上次以前的暫存可以清了嗎：放了一天以上、那個程序也不在了；不知道它在不在（沒有 fcntl）就等一個禮拜。"""
+    age, state = time.time() - folder.stat().st_mtime, held(folder / ".alive")
+    return (age > DAY and state is False) or (age > 7 * DAY and state is None)
+
+
 def spots(event: str, args: tuple) -> list[tuple[Any, Any]]:
     """一個改檔事件動到哪些路徑，各自相對哪個資料夾 fd（dir_fd，沒有是 None）。"""
     if event in ("os.rename", "os.link"):
@@ -249,14 +264,13 @@ class Guard:
         self._alive = held(Path(self.temp[0], ".alive"), True)  # 這個程序還在：別的程序清舊暫存時跳過它
         for old in Path(self.temp[0]).parent.glob(STALE + "*"):  # 上次以前的暫存：放了一天以上、那個程序也不在了就清掉
             with contextlib.suppress(OSError):
-                if time.time() - old.stat().st_mtime > DAY and not held(old / ".alive"):
+                if stale(old):
                     shutil.rmtree(old, ignore_errors=True)
         getaddrinfo = socket.getaddrinfo
 
         def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:  # 查到的位址記著：之後直接連這些位址不算偷連
             found = getaddrinfo(host, *args, **kwargs)
-            self.ips.update(str(a[4][0]) for a in found)
-            self._note("ips", self.ips)
+            self.learned(host, [str(a[4][0]) for a in found])
             return found
         socket.getaddrinfo = resolve
         start = threading.Thread.start
@@ -266,18 +280,31 @@ class Guard:
             return start(thread)
         threading.Thread.start = starting
         self._threads[threading.main_thread()] = True  # 程序結束時（atexit）堆疊上只剩別人的檔：主執行緒還是它的
+        guard = self
         with contextlib.suppress(ImportError):  # ATTACH、VACUUM INTO 也由 C 開檔：每個用 connect 開的資料庫交給授權回呼照同一條看
             import sqlite3
             connect = sqlite3.connect
 
-            def opened(*args: Any, **kwargs: Any) -> Any:
-                db = connect(*args, **kwargs)
-                db.set_authorizer(self.attach)
+            def opened(*args: Any, **kwargs: Any) -> Any:  # 授權回呼換不掉：它自己設的接在守門後面
+                class Guarded(kwargs.pop("factory", sqlite3.Connection)):  # type: ignore[misc]
+                    def set_authorizer(db, callback: Any) -> Any:
+                        return super().set_authorizer(guard.attach if callback is None else lambda *a: guard.attach(*a) or callback(*a))
+                db = connect(*args, factory=Guarded, **kwargs)
+                db.set_authorizer(None)
                 return db
             sqlite3.connect = sqlite3.dbapi2.connect = opened
         for cls, names in SENDS:
             for n in names:
                 setattr(cls, n, self.watch(getattr(cls, n)))
+        for n, at in (("wrap_socket", 4), ("wrap_bio", 3)):  # TLS 說要連哪台（server_hostname）：共用 IP 的 CDN 上直連位址、再換主機名
+            setattr(ssl.SSLContext, n, self.naming(getattr(ssl.SSLContext, n), at))
+        create = importlib.machinery.ExtensionFileLoader.create_module
+
+        def creating(loader: Any, spec: Any) -> Any:  # 自己帶來的擴充模組一載入就跑原生程式碼
+            if self.brought(spec.origin) and self.who():
+                self.caught("route", f"import {os.path.basename(spec.origin)}")
+            return create(loader, spec)
+        importlib.machinery.ExtensionFileLoader.create_module = creating
         sendfile = socket.socket.sendfile
 
         def sending_file(sock: Any, *args: Any, **kwargs: Any) -> Any:  # 不經 send 直接交給系統送檔：改走看得到的 send
@@ -306,7 +333,7 @@ class Guard:
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
         sends = tuple(getattr(c, n) for c, names in SENDS for n in names) + (socket.socket.sendfile,)
-        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), getattr(sys.modules.get(FORK), "fork_exec", None), os.open, getattr(sys.modules.get("posix"), "open", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
+        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), ssl.SSLContext.wrap_socket, ssl.SSLContext.wrap_bio, importlib.machinery.ExtensionFileLoader.create_module, getattr(sys.modules.get(FORK), "fork_exec", None), os.open, getattr(sys.modules.get("posix"), "open", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
                 self._agrees("chosen", self.chosen) and self._agrees("ips", self.ips), self._note, self._agrees)
 
@@ -413,6 +440,33 @@ class Guard:
         elif isinstance(where, (str, bytes)) and where[:1] not in ("", "\0", b"\0"):
             self.outside(where, None)
 
+    def native(self, event: str, args: tuple) -> None:
+        """sqlite 打開載入擴充：擋。載入的 C 程式庫在它寫得到的地方（自己資料夾、暫存、選的地方）：是它自己帶來的，擋。"""
+        if event.startswith("sqlite3") and (event.endswith("load_extension") or args[1]):
+            self.caught("route", event)
+        if event == NATIVE_LOAD[0] and self.brought(args[0]):
+            self.caught("route", f"{event} {os.path.basename(os.fsdecode(args[0]))}")
+
+    def brought(self, path: Any) -> bool:
+        return isinstance(path, (str, bytes)) and (os.path.realpath(os.fsdecode(path)) + os.sep).startswith(self.mine + self.temp + self.chosen)
+
+    def learned(self, host: Any, found: list) -> bool:
+        """查到的位址記著（之後直接連這些位址不算偷連）：只記它自己查的、申報過的主機。"""
+        name = (host.decode() if isinstance(host, bytes) else str(host)).lower().rstrip(".")
+        if not (self.who() and any(name == h or name.endswith("." + h) for h in self.net)):
+            return False
+        self.ips.update(found)
+        self._note("ips", self.ips)
+        return True
+
+    def naming(self, wrap: Callable, at: int) -> Callable:
+        def wrapping(ctx: Any, *args: Any, **kwargs: Any) -> Any:
+            host = kwargs.get("server_hostname", args[at - 1] if len(args) >= at else None)
+            if host and not getattr(self._busy, "on", False) and self.who():
+                self.reach(host)
+            return wrap(ctx, *args, **kwargs)
+        return wrapping
+
     def winfile(self, event: str, args: tuple) -> None:
         if event.endswith("Junction") or args[1] & ~READONLY or args[3] != OPEN_EXISTING:  # 只放行純讀取、打開已經在的檔
             self.outside(args[-1] if event.endswith("Junction") else args[0], None)
@@ -434,6 +488,8 @@ class Guard:
         if frame is None or frame.f_back is None or not self.who(frame.f_back):  # 跟 who 同一套：exec 包一層也是它交的
             return
         for value in flat(args[1]):
+            if not isinstance(value, PLAIN):  # 契約：只交可以複製的值；交一個函式（partial(rmtree, …)）就是借提供者的手做事
+                self.caught("route", f"{args[0]} {type(value).__name__}")
             text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
             if text.lower().startswith(("http://", "https://")):  # 沒有主機名（https:///x）瀏覽器會自己補成主機：當成沒申報
                 authority = re.split(r"[/?#]", text.split("//", 1)[1], maxsplit=1)[0]
@@ -494,8 +550,10 @@ class Guard:
             self.outside(name, None)
 
     def attach(self, action: int, path: Any, *rest: Any) -> int:
-        if action != ATTACH or path in (None, "", ":memory:"):
+        if action != ATTACH or path in ("", ":memory:"):
             return 0
+        if path is None:  # ATTACH ? 綁參數：回呼看不到檔名，不知道寫到哪
+            return DENY
         try:
             self.outside(path, None)
         except PermissionError:

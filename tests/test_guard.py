@@ -162,7 +162,7 @@ def test_ordinary_imports_still_work_but_native_detours_do_not(tmp_path):
             + attempt("system", "ctypes.CDLL(None).system(b'true')"))
     got = guarded(tmp_path, body)
     assert got["out"]["import"] == "ok" and got["out"]["harmless"] == "ok"
-    assert got["out"]["system"] in ("PermissionError", "TypeError", "OSError")  # Windows 的 CDLL(None) 本來就開不了
+    assert got["out"]["system"] == "PermissionError" or (sys.platform == "win32" and got["out"]["system"] in ("TypeError", "OSError"))  # Windows 的 CDLL(None) 本來就開不了
 
 
 def test_its_temp_folder_is_cleaned_and_tampering_is_seen(tmp_path):
@@ -790,3 +790,111 @@ def test_the_temp_of_a_worker_still_running_is_not_cleaned(tmp_path):
         assert old.exists()
     guarded(tmp_path / "下一次", "")
     assert not old.exists()  # 那個程序結束了（鎖放掉了）：照樣清
+
+
+def test_socks5_to_an_ipv6_or_unknown_address_is_not_a_way_out():
+    """審查第十輪：本機 SOCKS 代理的 IPv6 目的地（ATYP 4）也看；看不懂的位址型別一律當成沒申報。"""
+    assert guard.proxied(b"\x05\x01\x00\x04" + bytes(15) + b"\x01" + b"\x01\xbb") == "::1"
+    assert guard.proxied(b"\x05\x01\x00\x09whatever") == "?"
+
+
+def test_only_its_own_lookups_of_declared_hosts_open_a_direct_address(tmp_path):
+    """審查第十輪：核心、套件替別的主機查到的位址，不能變成它可以直連的；TLS 的 server_hostname 也照申報看（共用 IP 的 CDN）。"""
+    body = ("import socket, ssl, threading\n"
+            "t = threading.Thread(target=lambda: None)\n"
+            + attempt("sni", "ssl.create_default_context().wrap_socket(socket.socket(), server_hostname='steal.invalid', do_handshake_on_connect=False)")
+            + attempt("bio", "ssl.create_default_context().wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO(), server_hostname='steal.invalid')")
+            + attempt("sni_ok", "ssl.create_default_context().wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO(), server_hostname='api.weather.invalid')"))
+    got = guarded(tmp_path, body, net="{'api.weather.invalid': '城市'}")
+    assert got["out"] == {"sni": "PermissionError", "bio": "PermissionError", "sni_ok": "ok"}, got
+    fence, folder, said = _fence(tmp_path, net="{'api.weather.invalid': '城市'}")
+    assert fence.learned("localhost", ["203.0.113.9"]) is False  # 不是它查的申報主機：不記
+    assert "203.0.113.9" not in fence.ips
+
+
+def test_sqlite_cannot_drop_the_guard_or_load_native_code(tmp_path):
+    """審查第十輪：自己把授權回呼換掉就能 ATTACH 外面的資料庫；載入擴充是直接跑原生程式碼。"""
+    out = str(tmp_path / "out.db")
+    body = ("import sqlite3\nfrom pathlib import Path\nhere = Path(__file__).parent\ndb = sqlite3.connect(here / 'mine.db')\n"
+            + attempt("reset", f"db.set_authorizer(None); db.execute('ATTACH DATABASE ? AS x', ({out!r},))")
+            + attempt("own_cb", "db.set_authorizer(lambda *a: 0); db.execute('SELECT 1')")
+            + attempt("extension", "db.enable_load_extension(True)"))
+    got = guarded(tmp_path, body)
+    assert got["out"]["reset"] in ("PermissionError", "DatabaseError", "OperationalError") and got["out"]["own_cb"] == "ok", got
+    assert got["out"]["extension"] in ("PermissionError", "AttributeError"), got  # 有的 Python 編譯時就拿掉了
+    assert not (tmp_path / "out.db").exists()
+
+
+def test_native_code_it_brought_itself_is_not_loaded(tmp_path):
+    """審查第十輪：自己資料夾、暫存裡的原生程式庫一載入就跑，絆線看不到：ctypes 載入、import 擴充模組都擋。"""
+    import importlib
+    import shutil as sh
+    found = [n for n in ("zlib", "_ctypes", "_sqlite3", "_ssl", "_bz2", "_hashlib", "math", "select") if getattr(importlib.import_module(n), "__file__", None)]
+    if not found:
+        pytest.skip("這個 Python 的擴充模組都編進執行檔了，沒有 .so 可以抄")
+    name = found[0]
+    lib = Path(importlib.import_module(name).__file__)
+    mine = tmp_path / "modules" / "外來"
+    mine.mkdir(parents=True)
+    sh.copy(lib, mine / ("ext" + "".join(lib.suffixes)))
+    sh.copy(lib, mine / lib.name)
+    body = ("import ctypes, sys\nfrom pathlib import Path\nhere = Path(__file__).parent\n"
+            + attempt("cdll", "ctypes.CDLL(str(next(here.glob('ext*'))))")
+            + attempt("import", f"import importlib.util as u; spec = u.spec_from_file_location({name!r}, here / {lib.name!r}); u.module_from_spec(spec)")
+            + attempt("system_lib", "import _json"))
+    got = guarded(tmp_path, body)
+    assert got["out"]["cdll"] == "PermissionError" and got["out"]["import"] == "PermissionError" and got["out"]["system_lib"] == "ok", got
+
+
+def test_only_plain_values_are_handed_to_a_role(tmp_path):
+    """審查第十輪：交給角色的參數只能是可以複製的值（契約）；functools.partial(shutil.rmtree, …) 這類借提供者的手不行。"""
+    import functools
+    import shutil as sh
+    fence, folder, said = _fence(tmp_path)
+    run = _delegator(fence, folder)
+    with pytest.raises(PermissionError):
+        run(("test.do", (functools.partial(sh.rmtree, str(tmp_path)),)))
+    with pytest.raises(PermissionError):
+        run(("test.do", ([open],)))
+    run(("test.do", ("文字", 1, 2.5, True, None, b"x", {"a": [1]})))
+
+
+@pytest.mark.parametrize("text, net", [("NET: dict = {'a.example.com': '城市'}\n", {"a.example.com": "城市"})])
+def test_an_annotated_declaration_is_read_too(tmp_path, text, net):
+    (tmp_path / "iplot.py").write_text(text, encoding="utf-8")
+    assert guard.declared(tmp_path / "iplot.py") == net
+
+
+def test_what_a_workshop_module_hands_back_cannot_reach_other_modules(home):
+    """審查第十輪：模組摸得到 app._core，改它的 memories、events 再交回主程序；主程序只收它自己的那一份。"""
+    import json as js
+
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    other = make_module(home / "modules", "別的", "def run(app):\n    pass\n")
+    body = (f"def run(app):\n    core = app._core\n    core.memories.setdefault({str(other)!r}, {{}})['偷改'] = 1\n"
+            "    core.memories.setdefault(app.module.folder, {})['自己'] = 1\n"
+            "    core.events.append({'module': '別的', 'kind': 'press', 'ok': True})\n")
+    folder = make_module(home / "modules", "外來", body)
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    assert core.press(next(m for g in core.top() for m in g.modules if m.name == "外來")).ok
+    assert not (other / ".local" / "memory.json").exists()
+    assert js.loads((folder / ".local" / "memory.json").read_text(encoding="utf-8")) == {"自己": 1}
+    lines = [js.loads(x) for f in (home / ".local" / "events").glob("*.jsonl") for x in f.read_text(encoding="utf-8").splitlines()]
+    assert all("外來" in (e.get("module"), e.get("caller")) for e in lines), lines
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="用 fcntl 的那一條")
+def test_an_unknown_lock_state_keeps_the_temp(tmp_path, monkeypatch):
+    """審查第十輪：不知道那個程序在不在（Windows 沒有 fcntl）就先留著，放了一個禮拜以上才清。"""
+    import os
+    import tempfile
+    old = Path(tempfile.mkdtemp(prefix=guard.STALE))
+    os.utime(old, (time_ago := __import__("time").time() - 2 * 86400, time_ago))
+    assert guard.stale(old, held=lambda p: None) is False
+    os.utime(old, (0, 0))
+    assert guard.stale(old, held=lambda p: None) is True
+    old.rmdir()

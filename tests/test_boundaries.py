@@ -23,17 +23,34 @@ def test_core_has_no_os_code():
     """碰作業系統的事放 modules/作業系統，核心連字都不能出現（含註解、docstring 與新模組的範本：
     0.5.1 的範本回到 0.5.0，不再帶「互通」那一小段，所以不再有例外）。
     唯一的例外：core/worker.py 用 subprocess 開工作程序（D161）。開程序是「執行」本身，不分平台，只用 sys.executable。
-    core/guard.py 的 ROUTE、SYMBOL、FORK 那三行列出要擋的事件名與模組名（D196：從工作坊裝來的模組另開程序、直接叫系統底層會繞過守門）；
-    只有那三行可以出現，檔裡別的地方照樣不行。guard.py 的 fd_path 問 fd 在哪要碰 /proc、/dev/fd、fcntl（沒有禁字，登記在 exceptions.json 的 D196）。"""
+    core/guard.py 的 ROUTE、SYMBOL、FORK、NATIVE_LOAD 這四個賦值列出要擋的事件名與模組名（D196：從工作坊裝來的模組另開程序、直接叫系統底層會繞過守門）；
+    只有那四個賦值的字串可以出現（同一行後面接的程式照樣比），檔裡別的地方照樣不行。guard.py 的 fd_path 問 fd 在哪要碰 /proc、/dev/fd、fcntl（沒有禁字，登記在 exceptions.json 的 D196）。"""
     for p in sorted(CORE.glob("*.py")):
         src = p.read_text(encoding="utf-8")
         if p.name == "guard.py":
-            src = "\n".join(line for line in src.splitlines() if not line.startswith(("ROUTE = ", "SYMBOL = ", "FORK = ")))
+            src = _without_event_names(src)
         for word in FORBIDDEN:
             if p.name == "worker.py" and word == "subprocess":
                 continue
             # 若有誤判（例如某個識別字剛好含 os.name），改用 re 加字界，不要放寬清單
             assert word not in src, f"core/{p.name} 出現 {word}"
+
+
+def _without_event_names(src):
+    """拿掉 guard.py 頂層 ROUTE、SYMBOL、FORK、NATIVE_LOAD 這四個賦值本身（只有值是字串常數才算）；同一行後面接的別的程式照樣比對（審查 PR #55 第十輪）。"""
+    import ast
+    tree = ast.parse(src)
+    cut = [n for n in tree.body if isinstance(n, ast.Assign) and [getattr(t, "id", None) for t in n.targets] in (["ROUTE"], ["SYMBOL"], ["FORK"], ["NATIVE_LOAD"])
+           and all(isinstance(c, ast.Constant) and isinstance(c.value, str) for c in ast.walk(n.value) if not isinstance(c, (ast.Tuple, ast.Load)))]
+    assert len(cut) == 4, "guard.py 的 ROUTE、SYMBOL、FORK、NATIVE_LOAD 要是只放字串的頂層賦值"
+    for node in sorted(cut, key=lambda n: n.lineno, reverse=True):
+        src = src.replace(ast.get_source_segment(src, node), "", 1)
+    return src
+
+
+def test_event_names_exemption_does_not_cover_code_on_the_same_line():
+    src = 'ROUTE = ("os.system", "subprocess.Popen"); import subprocess\nSYMBOL = "ctypes.dlsym"\nFORK = "_posixsubprocess"\nNATIVE_LOAD = ("ctypes.dlopen",)\n'
+    assert "subprocess" in _without_event_names(src) and "ctypes" not in _without_event_names(src)
 
 
 def test_actions_module_is_gone():

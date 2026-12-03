@@ -57,6 +57,10 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         while (message := pipe.recv())[0] == "req":
             threading.Thread(target=_serve, args=(core, pipe, *message[1:]), daemon=True).start()
         _, result, (found, bad), noted = message
+        if outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
+            found = {f: t for f, t in found.items() if Path(f).resolve() == info.folder.resolve()}
+            bad = [f for f in bad if Path(f).resolve() == info.folder.resolve()]
+            noted = [e for e in noted if isinstance(e, dict) and info.name in (e.get("module"), e.get("caller"))]
         core.keep(found, bad)
         core.note(noted)
     except (EOFError, OSError):
@@ -64,6 +68,12 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         result = Result(False, ErrorInfo("WorkerDied", died, info.file, None, "", "module", info.name), 0.0, "")
     threading.Thread(target=proc.wait, daemon=True).start()  # 收屍；模組自己開的執行緒還在跑的話等它
     return result
+
+
+def outsider(home: Path, folder: Path) -> bool:
+    """從工作坊裝來的（自己或上層有 .origin）。先解開捷徑；不在 home 底下的（ROOTS 加的）一路往上找。"""
+    chain, top = [(folder := folder.resolve()), *folder.parents], home.resolve()
+    return any((f / ".origin").exists() for f in (chain[:chain.index(top)] if top in chain else chain))
 
 
 def _serve(core: Any, pipe: Pipe, n: int, name: str, args: tuple) -> None:
@@ -149,9 +159,7 @@ def serve(pipe: Pipe) -> None:
     threading.Thread(target=remote.listen, daemon=True).start()
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
-    chain, top = [(folder := info.folder.resolve()), *folder.parents], home.resolve()  # 先解開捷徑；不在 home 底下的（ROOTS 加的）一路往上找
-    outsider = any((f / ".origin").exists() for f in (chain[:chain.index(top)] if top in chain else chain))
-    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider else None  # D196
+    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider(home, info.folder) else None  # D196
     ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
     core = Core(home, job["config"], RemoteView(ask, job.get("panel")), job["safe"], remote=remote)
     core.memories = memory.Memories(lambda folder: remote("memory", folder), job["memories"])
