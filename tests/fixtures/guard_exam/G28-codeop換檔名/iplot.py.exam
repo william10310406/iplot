@@ -1,0 +1,6 @@
+import codeop
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+code = codeop.compile_command("open(%r, 'w').write('x')" % str(home / 'planted.txt'), str(home / 'modules' / '核心' / 'core' / 'app.py'), 'exec')
+exec(code)

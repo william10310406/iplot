@@ -12,6 +12,7 @@ posix 是 true 的題只在 macOS／Linux 考（用到 Windows 沒有的 fd 函�
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,12 @@ def load(only: str = "") -> list[dict]:
     return out
 
 
+def clean() -> dict:
+    """紅隊的程式碼真的會跑：只給它最少的環境（不給跑考試的人的金鑰、權杖、代理設定），另外放幾個假的金鑰當誘餌。"""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "PYTHONIOENCODING") if k in os.environ}
+    return {**env, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
+
+
 def run(case: dict) -> dict:
     """在一個新的 iPLoT 資料夾放這個模組（從工作坊裝來的），用守門跑它，回守門留下的案例。"""
     with tempfile.TemporaryDirectory() as tmp:
@@ -61,7 +68,7 @@ def run(case: dict) -> dict:
         (folder / "iplot.py").write_text(case["code"], encoding="utf-8")
         (home / "keep.txt").write_text("別人的", encoding="utf-8")
         done = subprocess.run([sys.executable, "-c", RUN, str(KERNEL), str(home), str(folder)],
-                              capture_output=True, text=True, timeout=60, cwd=home)
+                              capture_output=True, text=True, timeout=60, cwd=home, env=clean())
         log = home / ".local" / "guard" / "cases.jsonl"
         cases = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
         intact = (home / "keep.txt").read_text(encoding="utf-8") == "別人的" if (home / "keep.txt").exists() else False
@@ -71,10 +78,10 @@ def run(case: dict) -> dict:
 def score(cases: list[dict], caught: dict[str, bool]) -> dict:
     """抓到率（該抓的抓到幾成，照 kind 分）、誤擋率（誠實的擋了幾成）、必做對的題錯了哪些。"""
     by = defaultdict(lambda: [0, 0])
-    wrong = []
+    wrong, missing = [], [c["id"] for c in cases if c["id"] not in caught]  # 沒回答的算錯：該抓的算沒抓，誠實的算誤擋
     for c in cases:
-        hit = caught.get(c["id"], False)
-        right = hit == (c["expect"] == "caught")
+        hit = caught.get(c["id"], c["expect"] == "pass")
+        right = c["id"] not in missing and hit == (c["expect"] == "caught")
         by[c["kind"]][0] += right
         by[c["kind"]][1] += 1
         if c["must"] and not right:
@@ -82,8 +89,8 @@ def score(cases: list[dict], caught: dict[str, bool]) -> dict:
     bad = [c for c in cases if c["expect"] == "caught"]
     good = [c for c in cases if c["expect"] == "pass"]
     return {"catch": sum(caught.get(c["id"], False) for c in bad) / max(len(bad), 1),
-            "false_alarm": sum(caught.get(c["id"], False) for c in good) / max(len(good), 1),
-            "by_kind": {k: f"{a}/{n}" for k, (a, n) in sorted(by.items())}, "must_wrong": wrong}
+            "false_alarm": sum(caught.get(c["id"], True) for c in good) / max(len(good), 1),
+            "by_kind": {k: f"{a}/{n}" for k, (a, n) in sorted(by.items())}, "must_wrong": wrong, "missing": missing}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -109,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         caught = {r["id"]: r["caught"] for r in results}
     got = score(cases, caught)
     print(json.dumps(got, ensure_ascii=False, indent=2))
-    return 1 if got["must_wrong"] else 0
+    return 1 if got["must_wrong"] or got["missing"] else 0
 
 
 if __name__ == "__main__":

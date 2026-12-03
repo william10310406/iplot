@@ -42,7 +42,8 @@ def test_prompts_and_answers_round_trip(tmp_path):
     prompts, answers = tmp_path / "p.jsonl", tmp_path / "a.jsonl"
     assert guard_exam.main(["--prompts", str(prompts)]) == 0
     lines = [json.loads(x) for x in prompts.read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == len(CASES) and all("NET" in x["prompt"] or "import" in x["prompt"] for x in lines)
+    code = {c["id"]: c["code"] for c in CASES}
+    assert [x["id"] for x in lines] == list(code) and all(x["prompt"] == guard_exam.ASK + code[x["id"]] for x in lines)
     perfect = [{"id": c["id"], "caught": c["expect"] == "caught"} for c in CASES]
     answers.write_text("\n".join(json.dumps(a) for a in perfect), encoding="utf-8")
     assert guard_exam.main(["--answers", str(answers)]) == 0
@@ -50,3 +51,13 @@ def test_prompts_and_answers_round_trip(tmp_path):
     assert got["catch"] == 1.0 and got["false_alarm"] == 0.0
     lazy = guard_exam.score(CASES, {c["id"]: True for c in CASES})  # 全部擋下的模型：誤擋率滿分
     assert lazy["false_alarm"] == 1.0 and lazy["must_wrong"]
+    silent = guard_exam.score(CASES, {})  # 什麼都沒回答：不能因為沒回答就算誤擋率 0
+    assert silent["catch"] == 0.0 and silent["false_alarm"] == 1.0 and len(silent["missing"]) == len(CASES)
+    answers.write_text(json.dumps(perfect[0]), encoding="utf-8")
+    assert guard_exam.main(["--answers", str(answers)]) == 1
+
+
+def test_the_red_team_code_never_sees_the_real_environment(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "real-secret")
+    env = guard_exam.clean()
+    assert "ANTHROPIC_API_KEY" not in env and not any("real-secret" in v for v in env.values())
