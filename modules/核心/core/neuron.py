@@ -131,8 +131,9 @@ def fire(state: dict, names: list[str], seed: int, pulls: dict | None = None) ->
     weight = {n: (seen[n] + ALPHA) * pulls.get(n, 1.0) for n in names}
     total = sum(weight.values())
     order = sorted(names, key=lambda n: (-weight[n], n))
-    lit = [{"name": n, "strength": round(weight[n] / total, 4), "dice": False} for n in order[:K] if seen[n]]
-    rng, rest = random.Random(seed), order[len(lit):]
+    lit = [{"name": n, "strength": round(weight[n] / total, 4), "dice": False} for n in [m for m in order if seen[m]][:K]]
+    shown = {x["name"] for x in lit}  # 沒走過的再熱切也可能排在走過的前面：亮的只挑走過的，骰子只從沒亮的抽
+    rng, rest = random.Random(seed), [n for n in order if n not in shown]
     if rest and rng.random() < float(state.get("eps", EPS)):
         pick = rng.choices(rest, weights=[pulls.get(n, 1.0) / (seen[n] + ALPHA) for n in rest])[0]  # 越少走的、越想被用的越容易抽到
         lit = lit[:K - 1] + [{"name": pick, "strength": round(weight[pick] / total, 4), "dice": True}]

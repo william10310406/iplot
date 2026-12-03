@@ -43,5 +43,5 @@
  {"id": "D195", "where": ["modules/核心/core/neuron.py mark、pull、halve：每顆自己的傾向（上次被按的時間、常被按的鐘點）與舊連結減半", "modules/核心/core/core.py Core.fire 問同一層每一顆多想回應、記下自己被按的時間；_mind 的 make"],
   "why": "William 2026-12-03 選「自己的傾向」：每個模組要有會隨經驗改變的傾向（越久沒被用越想被用、常被用的鐘點比較想回應、舊搭檔淡掉）。收到訊號的那一顆照自己的記憶決定回應多熱切，送的那一顆不替它猜；這是 D194 神經元規則的一部分，只能跟它放在同一處",
   "replace_with": "不回收：跟 D194 一樣是神經元本身；不要的人在 config.py 寫 NEURONS = False", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1243}}
+  "raises": {"modules/核心/core": 1244}}
 ]

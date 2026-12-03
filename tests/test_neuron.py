@@ -592,3 +592,15 @@ def test_a_seen_stuck_in_the_future_does_not_freeze_the_tendency():
 def test_ready_is_the_one_place_that_says_a_neuron_has_ideas():
     assert not neuron.ready({"out": {"B": 4, "Z": 9}}, NAMES) and neuron.ready({"out": {"B": 5}}, NAMES)
     assert neuron.fire({"out": {"B": 4, "Z": 9}}, NAMES, seed=1) == []
+
+
+def test_a_keen_stranger_never_lights_twice_or_pushes_out_a_known_one():
+    """審查找到的（PR #54）：乘上 pull 之後，沒走過但很熱切的可以排在走過的前面；亮的不能重複、走過的不能被擠掉。"""
+    state = {"out": {"B": 5, "C": 1}, "eps": 1.0}
+    pulls = {"C": 0.5, "D": 2.0}
+    for seed in range(200):
+        lit = neuron.fire(state, ["B", "C", "D", "E"], seed, pulls)
+        names = [x["name"] for x in lit]
+        assert len(set(names)) == len(names), (seed, lit)
+        assert [x["name"] for x in lit if not x["dice"]][:1] == ["B"], (seed, lit)
+        assert "C" in names, (seed, lit)  # 走過的兩顆都在（K=3，骰子只換掉第三格）
