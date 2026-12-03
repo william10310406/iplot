@@ -64,7 +64,7 @@ WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 ope
 NATIVE_LOAD = ("ctypes.dlopen", "sqlite3.enable_load_extension", "sqlite3.load_extension")  # 載入原生程式碼：自己帶來的、sqlite 擴充
 WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + NATIVE_LOAD + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
 READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
-ORIGIN, DIRECTORY = ".origin", getattr(os, "O_DIRECTORY", 0)  # 從工作坊裝來的記號；拿資料夾 fd 的旗標（Windows 沒有）
+ORIGIN = ".origin"  # 從工作坊裝來的記號
 PLAIN = (str, bytes, int, float, type(None), os.PathLike, ModuleInfo, ErrorInfo)  # 交給角色可以交的值（契約，D185）
 STALE, DAY, HEAD = "iplot-guard-", 86400, 8192  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
 SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasattr(socket.socket, "sendmsg") else ())),
@@ -363,7 +363,7 @@ class Guard:
         opener = os.open
 
         def opening_at(path: Any, flags: int, *args: Any, dir_fd: Any = None, **kwargs: Any) -> Any:  # open 事件不帶 dir_fd：在這裡照它真正指的位置看
-            if dir_fd is not None and not getattr(self._busy, "on", False) and self.who() and (changes(None, flags) or flags & DIRECTORY):
+            if dir_fd is not None and not getattr(self._busy, "on", False) and self.who():  # 讀也一樣：照目前資料夾猜會被騙（PR #57）
                 self.outside(path, dir_fd)
             return opener(path, flags, *args, dir_fd=dir_fd, **kwargs)
         for place in (os, sys.modules.get("posix")):

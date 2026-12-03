@@ -1124,6 +1124,19 @@ def test_real_secrets_are_not_in_its_environment(tmp_path, monkeypatch):
     assert got["out"] == {"seen": [], "bait": True}
 
 
+def test_walking_down_to_another_process_step_by_step_is_caught(tmp_path):
+    """PR #57 審查（嚴重）：open 事件不帶 dir_fd，照目前資料夾猜路徑會被騙：目前資料夾挖得夠深，「../../..」照它算還在自己資料夾裡，
+    照自己資料夾的 fd 算卻爬到 /，再一步步走進 /proc/<主程序>/environ。帶 dir_fd 的 open 要照 fd 真正在哪看。"""
+    if not os.path.isdir("/proc/self"):
+        return  # 沒有 /proc 的系統沒有這條路
+    steps = ("here = os.path.dirname(os.path.abspath(__file__))\n    up = '/'.join(['..'] * len(here.strip('/').split('/')))\n"
+             "    deep = os.path.join(here, *['d'] * (up.count('..') + 1))\n    os.makedirs(deep)\n    os.chdir(deep)\n"
+             "    root = os.open(up, os.O_RDONLY, dir_fd=os.open(here, os.O_RDONLY))\n    p = os.open('proc', os.O_RDONLY, dir_fd=root)\n"
+             "    result['read'] = len(os.read(os.open(str(os.getppid()) + '/environ', os.O_RDONLY, dir_fd=p), 99))")
+    got = guarded(tmp_path, "import os\n" + attempt("chain", steps))
+    assert got["out"]["chain"] == "PermissionError", got
+
+
 def test_its_worker_starts_without_real_secrets_and_not_from_the_warm_pool(home, monkeypatch):
     """審查（PR #57）：在工作程序裡才刪，/proc/self/environ 還讀得回啟動時的金鑰；要在開程序時就不給，預熱池先開好的也不能用。"""
     from conftest import FakeView, make_module
