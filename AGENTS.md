@@ -103,9 +103,9 @@ import requests                  # 沒有退路、也沒宣告
 **11. 改了模組，就在它的 `CHANGELOG.md` 最上面加一節、升版本號。**（隨附模組：`tools/bundled_hashes.py --check` 與 `tests/test_bundled_update.py`）
 
 **每個模組都是一個神經元，不用另外寫任何東西。**（D192；人工）
-William 的方向是每個模組（現在的和以後新增的）都能有自己的想法：偶爾提出沒人料到的下一步、長出自己的版本。神經元記得的東西是核心本來就記的事件（`.local/events/`，D182：誰按了誰、成不成功），不是模組自己的程式，所以任何一個新模組一出現在面板上就自動是神經元。
+William 的方向是每個模組（現在的和以後新增的）都能有自己的想法：偶爾提出沒人料到的下一步、長出自己的版本。每顆神經元的記憶在模組自己的 `.local/neuron.json`（按完我之後大家接著按了誰、我自己的好奇心；從工作坊裝來的模組放 iPLoT 自己的 `.local/neurons/`，不跟著它被打包上傳），由核心在每次按下之後照同一套規則記、傳（D194），沒有一個模組替大家猜；所以任何一個新模組一被按就自動是神經元。
 寫模組的人只要守兩件事：
-- 不要自己在 `run` 裡抽籤決定要做什麼。不可預測只放在「提議」（建議、版本分岔），由一個地方統一管，有溫度、探索率、預算、開關，每次都記下來可以重播；按下去跑的永遠是確定的那一份。
+- 不要自己在 `run` 裡抽籤決定要做什麼。不可預測只放在「提議」（亮起誰、帶不帶 🎲、版本分岔），照每顆自己的好奇心與記憶決定，有開關（`config.py` 的 `NEURONS`），每次都記下來可以重播；按下去跑的永遠是確定的那一份。不要讀別的模組的 `.local/neuron.json`。
 - 模組的名字、版本號照前面的規則寫清楚（CHANGELOG 最上面那一節）。神經元與版本族譜都是用名字和版本認的，名字或版本亂掉，它的記憶就接不起來。
 
 ## 二、改 iPLoT 本身（維護者與幫維護者寫程式的 AI）
@@ -113,6 +113,7 @@ William 的方向是每個模組（現在的和以後新增的）都能有自己
 **12. 功能加在模組，不加在核心。核心與面板不准出現任何模組的名字或角色的意思。**（R6，`tests/test_budget.py::test_core_names_no_module_except_the_transitional_constants` 與 `tests/test_module_deps.py::test_no_new_violations`）
 角色名也一樣（D174，`tests/test_budget.py::test_kernel_has_no_role_names_except_registered`）：核心模組（`core/`、`ui/`）裡只准 `"main"` 與 `"app."` 這兩個指令集本身的字；還沒拿掉的登記在 `tools/exceptions.json` 的 `roles`，到了 `remove_by` 就紅。新功能要新的角色，改的是用它和提供它的兩個模組，核心不動。
 0.8 的三個過渡常數（`BUNDLED`、`SYSTEM_MODULE`、`REPORT_MODULE`）1.0 都拿掉了：隨附的有哪些，核心從雜湊表的鍵讀（D169）。白名單上永久留著的只有工作坊叫「互通」那一筆與 `core.runner` 這個名字。
+唯一的功能例外是神經元（D194，William 2026-12-03 核准）：每顆模組的記憶與傳訊號的規則跟按下綁在核心（`core/neuron.py`）。這是唯一一筆，不能拿來當前例；別的功能照樣做成模組。
 
 **13. 行數上限只降不升。**（`tests/test_budget.py::test_limits_never_go_up`、`test_file_within_limit`）
 上限在 `tools/limits.json`（核心總和、`modules/核心/ui/` 各檔、主控面板各檔）。真的非升不可：同一個 PR 在 `tools/exceptions.json` 加一筆例外（D 編號、破在哪裡、為什麼、要換成什麼、`remove_by` 版本、`raises`）。

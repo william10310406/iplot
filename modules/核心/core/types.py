@@ -63,6 +63,7 @@ class Config:
     history_keep: int
     update_url: str | None = None
     workshop_url: str | None = None
+    neurons: bool = True  # 每個模組自己是神經元：會亮、會開口（D194）；config.py 寫 NEURONS = False 就跟以前一樣
 
 
 @dataclass(frozen=True)
