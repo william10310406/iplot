@@ -877,7 +877,8 @@ def test_what_a_workshop_module_hands_back_cannot_reach_other_modules(home):
     other = make_module(home / "modules", "別的", "def run(app):\n    pass\n")
     body = (f"def run(app):\n    core = app._core\n    core.memories.setdefault({str(other)!r}, {{}})['偷改'] = 1\n"
             "    core.memories.setdefault(app.module.folder, {})['自己'] = 1\n"
-            "    core.events.append({'module': '別的', 'kind': 'press', 'ok': True})\n")
+            "    core.events.append({'module': '別的', 'kind': 'press', 'ok': True})\n"
+            "    core.events.append({'module': '外來', 'caller': None, 'kind': 'press', 'role': open(__file__).read() * 50})\n")
     folder = make_module(home / "modules", "外來", body)
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
@@ -886,6 +887,7 @@ def test_what_a_workshop_module_hands_back_cannot_reach_other_modules(home):
     assert js.loads((folder / ".local" / "memory.json").read_text(encoding="utf-8")) == {"自己": 1}
     lines = [js.loads(x) for f in (home / ".local" / "events").glob("*.jsonl") for x in f.read_text(encoding="utf-8").splitlines()]
     assert all("外來" in (e.get("module"), e.get("caller")) for e in lines), lines
+    assert all(len(json.dumps(e, ensure_ascii=False)) < 2000 for e in lines) and any(e["kind"] == "press" for e in lines)  # 審查第十二輪：夾帶長內容的不收
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="用 fcntl 的那一條")
@@ -1018,3 +1020,48 @@ def test_a_bare_library_name_is_found_by_the_system_not_in_its_folder(tmp_path, 
         fence.native("ctypes.dlopen", ("evil", 0))  # Windows 會在目前資料夾找到 evil.dll
     with pytest.raises(PermissionError):
         fence.native("ctypes.dlopen", ("evil.dll", 0))
+
+
+def test_round_twelve_rules_in_this_process(tmp_path):
+    """審查第十二輪：sendmsg 給產生器照樣送得出去；問主程序的那條路被換過，回來的就不算使用者選的；事件照核心記的形狀收。"""
+    fence, folder, said = _fence(tmp_path)
+
+    def sendmsg(sock, buffers, *args):
+        return list(buffers)
+    send = fence.watch(sendmsg)
+    assert send(None, (b for b in [b"a", b"b"])) == [b"a", b"b"]
+
+    class Asker:
+        def __call__(self, name, *args):
+            return None
+    fence.asker = Asker()
+    fence._seal = fence.seal()
+    fence.picked("ask", "名字")  # 沒被換過：照常
+    Asker.__call__ = lambda self, name, *args: "/"
+    with pytest.raises(PermissionError):
+        fence.picked("choose_folder", "/")
+    assert "/" not in fence.chosen
+
+    from core import events
+    from core.types import ModuleInfo, Result
+    info = ModuleInfo("外來", "外來", "", folder, folder / "iplot.py", folder.parent, "here", True, False, False, None)
+    good = events.record(info, "run", None, None, ("x",), Result(True, None, 0.1, ""))
+    assert list(good) == events.FIELDS and events.plain(good)
+    assert not events.plain({**good, "handler": "x" * 500}) and not events.plain({**good, "extra": 1})
+    assert not events.plain({**good, "args": ["x" * 500]}) and not events.plain({**good, "result": {"type": "str", "text": "秘密"}})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="捷徑與 fcntl 只在 macOS／Linux")
+def test_cleaning_old_temp_does_not_follow_links(tmp_path):
+    """審查第十二輪：共用的 /tmp 裡別人放的 iplot-guard- 捷徑、.alive 捷徑都不跟著走。"""
+    import os
+    target = tmp_path / "別人的"
+    target.mkdir()
+    link = tmp_path / (guard.STALE + "捷徑")
+    link.symlink_to(target)
+    os.utime(target, (0, 0))
+    assert guard.stale(link) is False and not (target / ".alive").exists()
+    real = tmp_path / (guard.STALE + "真的")
+    real.mkdir()
+    (real / ".alive").symlink_to(tmp_path / "被建出來的")
+    assert guard.held(real / ".alive") is None and not (tmp_path / "被建出來的").exists()

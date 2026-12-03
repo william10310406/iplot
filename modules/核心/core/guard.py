@@ -192,11 +192,17 @@ def changes(mode: Any, flags: Any) -> bool:
     return any(c in mode for c in "wax+") if isinstance(mode, str) else isinstance(flags, int) and bool(flags & WRITING)
 
 
+def outsider(home: Path, folder: Path) -> bool:
+    """從工作坊裝來的（自己或上層有 .origin）。先解開捷徑；不在 home 底下的（ROOTS 加的）一路往上找。"""
+    chain, top = [(folder := folder.resolve()), *folder.parents], home.resolve()
+    return any((f / ".origin").exists() for f in (chain[:chain.index(top)] if top in chain else chain))
+
+
 def held(path: Path, take: bool = False) -> Any:
     """鎖 path（take：拿著不放，程序結束才放掉）；不拿的時候回別人是不是正拿著。沒有 fcntl（Windows）：開著的檔本來就刪不掉。"""
     try:
         import fcntl
-        f = open(path, "a")  # noqa: SIM115  take 的時候要一直開著，程序結束才放鎖
+        f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600), "a")  # 不跟著捷徑走；take 的時候要一直開著
     except (ImportError, OSError):
         return None
     try:
@@ -212,7 +218,10 @@ def held(path: Path, take: bool = False) -> Any:
 
 def stale(folder: Path, held: Callable = held) -> bool:
     """上次以前的暫存可以清了嗎：放了一天以上、那個程序也不在了；不知道它在不在（沒有 fcntl）就等一個禮拜。"""
-    age, state = time.time() - folder.stat().st_mtime, held(folder / ".alive")
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != getattr(os, "getuid", lambda: info.st_uid)():  # 只清自己的真資料夾，不跟別人放的捷徑走
+        return False
+    age, state = time.time() - info.st_mtime, held(folder / ".alive")
     return (age > DAY and state is False) or (age > 7 * DAY and state is None)
 
 
@@ -249,11 +258,14 @@ class Guard:
         self._count = 0  # 這次執行被擋幾次
         self._wrapped: list[tuple] = []  # 包上去的每一層：(物件, 名字, 原本的, 包好的)
         self._sent: Any = weakref.WeakKeyDictionary()  # 每個連線送過的（看拆開送的誘餌與代理要求）
-        self._foreign: dict[str, bool] = {}  # 每個資料夾是不是別的工作坊模組的
+        self._foreign: dict[str, bool] = {}
+        self.asker: Any = None  # worker 給的：問主程序（選檔案、選資料夾）的那個物件  # 每個資料夾是不是別的工作坊模組的
         self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
 
     def picked(self, name: str, result: Any) -> Any:
         """使用者在選檔案、選資料夾的對話框親手選的，可以寫（那是使用者叫它動的，不是它自己去動別人的）。"""
+        if self._seal and self.seal() != self._seal:  # 問主程序的那條路被換過：回來的不是使用者選的
+            self.caught("tamper", name)
         if name in ("choose_files", "choose_folder") and result and not self.who():  # 它自己摸到守門來叫的不算
             for path in result if isinstance(result, (list, tuple)) else [result]:
                 self.chosen += both(Path(path))
@@ -344,7 +356,13 @@ class Guard:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
         return (tuple(getattr(o, n, None) is new for o, n, _, new in self._wrapped), len(self._wrapped), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
-                self._agrees("chosen", self.chosen) and self._agrees("ips", self.ips), self._note, self._agrees)
+                self._agrees("chosen", self.chosen) and self._agrees("ips", self.ips), self._note, self._agrees, self.asking())
+
+    def asking(self) -> tuple:
+        """問主程序的那條路（worker 的 Remote 與它的 pipe）：類別上的函式、實例上掛的東西都不能被換。"""
+        asker, pipe = self.asker, getattr(self.asker, "pipe", None)
+        return (id(asker), tuple(vars(type(asker)).values()), tuple(map(id, vars(asker).values())) if hasattr(asker, "__dict__") else (),
+                id(pipe), tuple(vars(type(pipe)).values()), tuple(map(id, vars(pipe).values())) if hasattr(pipe, "__dict__") else ())
 
     @staticmethod
     def ledger() -> tuple[Callable, Callable]:
@@ -376,13 +394,9 @@ class Guard:
         return "other" if path.startswith(self.home) else ""
 
     def foreign(self, path: str) -> bool:
-        """這個檔是不是在別的從工作坊裝來的模組裡（上層到 iPLoT 資料夾之間有 .origin；跟 worker.outsider 同一套）。"""
-        folder = os.path.dirname(path)
-        if folder not in self._foreign:
-            f, found = Path(folder), False
-            while not found and str(f) + os.sep not in self.home and f != f.parent:  # 只看到 iPLoT 資料夾為止
-                found, f = (f / ".origin").exists(), f.parent
-            self._foreign[folder] = found
+        """這個檔是不是在別的從工作坊裝來的模組裡（跟工作程序決定要不要守用同一個 outsider）。"""
+        if (folder := os.path.dirname(path)) not in self._foreign:
+            self._foreign[folder] = outsider(Path(self.home[0]), Path(folder))
         return self._foreign[folder]
 
     def who(self, frame: Any = None) -> bool:
@@ -624,8 +638,9 @@ class Guard:
         guard = self
 
         def sending(sock: Any, data: Any, *args: Any) -> Any:
-            raw = bytes(data) if send.__name__ != "sendmsg" else b"".join(map(bytes, data))
+            data = list(data) if send.__name__ == "sendmsg" else data  # sendmsg 可以給產生器：先接住，不然看過就送不出去
             if not getattr(guard._busy, "on", False) and guard.who():
+                raw = bytes(data) if send.__name__ != "sendmsg" else b"".join(map(bytes, data))
                 head, tail = b"", b""
                 with contextlib.suppress(TypeError):  # 同一個連線送過的：開頭幾 KB 與最後一小段（拆成好幾次送也接得起來）
                     head, tail = guard._sent.get(sock, (head, tail))

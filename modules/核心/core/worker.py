@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import guard, memory, runner, scan
+from . import events, guard, memory, runner, scan
 from .app import App
 from .pipe import Pipe
 from .text import T
@@ -25,6 +25,7 @@ from .types import ErrorInfo, ModuleInfo, Result
 ENTRY = "import sys; sys.path[:] = [sys.argv[1]] + [p for p in sys.path if p]; from core import worker; worker.main()"
 # 工作程序可以要主程序做的事：面板的對話框與訊息區、重掃、開始跑另一個模組（不等它）
 # memory：要某個模組存著的 memory（JSON 文字，D178、D184：用到才拿，主程序讀它的 .local/memory.json）
+LIMIT = 1000  # 工作坊裝來的模組一次最多交回幾筆事件
 SERVED = ("log", "report", "ask", "confirm", "choose_files", "choose_folder", "rescan", "start", "paging", "restart", "memory")
 
 
@@ -60,7 +61,7 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         if outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
             found = {f: t for f, t in found.items() if Path(f).resolve() == info.folder.resolve()}
             bad = [f for f in bad if Path(f).resolve() == info.folder.resolve()]
-            noted = [e for e in noted if isinstance(e, dict) and info.name in (e.get("module"), e.get("caller"))]
+            noted = [e for e in noted[:LIMIT] if events.plain(e) and info.name in (e["module"], e["caller"])]  # 照核心記的形狀，值都是短的
         core.keep(found, bad)
         core.note(noted)
     except (EOFError, OSError):
@@ -70,10 +71,7 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     return result
 
 
-def outsider(home: Path, folder: Path) -> bool:
-    """從工作坊裝來的（自己或上層有 .origin）。先解開捷徑；不在 home 底下的（ROOTS 加的）一路往上找。"""
-    chain, top = [(folder := folder.resolve()), *folder.parents], home.resolve()
-    return any((f / ".origin").exists() for f in (chain[:chain.index(top)] if top in chain else chain))
+outsider = guard.outsider  # 從工作坊裝來的：守門與這裡用同一套判斷
 
 
 def _serve(core: Any, pipe: Pipe, n: int, name: str, args: tuple) -> None:
@@ -161,6 +159,8 @@ def serve(pipe: Pipe) -> None:
     sys.path.insert(1, str(home / "lib"))
     fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider(home, info.folder) else None  # D196
     ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
+    if fence:
+        fence.asker = remote
     core = Core(home, job["config"], RemoteView(ask, job.get("panel")), job["safe"], remote=remote)
     core.memories = memory.Memories(lambda folder: remote("memory", folder), job["memories"])
     scan.METAS.update(job.get("metas", {}))
