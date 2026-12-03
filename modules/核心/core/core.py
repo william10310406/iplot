@@ -185,19 +185,20 @@ class Core:
         with self._neuron_lock:  # 兩個按下同時結束：一次只交接一個，連結次數不會掉
             if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
                 try:  # 上一顆寫不了（唯讀的位置、剛被移走）不連累這一顆
-                    neuron.write(mind := self._mind(last[0].folder), neuron.learn(neuron.read(mind), info.name))
+                    neuron.write(mind := self._mind(last[0].folder), neuron.mark(neuron.learn(neuron.read(mind), info.name), last[1]))
                 except (OSError, ValueError, ArithmeticError) as exc:
                     self._neuron_failed(last[0].folder, exc)
             lit, said = [], None
             try:
                 mind = self._mind(info.folder)
                 state, seed, names = neuron.read(mind), secrets.randbits(32), sorted(set(mods) - {info.name})
-                replay = {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names}
-                lit = neuron.fire(state, names, seed)  # 只提這一層現在還在的；不在的連結留著不丟
+                pulls = {n: neuron.pull(neuron.read(self._mind(mods[n].folder, make=False)), now) for n in names}  # 收到的每一顆照自己的記憶回應
+                replay = {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names, "pull": pulls}
+                lit = neuron.fire(state, names, seed, pulls)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
                 if neuron.settle(state) | bool(said):  # 還沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
                     state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
-                    neuron.write(mind, state, {**replay, "lit": lit})  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算
+                    neuron.write(mind, neuron.mark(state, now), {**replay, "lit": lit})  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
                 lit, said = [], None
                 self._neuron_failed(info.folder, exc)
@@ -221,12 +222,14 @@ class Core:
             seq = self._seq
         self._send(info, [], seq)
 
-    def _mind(self, folder: Path) -> Path:
+    def _mind(self, folder: Path, make: bool = True) -> Path:
         """這顆神經元的記憶放哪：平常是模組自己的資料夾；從工作坊裝來的（有 .origin）放 iPLoT 自己的 .local/neurons/，
         不放進別人寫的模組的資料夾，免得跟著它被打包、上傳。這不是沙盒：模組跟使用者同一個身分在跑，真要讀還是讀得到。"""
         if not (folder / ".origin").exists():
             return folder
-        (mind := self.home / ".local" / "neurons" / hashlib.sha256(str(folder).encode()).hexdigest()[:16]).mkdir(parents=True, exist_ok=True)
+        mind = self.home / ".local" / "neurons" / hashlib.sha256(str(folder).encode()).hexdigest()[:16]
+        if make:  # 只是問它多想被用（make=False）就不替它建資料夾
+            mind.mkdir(parents=True, exist_ok=True)
         return mind
 
     def _send(self, info: ModuleInfo, lit: list, seq: int) -> None:
