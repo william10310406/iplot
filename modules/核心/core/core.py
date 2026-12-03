@@ -158,11 +158,10 @@ class Core:
                 try:  # 出錯的那一次不算，只把上一次的亮光熄掉，不讓人以為是它提的
                     if result.ok:
                         self.fire(info)
-                    elif self._lit and (signal := getattr(self.view, "signal", None)) is not None:
-                        self._lit = False
-                        signal(info, [])
+                    else:
+                        self.dark(info)
                 except Exception as exc:  # noqa: BLE001  面板的 signal 是別人的程式：出什麼錯都不讓成功的按下變成錯誤
-                    self._neuron_failed(info.folder, exc)
+                    self._neuron_failed(("panel", info.folder), exc)  # 跟這個資料夾的讀寫錯誤分開記
             return result
         finally:
             self.running.remove(info)
@@ -202,7 +201,14 @@ class Core:
             if said:
                 self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
 
-    def _neuron_failed(self, folder: Path, exc: Exception) -> None:
+    def dark(self, info: ModuleInfo) -> None:
+        """失敗的按下：畫面上還亮著上一顆的提議就熄掉，不讓人以為是 info 提的。跟 fire 同一把鎖，訊號照順序到。"""
+        with self._neuron_lock:
+            if self._lit and (signal := getattr(self.view, "signal", None)) is not None:
+                self._lit = False
+                signal(info, [])
+
+    def _neuron_failed(self, folder: Path | tuple, exc: Exception) -> None:
         """神經元讀寫出錯：原因記進 logs/iplot.log，同一個資料夾只記一次，不每按一次就洗版。"""
         if folder not in self._mute:
             self._mute.add(folder)

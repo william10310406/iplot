@@ -315,6 +315,7 @@ iplot.init = (data) => {
 iplot.show = (scope) => {
   const text = JSON.stringify(scope);
   if (text === state.shown) return;
+  if (JSON.stringify(scope.crumbs) !== JSON.stringify(state.scope.crumbs)) state.glow = {};  // 換了一層：上一層的亮光不留
   state.scope = scope;
   state.shown = text;
   if (!find(state.selected)) state.selected = null;
