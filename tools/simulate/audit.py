@@ -176,7 +176,7 @@ AUDIT = """你在幫忙檢查模擬使用者的資料品質。下面是一個模
 {ops}"""
 
 
-def check(client, persona: dict, sess: dict, model: str = "claude-sonnet-5-5") -> dict:
+def check(client, persona: dict, sess: dict, model: str) -> dict:
     """只給這一段真的要做的那件事（一段只做 tasks 裡的一件），步數有上限，沒做完不算不一致。"""
     tasks = persona.get("tasks") or [persona.get("today")]
     t = sess.get("task")

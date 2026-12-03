@@ -40,6 +40,7 @@ NEW_MODULES = [
     ("借儀器", "登記借用研究室的儀器", "目前可以借：投影機、示波器 2 台。"),
 ]
 RUN = re.compile(r"^def run\(", re.M)
+MARK = "# ── 模擬：這一次第一次按會壞掉"  # 已經接過的不再接（--keep-home 下一段沿用同一個資料夾）
 FAIL_PATCH = '''
 
 # ── 模擬：這一次第一次按會壞掉（variety.py 加的，只在沙盒裡）──
@@ -89,7 +90,8 @@ class Variety:
         if not self.fail:
             return
         cands = sorted(p for p in (home / "modules").glob("*/iplot.py")
-                       if own(p, home) and p.parent.name not in getattr(rec, "own", ()) and RUN.search(p.read_text(encoding="utf-8", errors="replace")) and p.parent.name != "核心")
+                       if own(p, home) and p.parent.name not in getattr(rec, "own", ()) and MARK not in p.read_text(
+                           encoding="utf-8", errors="replace") and RUN.search(p.read_text(encoding="utf-8", errors="replace")) and p.parent.name != "核心")
         if not cands:
             return
         f = self.rng.choice(cands)
@@ -146,13 +148,9 @@ def from_attrs(attrs: dict, r: random.Random) -> str | None:
     """照格子抽的人物（grid.py）：樣子跟著他的屬性走，不另外亂抽。沒有屬性回 None。"""
     if not attrs:
         return None
-    picks = []
-    if attrs.get("會不會被打斷") == "會":
-        picks.append("被打斷")
-    if attrs.get("好奇心") == "高":
-        picks.append("好奇")
-    if "按錯" in str(attrs.get("操作習慣", "")):
-        picks.append("手快")
+    from grid import STYLE_OF  # noqa: PLC0415  屬性的字只寫在 grid.py 一處
+
+    picks = [style for (k, v), style in STYLE_OF.items() if attrs.get(k) == v]
     return r.choice(picks) if picks else "平常"
 
 

@@ -82,7 +82,7 @@ def append(dst: Path, src: Path, summary: list) -> None:
                 out.write(f.read_text(encoding="utf-8"))
     s = dst / "summary.json"
     old = json.loads(s.read_text(encoding="utf-8")) if s.exists() else []
-    s.write_text(json.dumps(old + summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    _save_json(s, old + summary)  # 寫到一半被殺掉也不會壞（同一天重跑要讀它）
 
 
 def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) -> list[dict]:
@@ -331,7 +331,7 @@ class Day:
         before = self.meter["usd"]
         for run in self.rng.sample(cands, min(2, len(cands), self.a.audit - len(self.audits))):
             s = sess[run]
-            v = {"persona": s["persona"], "run": run, **self.audit.check(self.client, by_id[s["persona"]], s)}
+            v = {"persona": s["persona"], "run": run, **self.audit.check(self.client, by_id[s["persona"]], s, AUDITOR)}
             self.audits.append(v)
             if v.get("reasonable") == "no":
                 fate[run] = "dropped"

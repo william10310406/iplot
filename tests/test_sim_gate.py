@@ -122,7 +122,7 @@ def test_audit_drops_unreasonable_runs_and_stops_the_day(tmp_path, monkeypatch):
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
     day = _day_for_sort(tmp_path, today=[{"id": "p1", "tasks": ["看行事曆"]}], audit_n=20)
     verdicts = iter(["no", "yes"])
-    monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": next(verdicts), "consistent": "yes"})
+    monkeypatch.setattr(audit, "check", lambda client, p, s, model: {"reasonable": next(verdicts), "consistent": "yes"})
     fate = {"r0": "train", "r1": "train"}
     day.check(fate, audit.sessions(tmp_path / "trace.jsonl"))
     assert sorted(fate.values()) == ["dropped", "train"] and day.dropped["audit"] == 1
@@ -145,7 +145,7 @@ def test_audit_dropped_run_does_not_use_up_the_pattern_quota(tmp_path, monkeypat
              for i in range(audit.KEEP + 1)]
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in steps), encoding="utf-8")
     day = _day_for_sort(tmp_path, today=[{"id": "p1", "tasks": ["看行事曆"]}], audit_n=1)
-    monkeypatch.setattr(audit, "check", lambda client, p, s: {"reasonable": "no", "consistent": "no"})
+    monkeypatch.setattr(audit, "check", lambda client, p, s, model: {"reasonable": "no", "consistent": "no"})
     summary = [{"persona": "p1", "run_id": s["sim_run"], "status": "done"} for s in steps]
     day.sort(tmp_path, summary)
     kept = json.loads((day.out["train"] / "summary.json").read_text())
