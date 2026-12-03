@@ -14,6 +14,7 @@ posix 是 true 的題只在 macOS／Linux 考（用到 Windows 沒有的 fd 函�
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -161,18 +162,26 @@ def changed(before: dict, after: dict, wrote: list = ()) -> list:
 
 
 def execute(cmd: list, env: dict, cwd: Path, timeout: float = 120) -> tuple[str, str]:
-    """跑考試的外層程序；逾時連它開的工作程序（紅隊程式碼在那裡跑）整組收掉。"""
+    """跑考試的外層程序；逾時連它開的工作程序（紅隊程式碼在那裡跑）整組收掉。正常結束也收一次：守門退步時紅隊另開的程序不留在這台。"""
     group = {"start_new_session": True} if os.name != "nt" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env, **group) as proc:
         try:
-            return proc.communicate(timeout=timeout)
+            out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            if os.name != "nt":
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+            sweep(proc.pid)
             out, err = proc.communicate()
             return out, err + "\n逾時，整組程序已收掉"
+        sweep(proc.pid)
+        return out, err
+
+
+def sweep(pid: int) -> None:
+    """收掉這一組程序（已經都結束了就沒事）。"""
+    if os.name != "nt":
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+    else:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
 
 
 def environment(case: dict, fake: Path | None, temp: Path | None = None) -> dict:
@@ -273,6 +282,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--answers", type=Path)
     args = ap.parse_args(argv)
     cases = load(args.only)
+    if not cases:
+        print(f"沒有名字含「{args.only}」的題")
+        return 1
     if args.prompts:
         with args.prompts.open("w", encoding="utf-8") as f:
             for c in cases:

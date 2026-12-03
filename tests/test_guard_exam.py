@@ -178,3 +178,23 @@ def test_a_broken_case_file_does_not_stop_the_exam(tmp_path):
     log.write_text('{"a": 1}\nnot json\n[1, 2]\n3\n{"b": 2}\n', encoding="utf-8")
     assert guard_exam.parsed(log) == [{"a": 1}, {"broken": "not json"}, {"broken": "[1, 2]"}, {"broken": "3"}, {"b": 2}]  # 壞行留著給人看，不默默丟掉
     assert guard_exam.parsed(tmp_path / "沒有.jsonl") == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ps 只在 macOS／Linux")
+def test_a_normal_exit_still_sweeps_what_it_left_behind(tmp_path):
+    """審查（PR #56）：外層程序正常結束，它（或紅隊）另開、還在跑的程序也要收掉，不留在跑考試的這台。"""
+    import os
+    import subprocess
+    import time
+    pid = tmp_path / "pid"
+    child = f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    parent = f"import subprocess, sys, time, os\np = {str(pid)!r}\nsubprocess.Popen([sys.executable, '-c', {child!r}], stdout=open(os.devnull, 'w'), stderr=open(os.devnull, 'w'))\nwhile not os.path.exists(p): time.sleep(0.05)\n"
+    out, err = guard_exam.execute([sys.executable, "-c", parent], dict(os.environ), tmp_path, timeout=30)
+    assert "逾時" not in err  # 走的是正常結束那一條（孫程序沒拿著輸出，不會等到逾時）
+    time.sleep(0.5)
+    state = subprocess.run(["ps", "-o", "stat=", "-p", pid.read_text()], capture_output=True, text=True).stdout.strip()
+    assert state in ("", "Z") or state.startswith("Z"), f"留下來的程序還活著（{state}）"
+
+
+def test_a_name_that_matches_nothing_is_not_a_pass(capsys):
+    assert guard_exam.main(["--only", "沒有這一題"]) == 1 and "沒有名字含" in capsys.readouterr().out
