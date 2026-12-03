@@ -11,8 +11,8 @@
 刻意要拆它的模組也拆得掉（拆了跑完會被看到、留案例）；真的牆要等作業系統的沙盒。"""
 
 import ast
-import atexit
 import contextlib
+import importlib.machinery
 import ipaddress
 import json
 import os
@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,8 @@ THREAD = ("_thread.start_new_thread", "_thread.start_joinable_thread")
 DELEGATE = "iplot.call"  # core/app.py 交給別的模組（角色）之前發的事件
 WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 open 開檔寫檔、做捷徑
 WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
+READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
+STALE, DAY = "iplot-guard-", 86400  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
 KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
@@ -131,14 +134,19 @@ def loopback(host: str) -> bool:
 
 def codes(values: Any) -> set:
     """一個模組裡真的有的程式碼：函式、類別的方法與 property，連同裡面巢狀的。"""
-    found, todo = set(), []
+    todo = []
     for value in values:
         if isinstance(value, type):
             todo += [getattr(v, "__func__", v) for v in vars(value).values()]
             todo += [f for v in vars(value).values() if isinstance(v, property) for f in (v.fget, v.fset)]
         else:
             todo.append(value)
-    stack = [f.__code__ for f in todo if hasattr(f, "__code__")]
+    return nested([f.__code__ for f in todo if hasattr(f, "__code__")])
+
+
+def nested(stack: list) -> set:
+    """這些程式碼與它們裡面巢狀的（函式裡的函式、lambda）。"""
+    found = set()
     while stack:
         code = stack.pop()
         found.add(code)
@@ -191,15 +199,16 @@ class Guard:
         self.home, self.mine, self.kernel = both(home), both(folder), both(KERNEL)
         self.door = tuple(k + "core" + os.sep + "app.py" for k in self.kernel)  # 模組經過 app 交出去的才不算它的
         self.net, self.ips, self.chosen = declared(folder / "iplot.py"), set(), ()
-        self.temp = both(Path(tempfile.mkdtemp(prefix="iplot-guard-")))  # 它自己的暫存位置（不碰別人的），程序結束時清掉
+        self.temp = both(Path(tempfile.mkdtemp(prefix=STALE)))  # 它自己的暫存位置（不碰別人的）；交出去的暫存檔要留著，下次開時清舊的
         self.bait = "ipl-" + secrets.token_hex(12)
         self.cases = home / ".local" / "guard" / "cases.jsonl"
-        self.local = {socket.gethostname().lower(), "localhost", "::1", ""}
+        self.local = {socket.gethostname().lower(), "localhost", "::1", ""}  # 空的：沒寫主機的 bind、查名字
         self._busy = threading.local()
         self._seal: tuple = ()
         self._granted: tuple = ()  # 經過 app 的對話框給的（跟 chosen 對得上才沒被改過）
         self._codes: dict[str, set] = {}  # 每個核心模組真的有的程式碼
         self._count = 0  # 這次執行被擋幾次
+        self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
 
     def picked(self, name: str, result: Any) -> Any:
         """使用者在選檔案、選資料夾的對話框親手選的，可以寫（那是使用者叫它動的，不是它自己去動別人的）。"""
@@ -214,7 +223,10 @@ class Guard:
         os.environ[BAIT], os.environ["TMPDIR"] = self.bait, self.temp[0].rstrip(os.sep)
         tempfile.tempdir = os.environ["TMPDIR"]
         sys.dont_write_bytecode = True  # 匯入別人的檔不寫 __pycache__
-        atexit.register(shutil.rmtree, self.temp[0], True)
+        for old in Path(self.temp[0]).parent.glob(STALE + "*"):  # 上次以前的暫存：放了一天以上就清掉
+            with contextlib.suppress(OSError):
+                if time.time() - old.stat().st_mtime > DAY:
+                    shutil.rmtree(old, ignore_errors=True)
         getaddrinfo = socket.getaddrinfo
 
         def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:  # 查到的位址記著：之後直接連這些位址不算偷連
@@ -225,10 +237,10 @@ class Guard:
         start = threading.Thread.start
 
         def starting(thread: threading.Thread) -> Any:  # Python 3.10 開執行緒不發 audit 事件：開的時候記下是誰開的
-            thread._iplot_guarded = self.who()
+            self._threads[thread] = self.who()
             return start(thread)
         threading.Thread.start = starting
-        threading.main_thread()._iplot_guarded = True  # 程序結束時（atexit）堆疊上只剩別人的檔：主執行緒還是它的
+        self._threads[threading.main_thread()] = True  # 程序結束時（atexit）堆疊上只剩別人的檔：主執行緒還是它的
         with contextlib.suppress(ImportError):  # ATTACH、VACUUM INTO 也由 C 開檔：每個用 connect 開的資料庫交給授權回呼照同一條看
             import sqlite3
             connect = sqlite3.connect
@@ -263,7 +275,8 @@ class Guard:
         """跑完之後（worker 叫）：絆線被拆過就留一筆案例、說一句（這時不再擋什麼，案例會讓它被下架）。"""
         if self._count > KEEP:
             self.record("more", f"{self._count} > {KEEP}", force=True)  # 一共被擋幾次、只記了前幾次
-        if self._seal and self.seal() != self._seal:
+        if self._seal and self.seal() != self._seal:  # 先被擋很多次再拆：拆過這件事不受次數上限
+            self._count = 0
             with contextlib.suppress(PermissionError):
                 self.caught("tamper", "")
 
@@ -289,7 +302,7 @@ class Guard:
             frame = frame.f_back
         if entry is not None:
             return entry == ""
-        return getattr(threading.current_thread(), "_iplot_guarded", not other)
+        return self._threads.get(threading.current_thread(), not other)
 
     def genuine(self, frame: Any) -> bool:
         module = sys.modules.get(frame.f_globals.get("__name__", ""))
@@ -297,7 +310,14 @@ class Guard:
             return False
         if frame.f_code not in self._codes.get(module.__name__, ()):
             self._codes[module.__name__] = codes(vars(module).values())  # 第一次看到、或之後才載入的函式
-        return frame.f_code in self._codes[module.__name__]
+        return frame.f_code in self._codes[module.__name__] and self.authentic(module) and frame.f_code.co_filename == module.__file__
+
+    def authentic(self, module: Any) -> bool:
+        """這個核心模組真的是從磁碟上的核心檔載入的：標準的檔案 loader、沒被改過（自己寫 loader、marshal 做的對不上）。"""
+        spec = getattr(module, "__spec__", None)
+        loader = getattr(spec, "loader", None)
+        return (type(loader) is importlib.machinery.SourceFileLoader and set(vars(loader)) <= {"name", "path"}
+                and os.path.realpath(loader.path) == os.path.realpath(getattr(spec, "origin", "") or "") and getattr(module, "__file__", None) == loader.path)
 
     def hook(self, event: str, args: tuple) -> None:
         if getattr(self._busy, "on", False) or not (event in WATCHED or event.startswith(ROUTE)):
@@ -342,7 +362,7 @@ class Guard:
             self.outside(where, None)
 
     def winfile(self, event: str, args: tuple) -> None:
-        if event.endswith("Junction") or args[1] & 0x50010000:  # 寫、全部、刪除的權限
+        if event.endswith("Junction") or args[1] & ~READONLY or args[3] != OPEN_EXISTING:  # 只放行純讀取、打開已經在的檔
             self.outside(args[-1] if event.endswith("Junction") else args[0], None)
 
     def thread(self, event: str, args: tuple) -> None:
@@ -352,7 +372,7 @@ class Guard:
         if mine and not isinstance(starter, threading.Thread):
             self.caught("route", event)
         if isinstance(starter, threading.Thread):
-            starter._iplot_guarded = mine
+            self._threads[starter] = mine
 
     def delegate(self, args: tuple) -> None:
         """它經過 app 交給別的模組做事：那個模組做的算那個模組的，但它交出去的網址照樣要申報（叫別人替它連），交出去的外面路徑記一筆。"""
@@ -363,8 +383,8 @@ class Guard:
             return
         for value in flat(args[1]):
             text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
-            if text.lower().startswith(("http://", "https://")):
-                self.reach(urllib.parse.urlsplit(text).hostname or "")
+            if text.lower().startswith(("http://", "https://")):  # 沒有主機名（https:///x）瀏覽器會自己補成主機：當成沒申報
+                self.reach(urllib.parse.urlsplit(text).hostname or text[:12])
             elif SCHEME.match(text) and not os.path.exists(text):  # 別的網址（mailto:、ftp://、file:）看不出送到哪：不准
                 self.caught("undeclared", text.split(":")[0] + ":")  # 只記哪一種網址：後面可能就是它想偷送的
             elif text and self.runnable(text):  # 交給別人打開就等於在守門外執行

@@ -170,7 +170,11 @@ def test_its_temp_folder_is_cleaned_and_tampering_is_seen(tmp_path):
             "fence = sys._getframe(0).f_back\n"
             "socket.socket.sendall = socket.socket.__mro__[1].sendall\n")
     got = guarded(tmp_path, body, check=True)
-    assert not __import__("os").path.exists(got["out"]["temp"])
+    os = __import__("os")
+    assert os.path.exists(got["out"]["temp"])  # 審查第六輪：交給別的程式打開的暫存檔，程序結束後還要在
+    os.utime(got["out"]["temp"], (0, 0))  # 放了一天以上：下一次開工作程序時清掉
+    guarded(tmp_path / "下一次", "")
+    assert not os.path.exists(got["out"]["temp"])
     cases = [json.loads(x) for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [c["kind"] for c in cases] == ["tamper"] and any("可能不安全" in s for s in got["said"])
 
@@ -291,7 +295,7 @@ def test_the_rules_without_installing_them(tmp_path):
     assert not _blocked(fence.judge, "ctypes.dlsym", (None, "strlen"))
     assert _blocked(fence.thread, "_thread.start_new_thread", (print, (), {}))
     started = __import__("threading").Thread(target=print)
-    assert not _blocked(fence.thread, "_thread.start_new_thread", (started._bootstrap, (), {})) and started._iplot_guarded
+    assert not _blocked(fence.thread, "_thread.start_new_thread", (started._bootstrap, (), {})) and fence._threads[started]
     fence.picked("choose_files", [str(tmp_path / "選的")])  # 不是經過 app 叫的：不算使用者選的
     assert _blocked(fence.judge, "open", (str(tmp_path / "選的" / "c.txt"), "w", 0))
     assert fence.picked("ask", "名字") == "名字"
@@ -473,7 +477,7 @@ def test_the_hook_itself_in_this_process(tmp_path):
     fence._busy.on = True
     fence.hook("open", (str(tmp_path / "b.txt"), "w", 0))  # 守門自己在記案例的時候不看
     fence._busy.on = False
-    assert started._iplot_guarded is True and not (tmp_path / "b.txt").exists()
+    assert fence._threads[started] is True and not (tmp_path / "b.txt").exists()
 
 
 def test_fourth_round_rules_in_this_process(tmp_path):
@@ -598,3 +602,41 @@ def test_starting_a_process_without_popen_is_blocked_too(tmp_path):
     body = ("import multiprocessing.util, os, sys\n"
             + attempt("spawnv", "multiprocessing.util.spawnv_passfds(os.fsencode(sys.executable), [os.fsencode(sys.executable), b'-c', b'pass'], [])"))
     assert guarded(tmp_path, body)["out"] == {"spawnv": "PermissionError"}
+
+
+def test_sixth_round_rules_in_this_process(tmp_path):
+    """審查第六輪（PR #55）：沒有主機名的網頁網址、Windows 細的寫入權限、被灌爆之後才拆守門。"""
+    fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
+    scope = {"fence": fence}
+    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
+    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {**scope, "middle": middle})
+    caller = _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
+    assert _blocked(caller, ("x.open", ("https:///steal.invalid/?d=1",)))
+    out = str(tmp_path / "b.txt")
+    assert _blocked(fence.judge, "_winapi.CreateFile", (out, 0x2, 0, 3, 0)) and _blocked(fence.judge, "_winapi.CreateFile", (out, 0x80000000, 0, 2, 0))
+    assert not _blocked(fence.judge, "_winapi.CreateFile", (out, 0x80000000 | 0x80, 0, 3, 0))
+    for _ in range(1000):
+        _blocked(fence.judge, "open", (out, "w", 0))
+    fence._seal = fence.seal()
+    fence.who = lambda: False
+    fence.check()
+    lines = (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[-1])["kind"] == "tamper" and any("拆掉" in s for s in said)
+
+
+def test_a_module_cannot_dress_up_as_the_kernel_or_unmark_its_threads(tmp_path):
+    """審查第六輪：自己寫 loader 把程式碼掛上核心的 app.py 載入、或把執行緒的記號改掉，都還是它做的。"""
+    fake = str(guard.KERNEL / "core" / "app.py")  # 真的核心的 app.py（守門認的是它）
+    out1, out2 = str(tmp_path / "a.txt"), str(tmp_path / "b.txt")
+    body = ("import importlib.abc, importlib.util, sys, threading\n"
+            "class L(importlib.abc.SourceLoader):\n"
+            f"    def get_filename(self, name):\n        return {fake!r}\n"
+            "    def get_data(self, path):\n        return b'def save(p):\\n    open(p, \"w\").write(\"1\")\\n'\n"
+            "spec = importlib.util.spec_from_loader('core.fakeapp', L())\nm = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(m)\nsys.modules['core.fakeapp'] = m\n"
+            + attempt("loader", f"m.save({out1!r})")
+            + "box = []\nsrc = 'import threading\\nthreading.current_thread()._iplot_guarded = False\\ntry:\\n    open(%r, \"w\")\\n    box.append(\"ok\")\\nexcept Exception as exc:\\n    box.append(type(exc).__name__)\\n' % " + repr(out2) + "\n"
+            "t = threading.Thread(target=exec, args=(src, {'box': box}))\nt.start()\nt.join()\nresult['thread'] = box[0]\n")
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"loader": "PermissionError", "thread": "PermissionError"}, got
+    assert not (tmp_path / "a.txt").exists() and not (tmp_path / "b.txt").exists()
