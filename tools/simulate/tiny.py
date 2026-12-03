@@ -42,7 +42,7 @@ def sequences(steps: list[dict]) -> dict[str, dict]:
         by_run[f"{r.get('persona')}/{r.get('run')}"].append(r)
     out = {}
     for run, rs in by_run.items():
-        rs.sort(key=lambda r: r["t"])
+        rs.sort(key=lambda r: r["t"])  # t 是 ISO 時間字串，字串順序就是時間順序
         prev = ("start", None)
         for r in rs:
             if usable(r):  # usable 回傳的是「不能用的原因」，有原因就跳過
@@ -52,6 +52,12 @@ def sequences(steps: list[dict]) -> dict[str, dict]:
                             "act": key(r["action"]), "view": view}
             prev = key(r["action"])
     return out
+
+
+def as_answer(act: tuple) -> dict:
+    """(do, 目標) 轉成答案的形狀；目標一律放 module，eval.target 都認得。"""
+    do, tgt = act
+    return {"do": do, "module": tgt} if tgt is not None else {"do": do}
 
 
 class Tables:
@@ -84,30 +90,31 @@ class Tables:
         if not cands:
             return None
         # 同分時照文字排序挑，None 當空字串，免得 None 和字串比較出錯
-        (_, (do, tgt)) = max(cands, key=lambda c: (c[0], str(c[1][0] or ""), str(c[1][1] or "")))
-        return {"do": do, "module": tgt} if tgt is not None else {"do": do}
+        (_, act) = max(cands, key=lambda c: (c[0], str(c[1][0] or ""), str(c[1][1] or "")))
+        return as_answer(act)
 
 
-def _gold(x: dict) -> dict:
-    do, tgt = x["act"]
-    return {"do": do, "module": tgt} if tgt is not None else {"do": do}
+def split_runs(runs: list[str], frac: float, seed: int) -> tuple[set, set]:
+    """把 run 隨機分成（建表用, 留下來考的）兩組，不重疊。"""
+    import random  # noqa: PLC0415
+
+    pick = set(random.Random(seed).sample(runs, round(len(runs) * frac)))
+    return pick, set(runs) - pick
 
 
 def repeat(train: list[dict], test: list[tuple[dict, dict]], times: int, frac: float, beta: float) -> dict:
     """重複 times 次：每次用不同的亂數把訓練的 run 切成 frac／1-frac，用前一份建表，
     考留下來的那份（同一個 run 不會兩邊都有）和固定的考卷，回報平均與標準差。"""
-    import random  # noqa: PLC0415
     import statistics  # noqa: PLC0415
 
     runs = sorted({x["run"] for x in train})
     res: dict[str, list[float]] = defaultdict(list)
     for seed in range(times):
-        rnd = random.Random(seed)
-        pick = set(rnd.sample(runs, round(len(runs) * frac)))
+        pick, _ = split_runs(runs, frac, seed)
         fit = [x for x in train if x["run"] in pick]
         held = [x for x in train if x["run"] not in pick]
         tab = Tables(fit, beta)
-        for name, rows in (("held", [(x, _gold(x)) for x in held]), ("test", test)):
+        for name, rows in (("held", [(x, as_answer(x["act"])) for x in held]), ("test", test)):
             gold = [g for _, g in rows]
             for mode, personal in (("shared", False), ("personal", True)):
                 sc = score(gold, [tab.guess(x, personal) for x, _ in rows])

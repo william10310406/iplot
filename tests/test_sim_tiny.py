@@ -72,3 +72,16 @@ def test_repeat_splits_by_run_and_reports_mean_and_spread():
     out = tiny.repeat(train, [], times=5, frac=0.8, beta=5)
     assert out["times"] == 5 and out["runs"] == 10
     assert 0 <= out["held_shared"]["mean"] <= 1 and out["held_shared"]["sd"] >= 0
+
+
+def test_split_runs_never_puts_a_run_on_both_sides():
+    runs = [f"r{k}" for k in range(37)]
+    for seed in range(5):
+        fit, held = tiny.split_runs(runs, 0.8, seed)
+        assert not fit & held and fit | held == set(runs) and len(fit) == round(37 * 0.8)
+
+
+def test_repeat_scores_the_held_out_runs_with_the_table_built_from_the_others():
+    train = [{**_row("a", ("press", "車車")), "run": f"a/{k}"} for k in range(10)]
+    out = tiny.repeat(train, [], times=3, frac=0.8, beta=5)
+    assert out["held_shared"]["mean"] == 1.0  # 每個 run 都按車車，留下的那份一定全對
