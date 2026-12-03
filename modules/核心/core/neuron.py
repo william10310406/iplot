@@ -87,7 +87,7 @@ def halve(counts: dict) -> dict:
 
 def mark(state: dict, t: float) -> dict:
     """記下我自己在 t 被按了一次（照使用者這台電腦的鐘點）。同一次按下可能記兩次（自己亮的時候、被接著用的時候），比上次晚才算。"""
-    if t > float(state.get("seen", -1)):
+    if t > (seen := float(state.get("seen", -1))) or seen > t + 86400:  # 比現在晚一天以上的 seen 是時鐘曾被調到未來，不能讓它卡住
         hours = list(state.get("hours") or [0] * 24)
         hours[time.localtime(t).tm_hour] += 1
         state["seen"], state["hours"] = t, (hours if sum(hours) <= CAP else [h // 2 for h in hours])
@@ -113,15 +113,21 @@ def settle(state: dict, name: str | None = None) -> bool:
     return said is not None
 
 
+def ready(state: dict, names: list[str]) -> bool:
+    """往 names 連的次數夠多了，這一顆才有想法（亮、說話、去問鄰居多熱切都看這一個）。"""
+    out = state.get("out") if isinstance(state.get("out"), dict) else {}
+    return sum(int(out.get(n, 0)) for n in names) >= MIN_OUT
+
+
 def fire(state: dict, names: list[str], seed: int, pulls: dict | None = None) -> list[dict]:
     """這一顆發出訊號：連結最強的幾顆亮起來，亮度是連結占的比例；好奇的時候，最後一顆換成平常很少走的一條（帶骰子）。
     names 是可以亮的模組名字（不含自己）；pulls 是收到的每一顆自己有多熱切（pull 算的，沒寫的是 1），會放大或縮小傳過去的訊號。
     往外連的次數還太少就什麼都不亮。"""
     pulls = pulls or {}
     out = state.get("out") if isinstance(state.get("out"), dict) else {}
-    seen = {n: int(out.get(n, 0)) for n in names}
-    if sum(seen.values()) < MIN_OUT:
+    if not ready(state, names):
         return []
+    seen = {n: int(out.get(n, 0)) for n in names}
     weight = {n: (seen[n] + ALPHA) * pulls.get(n, 1.0) for n in names}
     total = sum(weight.values())
     order = sorted(names, key=lambda n: (-weight[n], n))

@@ -192,9 +192,8 @@ class Core:
             try:
                 mind = self._mind(info.folder)
                 state, seed, names = neuron.read(mind), secrets.randbits(32), sorted(set(mods) - {info.name})
-                had, out = bool(state), state.get("out") or {}
-                enough = sum(out.get(n, 0) for n in names) >= neuron.MIN_OUT  # 還沒有想法就不去問鄰居
-                pulls = {n: self._pull(mods[n].folder, now) for n in names} if enough else {}  # 收到的每一顆照自己的記憶回應
+                had = bool(state)  # 還沒有想法就不去問鄰居；收到的每一顆照自己的記憶回應
+                pulls = {n: self._pull(mods[n].folder, now) for n in names} if neuron.ready(state, names) else {}
                 replay = {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names, "pull": pulls}
                 lit = neuron.fire(state, names, seed, pulls)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)

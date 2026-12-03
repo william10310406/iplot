@@ -581,3 +581,14 @@ def test_a_module_with_a_memory_marks_every_press_even_without_an_idea(two):
     press(core, "甲")
     state = memory_of(two, "甲")
     assert state["seen"] == pytest.approx(time.time(), abs=60) and sum(state["hours"]) == 2
+
+
+def test_a_seen_stuck_in_the_future_does_not_freeze_the_tendency():
+    now = at_hour(9, 5)
+    state = neuron.mark({"seen": now + 365 * DAY}, now)  # 時鐘曾經被調到未來
+    assert state["seen"] == now and sum(state["hours"]) == 1
+
+
+def test_ready_is_the_one_place_that_says_a_neuron_has_ideas():
+    assert not neuron.ready({"out": {"B": 4, "Z": 9}}, NAMES) and neuron.ready({"out": {"B": 5}}, NAMES)
+    assert neuron.fire({"out": {"B": 4, "Z": 9}}, NAMES, seed=1) == []
