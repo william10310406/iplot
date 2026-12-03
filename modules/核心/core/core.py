@@ -155,7 +155,10 @@ class Core:
             elif not quiet:
                 self.view.log(T["done"].format(title=info.title, seconds=result.duration))
             if result.ok and user and role is None and handler == "run" and self.remote is None and self.config.neurons:  # 出錯的那一次不算
-                self.fire(info)
+                try:
+                    self.fire(info)
+                except Exception as exc:  # noqa: BLE001  面板的 signal 是別人的程式：出什麼錯都不讓成功的按下變成錯誤
+                    self._neuron_failed(info.folder, exc)
             return result
         finally:
             self.running.remove(info)
@@ -179,17 +182,18 @@ class Core:
                     self._neuron_failed(last[0].folder, exc)
             lit, said = [], None
             try:
-                state, seed = neuron.read(info.folder), secrets.randbits(32)
-                lit = neuron.fire(state, sorted(set(mods) - {info.name}), seed)  # 只提這一層現在還在的；不在的連結留著不丟
+                state, seed, names = neuron.read(info.folder), secrets.randbits(32), sorted(set(mods) - {info.name})
+                replay = {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names}
+                lit = neuron.fire(state, names, seed)  # 只提這一層現在還在的；不在的連結留著不丟
                 said = next((x for x in lit if x["dice"]), lit[0] if lit else None)
                 if neuron.settle(state) | bool(said):  # 還沒有想法、也沒有要結算的就不寫：沒被接著用過的模組不多一個 .local
                     state["said"] = {"to": said["name"], "dice": said["dice"]} if said else None
-                    neuron.write(info.folder, state, {"t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "lit": lit})
+                    neuron.write(info.folder, state, {**replay, "lit": lit})  # 抽籤前的 eps、out、候選都記下：拿這一筆就能重算
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
                 lit, said = [], None
                 self._neuron_failed(info.folder, exc)
             if (signal := getattr(self.view, "signal", None)) is not None:  # 也在鎖裡：面板收到的訊號照按下的順序，不會舊的蓋掉新的
-                signal(info, lit)
+                signal(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit])  # 帶上資料夾：面板照它對，不再照名字猜
             if said:
                 self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
 

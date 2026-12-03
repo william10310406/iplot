@@ -804,7 +804,7 @@ def test_restart_closes_the_window_and_start_reexecs_with_the_same_arguments(hom
     assert seen == [(str(home), [sys.executable, str(home / "main.py"), "--某個參數"])]
 
 
-# ── 每個模組自己是神經元（D194）：剛按完的那一顆亮起誰，面板只照名字畫出來 ──
+# ── 每個模組自己是神經元（D194）：剛按完的那一顆亮起誰，面板照核心給的資料夾畫出來 ──
 
 def test_the_neuron_that_just_fired_lights_tiles_on_this_level(panel, bridge, window, home):
     for name in "甲乙丙":
@@ -823,17 +823,19 @@ def test_the_neuron_that_just_fired_lights_tiles_on_this_level(panel, bridge, wi
 def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window, home):
     a = make_module(home / "modules", "甲").resolve()
     rescan(panel)
-    panel.signal(None, [{"name": "甲", "strength": 0.5, "dice": False}, {"name": "不在這層", "strength": 0.3, "dice": True},
-                        {"name": ["甲"]}, "亂"])
+    panel.signal(None, [{"name": "甲", "folder": str(a), "strength": 0.5, "dice": False},
+                        {"name": "不在這層", "folder": str(home / "別處" / "甲"), "strength": 0.3, "dice": True},
+                        {"name": "甲", "folder": ["甲"]}, "亂"])
     assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}]]
     panel.signal(None, [])
     assert window.calls("signal")[-1] == [[]]
 
 
-def test_a_signal_for_a_name_in_two_roots_lights_the_one_the_core_means(panel, window, home):
+def test_a_signal_lights_the_tile_by_folder_not_by_name(panel, window, home):
     first = make_module(home / "modules", "甲").resolve()
-    make_module(home / "另一處", "甲")
+    other = make_module(home / "另一處", "甲").resolve()
     panel.attach(Core(home, dataclasses.replace(DEFAULT_CONFIG, roots=("modules", "另一處")), panel))
     rescan(panel)
-    panel.signal(None, [{"name": "甲", "strength": 0.5, "dice": False}])
-    assert window.calls("signal")[-1] == [[{"id": str(first), "strength": 0.5, "dice": False}]]
+    panel.signal(None, [{"name": "甲", "folder": str(other), "strength": 0.5, "dice": False}])
+    assert window.calls("signal")[-1] == [[{"id": str(other), "strength": 0.5, "dice": False}]]
+    assert str(first) != str(other)

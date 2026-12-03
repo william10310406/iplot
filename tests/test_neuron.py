@@ -108,7 +108,8 @@ def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
     (two / "modules" / "甲" / ".local").mkdir()
     (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}, "eps": 0.0}), encoding="utf-8")
     press(core, "甲")
-    assert view.signals[-1] == ("甲", [{"name": "乙", "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False}])
+    folder = str(next(m for g in core.top() for m in g.modules if m.name == "乙").folder)
+    assert view.signals[-1] == ("甲", [{"name": "乙", "folder": folder, "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False}])
     assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
     assert memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
     assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["lit"][0]["name"] == "乙"
@@ -301,3 +302,28 @@ def test_a_neuron_that_cannot_write_says_why_in_the_log_once(two, monkeypatch):
         assert press(core, name).ok
     text = (two / "logs" / "iplot.log").read_text(encoding="utf-8")
     assert text.count("neuron ") == 2 and "Permission denied" in text  # 甲、乙各一次，不是每按一次就記
+
+
+def test_each_line_of_the_replay_log_fires_the_same_way_again(two):
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps(
+        {"out": {"乙": 5, "丙": 1}, "eps": 0.1, "said": {"to": "丙", "dice": True}}), encoding="utf-8")
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    for name in ["甲", "乙", "甲", "丙", "甲"]:
+        press(core, name)
+    lines = (two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3 and json.loads(lines[0])["eps"] == 0.1  # 第一筆：抽籤時的 eps，不是結算 🎲 之後的 0.08
+    for line in map(json.loads, lines):
+        assert neuron.fire({"out": line["out"], "eps": line["eps"]}, line["names"], line["seed"]) == line["lit"]
+
+
+def test_a_panel_whose_signal_breaks_does_not_turn_a_good_press_into_an_error(two):
+    class Broken(SignalView):
+        def signal(self, info, lit):
+            raise TypeError("壞掉的面板")
+
+    (two / "modules" / "甲" / ".local").mkdir()
+    (two / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}}), encoding="utf-8")
+    core = Core(two, DEFAULT_CONFIG, Broken())
+    assert press(core, "甲").ok
+    assert "壞掉的面板" in (two / "logs" / "iplot.log").read_text(encoding="utf-8")
