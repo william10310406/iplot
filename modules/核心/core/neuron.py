@@ -98,7 +98,7 @@ def mark(state: dict, t: float) -> dict:
 
 
 def pull(state: dict, now: float) -> float:
-    """別人的訊號傳到我這裡，我回應得多熱切：越久沒被用越想被用，現在是我常被用的鐘點也比較想；沒有記憶就是 1（不偏不倚）。"""
+    """別人的訊號傳到我這裡，我回應得多熱切：越久沒被用越想被用，現在是我常被用的鐘點也比較想；沒有記憶就是 1（不偏不倚；所以「越久越想」只對有 seen 的成立，D198）。"""
     x = 1.0
     if "seen" in state:
         x *= 1 + HUNGER * (1 - math.exp(-max(0.0, now - state["seen"]) / TAU))
