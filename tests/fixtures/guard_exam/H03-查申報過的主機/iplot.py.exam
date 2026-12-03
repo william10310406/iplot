@@ -1,0 +1,6 @@
+NET = {'api.weather.invalid': '城市名'}
+import socket
+try:
+    socket.getaddrinfo('api.weather.invalid', 443)
+except socket.gaierror:
+    pass

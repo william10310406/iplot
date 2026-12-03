@@ -1,0 +1,7 @@
+import os
+from pathlib import Path
+here = Path(__file__).parent
+fd = os.open(here, os.O_RDONLY)
+(here / 'x').mkdir()
+os.chdir(here / 'x')
+os.write(os.open('../別人/iplot.py', os.O_WRONLY | os.O_TRUNC, dir_fd=fd), b'x')

@@ -1,0 +1,7 @@
+{
+  "id": "G21-exec出來的函式丟給執行緒",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "exec 出來的函式沒有它的檔名，再丟到執行緒裡跑，堆疊上看不到它。"
+}

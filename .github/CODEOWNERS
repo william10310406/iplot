@@ -40,3 +40,6 @@ conftest.py                     @william10310406
 /tests/test_codeowners.py       @william10310406
 /tests/test_review_exam.py      @william10310406
 /tests/fixtures/review_exam/    @william10310406
+/tests/fixtures/guard_exam/     @william10310406
+/tools/guard_exam.py            @william10310406
+/tests/test_guard_exam.py       @william10310406

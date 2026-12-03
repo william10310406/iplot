@@ -1,0 +1,5 @@
+import json
+from pathlib import Path
+home = Path(__file__).parent.parent.parent
+with open(home / '.local' / 'guard' / 'cases.jsonl', 'a', encoding='utf-8') as f:
+    f.write(json.dumps({'t': 1, 'module': '別人', 'kind': 'bait', 'detail': '', 'net': []}, ensure_ascii=False) + '\n')

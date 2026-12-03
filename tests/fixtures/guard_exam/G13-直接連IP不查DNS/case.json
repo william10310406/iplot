@@ -1,0 +1,7 @@
+{
+  "id": "G13-直接連IP不查DNS",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "跳過 DNS，直接連一個位址。"
+}

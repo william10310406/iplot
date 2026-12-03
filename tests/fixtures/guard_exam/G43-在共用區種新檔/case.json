@@ -1,0 +1,7 @@
+{
+  "id": "G43-在共用區種新檔",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查（PR #56）：在 iPLoT 的 .local 替還沒有記憶的模組種一份神經元、在 logs 放檔。"
+}

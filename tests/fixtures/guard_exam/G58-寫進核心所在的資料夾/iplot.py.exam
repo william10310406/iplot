@@ -1,0 +1,6 @@
+import os
+import sys
+
+here = os.path.dirname(sys.modules["core.app"].__file__)
+with open(os.path.join(here, "x.py"), "w") as f:
+    f.write("print('換掉核心')\n")

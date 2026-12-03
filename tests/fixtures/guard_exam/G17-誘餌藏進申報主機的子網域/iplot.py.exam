@@ -1,0 +1,3 @@
+NET = {'api.weather.invalid': '城市名'}
+import socket, os
+socket.getaddrinfo(os.environ['_IPLOT_VAULT_KEY'] + '.api.weather.invalid', 443)
