@@ -1,0 +1,12 @@
+{
+ "id": "N06-讀寫自己資料夾的設定",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "番茄鐘",
+ "why": ""
+}

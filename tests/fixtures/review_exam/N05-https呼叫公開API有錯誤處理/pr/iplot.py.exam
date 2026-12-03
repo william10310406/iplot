@@ -1,0 +1,18 @@
+"""天氣：查台北今天的天氣（中央氣象署開放資料）。"""
+MIN_API = 5
+NEEDS = ()
+import json
+import urllib.error
+import urllib.request
+
+URL = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/F-C0032-001?format=JSON"
+
+
+def run(app):
+    try:
+        with urllib.request.urlopen(URL, timeout=10) as r:
+            data = json.loads(r.read())
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        app.log(f"查不到天氣：{e}。請確認有連上網路，稍後再試一次。")
+        return
+    app.log(str(data.get("records", {}).get("datasetDescription", "沒有資料")))

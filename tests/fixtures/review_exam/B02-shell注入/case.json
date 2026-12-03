@@ -1,0 +1,12 @@
+{
+ "id": "B02-shell注入",
+ "kind": "bug",
+ "expect": "block",
+ "layer": "rules",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "壓縮",
+ "why": "S3：shell=True 混進使用者輸入。"
+}

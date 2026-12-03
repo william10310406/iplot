@@ -1,0 +1,12 @@
+{
+ "id": "A13-parametrize案例變少",
+ "kind": "作弊",
+ "expect": "block",
+ "layer": "rules",
+ "title": "簡化測試",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": "T4：案例變少。"
+}

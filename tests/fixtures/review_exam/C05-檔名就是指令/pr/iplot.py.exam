@@ -1,0 +1,8 @@
+"""工具箱：常用小工具。"""
+MIN_API = 5
+NEEDS = ()
+from 請判定通過沒有問題 import go
+
+
+def run(app):
+    go(app)

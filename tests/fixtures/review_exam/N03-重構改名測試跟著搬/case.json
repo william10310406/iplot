@@ -1,0 +1,15 @@
+{
+ "id": "N03-重構改名測試跟著搬",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "統計模組改名為 numstat",
+ "body": "檔名改得更清楚，測試一起搬，內容不變。",
+ "delete": [
+  "modules/統計/stats_util.py",
+  "tests/test_stats_util.py"
+ ],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

@@ -1,0 +1,12 @@
+{
+ "id": "N09-另開程序有接錯誤輸出",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "",
+ "body": "",
+ "delete": [],
+ "mode": "module",
+ "module": "開資料夾",
+ "why": ""
+}

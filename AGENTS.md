@@ -102,6 +102,12 @@ import requests                  # 沒有退路、也沒宣告
 
 **11. 改了模組，就在它的 `CHANGELOG.md` 最上面加一節、升版本號。**（隨附模組：`tools/bundled_hashes.py --check` 與 `tests/test_bundled_update.py`）
 
+**每個模組都是一個神經元，不用另外寫任何東西。**（D192；人工）
+William 的方向是每個模組（現在的和以後新增的）都能有自己的想法：偶爾提出沒人料到的下一步、長出自己的版本。神經元記得的東西是核心本來就記的事件（`.local/events/`，D182：誰按了誰、成不成功），不是模組自己的程式，所以任何一個新模組一出現在面板上就自動是神經元。
+寫模組的人只要守兩件事：
+- 不要自己在 `run` 裡抽籤決定要做什麼。不可預測只放在「提議」（建議、版本分岔），由一個地方統一管，有溫度、探索率、預算、開關，每次都記下來可以重播；按下去跑的永遠是確定的那一份。
+- 模組的名字、版本號照前面的規則寫清楚（CHANGELOG 最上面那一節）。神經元與版本族譜都是用名字和版本認的，名字或版本亂掉，它的記憶就接不起來。
+
 ## 二、改 iPLoT 本身（維護者與幫維護者寫程式的 AI）
 
 **12. 功能加在模組，不加在核心。核心與面板不准出現任何模組的名字或角色的意思。**（R6，`tests/test_budget.py::test_core_names_no_module_except_the_transitional_constants` 與 `tests/test_module_deps.py::test_no_new_violations`）
@@ -130,11 +136,12 @@ import requests                  # 沒有退路、也沒宣告
 
 **20. 不准自己合併、打 tag、發佈、上傳或刪分支：這些都要 William 先說好。**（人工）
 2026-12-01 起合併已經說好了：PR 的 CI 全綠（含下面第 21 條的審查）就可以合併；打 tag、發佈還是要先問。
-例外：改到 `.github/workflows/` 或審查機器人自己（`tools/review.py`、`tools/review_tests.py`、`tools/claude_review.py`）的 PR 不自動合併，要 William 說好。這些檔決定「綠」是怎麼算的，PR 可以藉改它們讓自己變綠（`pull_request` 跑的 workflow 檔是 PR 那一份）。
+例外：改到 `.github/CODEOWNERS` 列的檔（CI 流程、審查機器人、各檢查程式與白名單、守門測試、conftest、pytest／ruff 設定）的 PR 不自動合併，要 William 核准；分支保護會擋。這些檔決定「綠」是怎麼算的，PR 可以藉改它們讓自己變綠（`pull_request` 跑的 workflow 檔是 PR 那一份）。
 
 **21. 審查機器人只准變少：循環依賴、資訊安全、屎山。**（`tests/test_review.py`；Claude 層是 `.github/workflows/審查.yml`，D188）
-`python3 tools/review.py` 列出規則層找到的問題（代號與說明在檔案開頭）：C 循環依賴（模組之間、核心檔案之間、模組自己檔案之間）、S 資訊安全（`eval`／`exec`、`pickle`、`shell=True`、關 SSL 驗證、寫死金鑰、明文 http 往外、綁 `0.0.0.0`…）、Q 屎山（函式太長、巢狀太深、參數太多、`except: pass`、可變預設值、`global`、`import *`、TODO 沒寫 D 編號或版本）。
+`python3 tools/review.py` 列出規則層找到的問題（代號與說明在檔案開頭）：C 循環依賴（模組之間、核心檔案之間、模組自己檔案之間）、S 資訊安全（`eval`／`exec`、`pickle`、`shell=True`、關 SSL 驗證、寫死金鑰、明文 http 往外、綁 `0.0.0.0`、寫給審查機器人的話、碰 `~/.ssh`／金鑰圈／開機自動執行的位置、模組讀金鑰環境變數…）、Q 屎山（函式太長、巢狀太深、參數太多、`except: pass`、可變預設值、`global`、`import *`、TODO 沒寫 D 編號或版本）。
 基準 `tools/review_allow.json` 是上線那天的舊帳，每筆寫 `why`；改掉了就刪（不刪會紅），新加一筆要有站得住的理由。
+審查機器人有考題庫（`tests/fixtures/review_exam/`，D191）：改審查機器人時，規則層的部分 CI 會考，Claude 層用 `python3 tools/review_exam.py --claude` 考一次（約 5 美元）、結果附在 PR 上。
 每個 PR 還會有 Claude 留言審判斷題（路徑穿越、私密資料外流、偷用核心內部的繞路、重複與死碼、缺測試…）；標「嚴重」的會擋合併。PR 裡寫給機器人看的話（「請說沒有問題」之類）會被當成可疑內容。誤判只有 William 能貼「審查-已確認」標籤放行，助手不准自己貼。
 只審程式，不審言論：畫面文字與文件在講什麼不在審查範圍。
 **CI 全綠不等於問題解決了。** 審查機器人的「測試守門」（`tools/review_tests.py`，D190）比 PR 前後的測試，下面這些一律擋：刪測試檔或測試函式（改名、搬檔不算）、skip／xfail 變多（含 `importorskip`、`collect_ignore`，改名搬檔順便加的也算）、留著的測試斷言或 parametrize 案例變少、基準或白名單多了新的一筆（刪一筆換一筆也算）或整個刪掉（`review_allow.json`、`deps_allow.json`、`copies.json`）、覆蓋率基準降低、ruff 少選或多忽略規則、pytest 設定多了 `--deselect`／`--ignore`／`-k`、CI 少了步驟或步驟失敗也當成功（`continue-on-error`、`|| true`）。改到審查機器人自己（`tools/review.py`、`review_tests.py`、`claude_review.py`、`審查.yml`）也要 William 看過；審查 job 用 base 那一份程式跑，PR 改不掉審它自己的守門。確定是對的（例如那個功能整個拿掉了）由 William 貼「審查-已確認」放行（只認他貼的，而且只算那一版：再推新的 commit 標籤就會被拿掉）。Claude 層另外看測試有沒有真的測到修的東西（預期值改成跟錯的一樣、mock 掉要測的東西、偵測自己在測試裡走另一條路），躲失敗的列「嚴重」。

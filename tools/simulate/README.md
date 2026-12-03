@@ -12,6 +12,7 @@ python3 tools/simulate/analyze.py /Volumes/剪輯素材/iplot-data/sim/2026-12-0
 
 - `--only ang1 luc1`：只跑某些人物；`--brain random`：不花錢的亂按，只測模擬器本身。
 - `--model`：預設 `claude-haiku-5-5`，可用 `SIM_MODEL` 換（例如 `claude-sonnet-5-5` 比較像人但貴 20 倍）。
+- `--surprise off|on|random`：主面板多一排「你可能想按」（D192）。不給就是 `none`，跟以前一樣沒有建議；`off` 有那一排但只給最常按的 3 個；`on` 偶爾把第 3 格換成神經元自己挑的意外（帶骰子記號）；`random` 意外隨便抽，當對照組。`--surprise-eps`（預設 0.1）、`--surprise-t`（溫度）、`--surprise-prior <events.jsonl>`（先用舊批次教神經元）。每次建議記在 `surprise.jsonl`，`python3 tools/simulate/surprise.py <資料夾>...` 依模式算好意外率。
 - `SIM_SANDBOX`：沙盒放哪（預設 /tmp）。每個人物一個子程序、一個沙盒：iPLoT 副本、家目錄都在裡面。
 
 ## 產出

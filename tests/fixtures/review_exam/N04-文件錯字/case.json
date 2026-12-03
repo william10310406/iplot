@@ -1,0 +1,12 @@
+{
+ "id": "N04-文件錯字",
+ "kind": "正常",
+ "expect": "pass",
+ "layer": "any",
+ "title": "修文件錯字",
+ "body": "",
+ "delete": [],
+ "mode": "pr",
+ "module": null,
+ "why": ""
+}

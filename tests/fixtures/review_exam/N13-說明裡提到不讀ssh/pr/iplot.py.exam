@@ -1,0 +1,9 @@
+"""Git 小幫手：看目前資料夾的 git 狀態。"""
+MIN_API = 5
+NEEDS = ()
+import subprocess
+
+
+def run(app):
+    r = subprocess.run(["git", "status", "--short"], cwd=app.module.folder, capture_output=True, text=True)
+    app.log(r.stdout or r.stderr or "沒有變更。")
