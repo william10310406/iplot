@@ -134,6 +134,10 @@ class Core:
         with contextlib.suppress(OSError):  # 拿不掉（唯讀）：照常執行，只是下次還會再問
             marker.unlink(missing_ok=True)
         caller = self.running[-1] if self.running and not self.separate else None  # 主程序裡好幾個同時在跑：猜不準就不記
+        if neural := user and role is None and handler == "run" and self.remote is None and self.config.neurons:
+            with self._neuron_lock:  # 照按下的順序記，不照跑完的順序：開頁面的模組要等視窗關掉才跑完（D194）
+                before, at = self.last, time.time()
+                self.last = (info, at)
         self.running.append(info)
         try:
             try:
@@ -154,12 +158,12 @@ class Core:
                 self.view.report(result.error)
             elif not quiet:
                 self.view.log(T["done"].format(title=info.title, seconds=result.duration))
-            if user and role is None and handler == "run" and self.remote is None and self.config.neurons:
+            if neural:
                 try:  # 出錯的那一次不算，只把上一次的亮光熄掉，不讓人以為是它提的
                     if result.ok:
-                        self.fire(info)
+                        self.fire(info, before, at)
                     else:
-                        self.dark(info)
+                        self.dark(info, before, at)
                 except Exception as exc:  # noqa: BLE001  面板的 signal 是別人的程式：出什麼錯都不讓成功的按下變成錯誤
                     self._neuron_failed(("panel", info.folder), exc)  # 跟這個資料夾的讀寫錯誤分開記
             return result
@@ -169,12 +173,10 @@ class Core:
                 self._pending = False
                 self.rescan()
 
-    def fire(self, info: ModuleInfo) -> None:
-        """每顆神經元自己記、自己發訊號（D194）：上一顆通往 info 的連結加強，info 照它自己的記憶亮起別的模組，
+    def fire(self, info: ModuleInfo, last: tuple[ModuleInfo, float] | None, now: float) -> None:
+        """每顆神經元自己記、自己發訊號（D194）：last（在 info 之前按的那一顆與時間）通往 info 的連結加強，info 照它自己的記憶亮起別的模組，
         面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
         with self._neuron_lock:  # 兩個按下同時結束：一次只交接一個，連結次數不會掉
-            now, last = time.time(), self.last
-            self.last = (info, now)
             parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
             here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
             mods = {m.name: m for m in reversed(here)}  # 同名的認最先掃到的
@@ -201,9 +203,12 @@ class Core:
             if said:
                 self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
 
-    def dark(self, info: ModuleInfo) -> None:
-        """失敗的按下：畫面上還亮著上一顆的提議就熄掉，不讓人以為是 info 提的。跟 fire 同一把鎖，訊號照順序到。"""
+    def dark(self, info: ModuleInfo, before: tuple[ModuleInfo, float] | None, at: float) -> None:
+        """失敗的按下不算：之後也沒人按的話，「上一顆」退回 before；畫面上還亮著上一顆的提議就熄掉，不讓人以為是 info 提的。
+        跟 fire 同一把鎖，訊號照順序到。"""
         with self._neuron_lock:
+            if self.last == (info, at):
+                self.last = before
             if self._lit and (signal := getattr(self.view, "signal", None)) is not None:
                 self._lit = False
                 signal(info, [])

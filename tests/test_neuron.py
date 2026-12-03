@@ -300,11 +300,11 @@ def test_two_presses_ending_together_do_not_lose_a_link(two, monkeypatch):
     (two / "modules" / "乙" / ".local" / "neuron.json").write_text(json.dumps({"out": {"甲": 5}, "eps": 0.0}), encoding="utf-8")
     core = Core(two, DEFAULT_CONFIG, SignalView())
     mods = {m.name: m for g in core.top() for m in g.modules}
-    core.last = (mods["甲"], time.time())
-    first = threading.Thread(target=core.fire, args=(mods["乙"],))
+    now = time.time()
+    first = threading.Thread(target=core.fire, args=(mods["乙"], (mods["甲"], now - 2), now - 1))
     first.start()
     assert inside.wait(5)
-    core.fire(mods["丙"])
+    core.fire(mods["丙"], (mods["乙"], now - 1), now)
     first.join()
     assert memory_of(two, "乙")["out"] == {"甲": 5, "丙": 1}
 
@@ -344,3 +344,26 @@ def test_a_panel_whose_signal_breaks_does_not_turn_a_good_press_into_an_error(tw
     core = Core(two, DEFAULT_CONFIG, Broken())
     assert press(core, "甲").ok
     assert "壞掉的面板" in (two / "logs" / "iplot.log").read_text(encoding="utf-8")
+
+
+def test_links_follow_the_order_of_presses_not_the_order_they_finish(two):
+    """先按 甲（開著頁面，要等關掉才跑完），再按 乙（很快跑完）：記的是 甲→乙，不是反過來。"""
+    import threading
+    import time
+
+    go = two / "go"
+    (two / "modules" / "甲" / "iplot.py").write_text(
+        "import time\nfrom pathlib import Path\n\ndef run(app):\n"
+        f"    end = time.time() + 10\n    while not Path({str(go)!r}).exists() and time.time() < end:\n        time.sleep(0.01)\n",
+        encoding="utf-8")
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    first = threading.Thread(target=press, args=(core, "甲"))
+    first.start()
+    end = time.time() + 10
+    while not core.running and time.time() < end:
+        time.sleep(0.01)
+    press(core, "乙")
+    go.write_text("1", encoding="utf-8")
+    first.join(10)
+    assert memory_of(two, "甲")["out"] == {"乙": 1}
+    assert not (two / "modules" / "乙" / ".local").exists() and core.last[0].name == "乙"
