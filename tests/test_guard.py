@@ -898,3 +898,37 @@ def test_an_unknown_lock_state_keeps_the_temp(tmp_path, monkeypatch):
     os.utime(old, (0, 0))
     assert guard.stale(old, held=lambda p: None) is True
     old.rmdir()
+
+
+def test_round_ten_rules_in_this_process(tmp_path):
+    """第十輪的規則本身（不裝 audit hook，在同一個程序裡逐條看）：載入原生程式碼、只記申報主機的位址、TLS 主機名、ATTACH 綁參數。"""
+    fence, folder, said = _fence(tmp_path, net="{'api.weather.invalid': '城市'}")
+    with pytest.raises(PermissionError):
+        fence.native("sqlite3.enable_load_extension", (None, True))
+    fence.native("sqlite3.enable_load_extension", (None, False))
+    with pytest.raises(PermissionError):
+        fence.native("sqlite3.load_extension", (None, "x"))
+    (folder / "x.so").write_bytes(b"")
+    with pytest.raises(PermissionError):
+        fence.native("ctypes.dlopen", (str(folder / "x.so"), 0))
+    fence.native("ctypes.dlopen", (None, 0))
+    fence.native("ctypes.dlopen", ("libc.so.6", 0))
+    assert fence.learned("eu.api.weather.invalid.", ["192.0.2.7"]) and "192.0.2.7" in fence.ips
+    assert fence.learned(b"API.weather.invalid", ["192.0.2.8"]) and not fence.learned("steal.invalid", ["192.0.2.9"])
+    wrap = fence.naming(lambda ctx, *args, **kwargs: "wrapped", 4)
+    assert wrap(None, server_hostname="api.weather.invalid") == "wrapped" and wrap(None) == "wrapped"
+    with pytest.raises(PermissionError):
+        wrap(None, None, False, True, "steal.invalid")
+    assert fence.attach(guard.ATTACH, None) == guard.DENY and fence.attach(guard.ATTACH, ":memory:") == 0 and fence.attach(1, None) == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fcntl 只在 macOS／Linux")
+def test_the_alive_lock(tmp_path):
+    """還在跑的工作程序拿著 .alive 的鎖；別人來問看得到它拿著，放掉之後就看得到沒人拿。"""
+    mine = guard.held(tmp_path / ".alive", True)
+    try:
+        assert guard.held(tmp_path / ".alive") is True
+    finally:
+        mine.close()
+    assert guard.held(tmp_path / ".alive") is False
+    assert guard.held(tmp_path / "沒有" / ".alive") is None  # 打不開：不知道

@@ -442,7 +442,7 @@ class Guard:
 
     def native(self, event: str, args: tuple) -> None:
         """sqlite 打開載入擴充：擋。載入的 C 程式庫在它寫得到的地方（自己資料夾、暫存、選的地方）：是它自己帶來的，擋。"""
-        if event.startswith("sqlite3") and (event.endswith("load_extension") or args[1]):
+        if event == NATIVE_LOAD[2] or (event == NATIVE_LOAD[1] and args[1]):  # 關掉載入擴充可以
             self.caught("route", event)
         if event == NATIVE_LOAD[0] and self.brought(args[0]):
             self.caught("route", f"{event} {os.path.basename(os.fsdecode(args[0]))}")
