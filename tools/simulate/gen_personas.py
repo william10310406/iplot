@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,8 +22,8 @@ MODULES = ("隨附模組：行事曆（月曆、日記、整年、發佈）、�
            "使用者也可以自己新增模組、改原始碼（常請 ChatGPT／Claude 幫忙寫）。")
 
 
-def prompt(existing: list[dict], n: int, avoid: list[str]) -> str:
-    sample = [{k: p[k] for k in ("name", "who", "computer_skill", "patience", "habits", "tasks")} for p in existing[:12]]
+def prompt(existing: list[dict], n: int, avoid: list[str], focus: str = "") -> str:
+    sample = [{k: p[k] for k in ("name", "who", "computer_skill", "patience", "habits", "tasks")} for p in random.sample(existing, min(12, len(existing)))]
     return f"""iPLoT 是 macOS 上的小程式：面板上每個按鈕是一個「模組」，按一下就執行，每個人都能新增模組、改原始碼。
 使用者主要是台灣一個大學研究室和周邊的人。{MODULES}
 
@@ -35,6 +36,7 @@ def prompt(existing: list[dict], n: int, avoid: list[str]) -> str:
 電腦能力 1/5 到 5/5 分散、耐心 低／中／高 分散、各自有具體的小習慣（會怎麼犯錯、怎麼放棄、怎麼求助）。
 每人 4 到 6 件「今天要做的事」：要用得到上面的模組或自己新增模組；有短的（一兩步）也有長的（要好幾步）；
 有的會碰到困難；不要假設前一次留下的模組還在（每次都是全新的 iPLoT）。
+{focus}
 
 只回一個 JSON 陣列，不要其他文字，每個元素：
 {{"name": "暱稱", "who": "一句身分", "computer_skill": "1/5 到 5/5", "patience": "低|中|高",
@@ -45,13 +47,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=30)
     ap.add_argument("--prefix", default="n")
+    ap.add_argument("--batch", type=int, default=10, help="一次呼叫生幾個")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--personas", type=Path, default=HERE / "personas.json")
+    ap.add_argument("--focus", default="", help="這一批特別要的方向（例如：會好奇亂點的人、常被打斷的人）")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     personas = json.loads(a.personas.read_text(encoding="utf-8"))
     if a.dry_run:
-        print(prompt(personas, 10, [p["name"] for p in personas]))
+        print(prompt(personas, 10, [p["name"] for p in personas][-300:], a.focus))
         return
     import anthropic  # noqa: PLC0415
 
@@ -60,11 +64,12 @@ def main(argv=None):
         raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY")
     client = anthropic.Anthropic(api_key=key, base_url=os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
     ids = {p["id"] for p in personas}
-    added = 0
-    while added < a.count:
-        n = min(10, a.count - added)
+    added = tries = 0
+    while added < a.count and tries < 3 * (a.count // a.batch + 1):  # 一直回壞的就停，不要無限花錢
+        tries += 1
+        n = min(a.batch, a.count - added)
         r = client.messages.create(model=a.model, max_tokens=16000, output_config={"effort": "low"},
-                                   messages=[{"role": "user", "content": prompt(personas, n, [p["name"] for p in personas])}])
+                                   messages=[{"role": "user", "content": prompt(personas, n, [p["name"] for p in personas][-300:], a.focus)}])
         text = "".join(b.text for b in r.content if b.type == "text")
         start = text.find("[")
         try:

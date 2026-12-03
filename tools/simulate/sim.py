@@ -113,7 +113,7 @@ class Recorder:
         return rec["id"]
 
     def step(self, **kw) -> None:
-        rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task")} | kw
+        rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task"), "sim_run": self.run_id} | kw
         self.trace.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
         self.trace.flush()
 
@@ -328,8 +328,10 @@ def right_click(core, view: SimView, rec: Recorder, target) -> None:
 
 def build_core(home: Path, view: SimView, rec: Recorder):
     os.environ["IPLOT_EVENT_SOURCE"] = "synthetic"
-    os.environ["IPLOT_EVENT_TAGS"] = json.dumps({"persona": rec.persona["id"], "run_id": rec.run_id,
-                                                "task": rec.persona.get("task")}, ensure_ascii=False)
+    tags = {"persona": rec.persona["id"], "run_id": rec.run_id, "task": rec.persona.get("task")}
+    if getattr(rec, "variety", None):
+        tags |= {"seed": rec.variety["seed"], "style": rec.variety["style"]}
+    os.environ["IPLOT_EVENT_TAGS"] = json.dumps(tags, ensure_ascii=False)
     sys.path.insert(0, str(home / "modules" / "核心"))
     from core.core import Core, load_config  # noqa: PLC0415  要先把沙盒裡的核心放進 sys.path
 
@@ -395,8 +397,21 @@ def guard_outside(rec) -> None:
     os.environ["CW_NO_INSTALL"] = "1"  # 課程作業不建 venv、不跑 pip
 
 
-def session(persona: dict, brain, out: Path, steps: int) -> dict:
+def _start(persona: dict, steps: int, seed, avoid):
     run_id = secrets.token_hex(4)
+    while run_id in (avoid or ()):
+        run_id = secrets.token_hex(4)
+    if seed is None:
+        return run_id, None, persona
+    from variety import Variety  # noqa: PLC0415
+
+    var = Variety(seed, persona, steps)
+    return run_id, var, var.persona(persona)
+
+
+def session(persona: dict, brain, out: Path, steps: int, seed: int | None = None, avoid: set | None = None) -> dict:
+    """seed 有給就照 variety.py 抽「這次的狀況」與意外；avoid 是不准用的 run 編號（考卷來源）。"""
+    run_id, var, persona = _start(persona, steps, seed, avoid)
     sandbox = Path(os.environ.get("SIM_SANDBOX", "/tmp")) / f"iplot-sim-{persona['id']}-{run_id}"
     os.environ["HOME"] = str(sandbox / "home")  # 模組看到的家目錄（行事曆的 ~/Documents/行事曆 等）也在沙盒裡
     (sandbox / "home" / "Documents").mkdir(parents=True)
@@ -407,7 +422,10 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
     home = make_home(sandbox)
     os.chdir(home)
     rec = Recorder(out, persona, run_id)
+    rec.variety = var.describe() if var else None
     guard_outside(rec)
+    if var:
+        var.break_one(home, rec)
     view = SimView(brain, rec, steps)
     brain.start(persona)
     core = build_core(home, view, rec)
@@ -415,10 +433,14 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
     status = "done"
     try:
         while True:
+            if var:
+                var.tick(core, view, rec, home, steps - view.left)
             mods, screen = main_screen(core, view)
             a = view.decide(screen)
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
+            if var and do in ("press", "enter"):
+                target = var.slip(mods, target, rec)
             if do == "press" and target:
                 core.press(target)
             elif do == "enter" and target and target.has_children:
@@ -462,7 +484,8 @@ def session(persona: dict, brain, out: Path, steps: int) -> dict:
         for name in [n for n in sys.modules if n.split(".")[0] in ("core", "ui")]:
             del sys.modules[name]
     return {"persona": persona["id"], "run_id": run_id, "status": status, "events": rec.n_events,
-            "steps": steps - view.left, "usage": brain.usage(), "sandbox": str(sandbox)}
+            "steps": steps - view.left, "usage": brain.usage(), "sandbox": str(sandbox),
+            **({"variety": rec.variety} if var else {})}
 
 
 def _with_task(persona: dict, i: int) -> dict:
@@ -495,6 +518,9 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
     ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
+    ap.add_argument("--task-start", type=int, default=0, help="第 r 次改做 tasks 裡第 start+r 件事（每天一批用，輪到不同的事）")
+    ap.add_argument("--seed", type=int, help="給了就每次 session 抽不同的狀況與意外（variety.py），第 k 個是 seed*10000+k")
+    ap.add_argument("--exclude-runs", type=Path, help="考卷來源的 run 清單（JSON 的 runs），新的 run 編號不准跟它們一樣")
     ap.add_argument("--task-has", help="只做 tasks 裡含這段字的那一件（例如「改壞」）；沒有這件事的人物不跑")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -502,11 +528,13 @@ def main(argv=None):
     if args.one:  # 每個人物一個子程序：HOME、工作目錄、sys.modules 互不干擾
         from brain import make_brain  # noqa: PLC0415
         persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
-        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps)
+        from variety import excluded  # noqa: PLC0415
+        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps,
+                         seed=args.seed, avoid=excluded(args.exclude_runs))
         print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
         return
     wanted = [p for p in personas if not args.only or p["id"] in args.only]
-    jobs = [(p, r) for r in range(args.runs) for p in wanted]
+    jobs = [(p, args.task_start + r) for r in range(args.runs) for p in wanted]
     if args.task_has:  # 指定那一件事：每個有這件事的人物跑 --runs 次，都做那一件
         jobs = [(p, i) for p in wanted for i, t in enumerate(p.get("tasks") or []) if args.task_has in t
                 for _ in range(args.runs)]
@@ -519,6 +547,10 @@ def main(argv=None):
         cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(args.personas.resolve()), "--steps",
                str(args.steps), "--out", str(part), "--brain", args.brain, "--model", args.model,
                "--one", p["id"], "--task", str(r)]
+        if args.seed is not None:
+            cmd += ["--seed", str(args.seed * 10000 + k)]
+        if args.exclude_runs:
+            cmd += ["--exclude-runs", str(args.exclude_runs.resolve())]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
         line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:

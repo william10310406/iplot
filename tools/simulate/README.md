@@ -52,3 +52,20 @@ python3 tools/simulate/to_train.py <sim 輸出資料夾>... --out /Volumes/剪�
 - `review_pick.py <sim 資料夾>... --n 200 --out items.json`：挑評測候選題（避開模擬器造成的假問題，人物與動作分散）。
 - `review_page.html`：審題頁（對／錯／修改，只用滑鼠），結果存在頁面的資料庫，匯出成 JSONL 給 `to_train.py --reviewed`。
 - `eval.py <訓練資料夾> [--pred 答案檔 | --mlx-model … --adapter …]`：在 test 上量合法 JSON、動作對、動作與目標都對，並跟「永遠回最常見動作」的笨辦法比。
+
+## 每天一批（daily.py，2026-12-03 起）
+
+```sh
+python3 tools/simulate/daily.py --root /mnt/project-files/sim --budget 5
+```
+
+- 人物由程式從 9 個屬性的格子抽（`grid.py`：身分、科系、電腦熟練度、今天的目的、操作習慣、會不會被打斷、好奇心、耐心、出錯後），
+  一天裡每個值輪流排滿；Haiku 只負責照屬性寫成具體的人。描述跟已有的人太像（字的雙字組 Jaccard ≥ 0.45）或撞名就丟掉。
+- 每人跑 1～2 段，`sim.py --seed` 讓每段有不同的狀況與意外（`variety.py`）：什麼時候、熟不熟、上次在做什麼，
+  好奇亂點／手快按錯（真的按到旁邊那個）／中途被叫走，某個模組第一次按會壞、用到一半多出一個新模組。
+  這些在 trace 記成 `screen: "variety"`，不會變成題目。
+- 操作軌跡去重（`audit.py`）：跟以前所有段比動作序列，相似度 ≥ 0.9 算同一種模式，同一種最多收 2 段，其餘放 `daily-dropped/`。
+- 「沒見過的人」考卷：頭幾天以人物為單位挑 300 人，紀錄只寫到 `daily-heldout/`，名單 `holdout-personas.json`，永遠不進訓練。
+- run 編號避開舊考卷的來源 run（`eval-source-runs.json`）。
+- 收尾請 Sonnet（不是寫人的那個模型）抽查「合不合理、跟描述一不一致」，寫 `daily/<日期>/report.md` 與 `day.json`。
+- 花費記在 `spend.json`（每月：之前的花費、保留給審查機器人的、每天）；整月到 `--month-cap` 就不跑。
