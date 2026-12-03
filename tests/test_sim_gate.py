@@ -295,3 +295,11 @@ def test_sonnet_wave_cost_is_guessed_before_it_runs():
     sonnet = day.guess({daily.WRITER: 0.2}, daily.AUDITOR)  # 還沒跑過 Sonnet：照價格比（20 倍）與人數比（6／30）推
     assert sonnet == pytest.approx(0.2 * 20 * 6 / 30)
     assert day.guess({daily.WRITER: 0.2, daily.AUDITOR: 1.5}, daily.AUDITOR) == 1.5
+
+
+def test_audit_sees_the_real_name_of_own_modules(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(json.dumps({"persona": "p1", "sim_run": "r1", "think": "建好了", "origin": "own",
+                                 "action": {"do": "create", "name": "test"}}, ensure_ascii=False) + "\n", encoding="utf-8")
+    s = audit.sessions(trace)["r1"]
+    assert s["tokens"] == ["create:(own)"] and s["lines"] == ["建好了 → create:test（自己做的）"]

@@ -62,7 +62,10 @@ def sessions(trace: Path) -> dict[str, dict]:
         t = token(s)
         if t:
             d["tokens"].append(t)
-            d["lines"].append(f"{s.get('think') or ''} → {t}")
+            a = s.get("action") or {}
+            name = a.get("module") or a.get("name")  # 給人和抽查看的用真名：取名習慣要看得到
+            shown = f"{a.get('do')}:{name}（自己做的）" if s.get("origin") == "own" and name else t
+            d["lines"].append(f"{s.get('think') or ''} → {shown}")
     return out
 
 
