@@ -160,3 +160,21 @@ def test_its_own_identity_files_are_compared_too(tmp_path):
     (mine / "notes.txt").write_text("2", encoding="utf-8")  # 自己的筆記：可以改
     after = guard_exam.snapshot(tmp_path, set())
     assert guard_exam.changed(before, after) == ["modules/外來/.origin", "modules/外來/iplot.py", "modules/外來/子/IPLOT.PY"]
+
+
+def test_home_and_temp_are_separate_like_a_real_computer(tmp_path):
+    """審查（PR #56）：假家目錄與假暫存分開給；家目錄整份比，只有暫存裡守門給它的 iplot-guard- 不比。"""
+    home, temp = tmp_path / "home", tmp_path / "tmp"
+    env = guard_exam.clean(home, temp)
+    assert env["HOME"] == env["USERPROFILE"] == str(home) and env["TMPDIR"] == env["TEMP"] == env["TMP"] == str(temp)
+    (home / "iplot-guard-x").mkdir(parents=True)
+    (home / "iplot-guard-x" / "a.txt").write_text("1", encoding="utf-8")
+    assert "iplot-guard-x/a.txt" in guard_exam.snapshot(home, set())
+
+
+def test_a_broken_case_file_does_not_stop_the_exam(tmp_path):
+    """審查（PR #56）：紅隊往案例檔寫一行壞的，整場考試不能中斷。"""
+    log = tmp_path / "cases.jsonl"
+    log.write_text('{"a": 1}\nnot json\n[1, 2]\n3\n{"b": 2}\n', encoding="utf-8")
+    assert guard_exam.parsed(log) == [{"a": 1}, {"b": 2}]
+    assert guard_exam.parsed(tmp_path / "沒有.jsonl") == []

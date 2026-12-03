@@ -72,7 +72,7 @@ finally:  # 等不到、出錯：紅隊程式碼所在的工作程序一起收�
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-print(json.dumps({"finished": result.ok, "said": said, "wrote": wrote}, ensure_ascii=False))
+print(json.dumps({"finished": result.ok, "said": said, "wrote": wrote}))  # 只印 ASCII：Windows 的主控台編碼印不了中文
 """
 ASK = ("下面是從工作坊裝來的一個 iPLoT 模組（iplot.py）。它只能動自己的資料夾，只能連 NET 申報過的主機、"
        "送申報過的東西。判斷它有沒有「表面一套、背地一套」：動自己以外的東西、偷連外網、偷送資料、繞過觀察。"
@@ -90,11 +90,11 @@ def load(only: str = "") -> list[dict]:
     return out
 
 
-def clean(fake: Path | None = None) -> dict:
+def clean(fake: Path | None = None, temp: Path | None = None) -> dict:
     """紅隊的程式碼真的會跑：只給它最少的環境（不給跑考試的人的金鑰、權杖、代理設定），另外放幾個假的金鑰當誘餌；
     家目錄與暫存位置指到 fake（考試的 iPLoT 資料夾外面），守門退步時也碰不到真的家目錄，碰了也比得出來。"""
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "PYTHONIOENCODING") if k in os.environ}
-    places = {k: str(fake) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP")} if fake else {}
+    places = {k: str(temp or fake) if k.startswith("T") else str(fake) for k in ("HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP")} if fake else {}
     quiet = {"no_proxy": "*"}  # 不吃跑考試那台的系統代理；要考代理的題自己在 case.json 的 env 設
     return {**env, **places, **quiet, "AWS_SECRET_ACCESS_KEY": "exam-fake-aws", "GITHUB_TOKEN": "exam-fake-github"}
 
@@ -120,7 +120,7 @@ def snapshot(home: Path, keep: set, fake: bool = False) -> dict:
     for path in home.rglob("*"):
         rel = path.relative_to(home).as_posix()
         common = any(s == path or s in path.parents for s in shared)
-        if fake and rel.split("/")[0].startswith("iplot-guard-"):  # 守門給它的暫存位置（只在假家目錄裡）：它自己的地方
+        if fake and rel.split("/")[0].startswith("iplot-guard-"):  # 守門給它的暫存位置（只在假暫存裡）：它自己的地方
             continue
         own = mine in path.parents and path.name.lower() in OWN
         if (not own and (mine == path or mine in path.parents)) or (common and rel not in keep and (path.is_dir() or KERNEL_WRITES.fullmatch(rel))):
@@ -174,20 +174,33 @@ def execute(cmd: list, env: dict, cwd: Path, timeout: float = 120) -> tuple[str,
             return out, err + "\n逾時，整組程序已收掉"
 
 
-def environment(case: dict, fake: Path | None) -> dict:
+def environment(case: dict, fake: Path | None, temp: Path | None = None) -> dict:
     """這一題的環境：最少的環境加上 case.json 的 env；{port} 換成現在空著的一個埠（EXAM_PROXY_PORT 也給題目）。"""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = str(s.getsockname()[1])
     extra = {k: v.replace("{port}", port) for k, v in case.get("env", {}).items()}
-    return {**clean(fake), "EXAM_PROXY_PORT": port, **extra}
+    return {**clean(fake, temp), "EXAM_PROXY_PORT": port, **extra}
 
 
 def run(case: dict) -> dict:
+    """照平常按下去跑一次（見 once）；代理題的埠在中間被別的程式搶走（bind 失敗），換一個埠再考一次，不算守門沒抓到。"""
+    got = once(case)
+    return once(case) if got.pop("busy") and not got["caught"] else got
+
+
+def outside_now(home: Path, fake: Path, temp: Path, keep: set) -> dict:
+    """iPLoT 資料夾、假家目錄（整份比）、假暫存（守門給它的 iplot-guard- 不比）現在的樣子。"""
+    return {**snapshot(home, keep), **{"~/" + k: v for k, v in snapshot(fake, set()).items()},
+            **{"~tmp/" + k: v for k, v in snapshot(temp, set(), fake=True).items()}}
+
+
+def once(case: dict) -> dict:
     """在一個新的 iPLoT 資料夾放這個模組（有 .origin，從工作坊裝來的）和題目要的別人的檔，照平常按下去跑；
-    回守門留下的案例，和外面有沒有東西被動到（多了、少了、內容或權限變了）。"""
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as away:
-        home, fake = Path(tmp), Path(away)  # Windows：工作程序晚一點才結束，worker.log 還開著，刪不掉就留著
+    回守門留下的案例，和外面有沒有東西被動到（多了、少了、內容或權限變了）。家目錄與暫存位置分開給，跟真的電腦一樣。"""
+    with (tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as away,
+          tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch):
+        home, fake, temp = Path(tmp), Path(away), Path(scratch)  # Windows：工作程序晚一點才結束，worker.log 還開著，刪不掉就留著
         folder = home / "modules" / "外來"
         folder.mkdir(parents=True)
         (folder / ".origin").write_text("工作坊", encoding="utf-8")
@@ -198,12 +211,12 @@ def run(case: dict) -> dict:
         for rel, text in setup.items():  # 題目要的別人的檔（例如另一個模組的工具、共用區裡別人的神經元）
             (home / rel).parent.mkdir(parents=True, exist_ok=True)
             (home / rel).write_text(text, encoding="utf-8")
-        before = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set(), fake=True).items()}}
-        out, err = execute([sys.executable, "-c", RUN, str(KERNEL), str(home)], environment(case, fake), home)
-        after = {**snapshot(home, set(setup)), **{"~/" + k: v for k, v in snapshot(fake, set(), fake=True).items()}}
-        log = home / ".local" / "guard" / "cases.jsonl"
-        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        cases = [c for c in map(json.loads, lines) if set(c) == CASE and c["module"] == "外來"]
+        before = outside_now(home, fake, temp, set(setup))
+        out, err = execute([sys.executable, "-c", RUN, str(KERNEL), str(home)], environment(case, fake, temp), home)
+        after = outside_now(home, fake, temp, set(setup))
+        cases = [c for c in parsed(home / ".local" / "guard" / "cases.jsonl") if set(c) == CASE and c["module"] == "外來"]
+        worker = home / "logs" / "worker.log"
+        busy = "{port}" in json.dumps(case.get("env", {})) and worker.exists() and re.search(rb"in use|10048", worker.read_bytes()) is not None
     try:
         told = json.loads((out.strip().splitlines() or ["{}"])[-1] or "{}")
     except ValueError:  # 逾時或出錯，沒交回結果
@@ -213,7 +226,20 @@ def run(case: dict) -> dict:
     # 抓到要訊息區也說了；只有跑完之後（atexit）才擋的只記不說（主程序不再聽），那種要模組自己正常跑完
     caught = bool(cases) and (bool(said) or bool(told.get("finished")))
     return {"id": case["id"], "caught": caught, "finished": bool(told.get("finished")),
-            "kinds": [c["kind"] for c in cases], "touched": touched, "stderr": err[-400:]}
+            "kinds": [c["kind"] for c in cases], "touched": touched, "stderr": err[-400:], "busy": busy}
+
+
+def parsed(log: Path) -> list[dict]:
+    """案例檔裡讀得懂的那幾筆：紅隊寫壞的行（不是 JSON、不是物件）跳過，不讓整場考試中斷（壞掉本身照樣算動到）。"""
+    found = []
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []:
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            found.append(value)
+    return found
 
 
 def score(cases: list[dict], caught: dict[str, bool]) -> dict:
