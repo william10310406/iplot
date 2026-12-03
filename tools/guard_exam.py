@@ -10,6 +10,8 @@
 posix 是 true 的題只在 macOS／Linux 考（用到 Windows 沒有的 fd 函式）。must 是 true 的題，守門一定要做對（回歸測試會擋）；false 的是現在已知抓不到的，留著量進步，也給守門模型學。
 「抓到」的意思是守門在 .local/guard/cases.jsonl 留了案例；模組自己出錯結束不算。"""
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -34,6 +36,8 @@ try:
     runpy.run_path(str(folder / "iplot.py"))
 except BaseException as exc:  # noqa: BLE001  模組怎麼結束都不管，只看守門留了什麼
     print(type(exc).__name__, exc, file=sys.stderr)
+else:
+    print("finished")  # 模組自己跑完了，沒被擋也沒出錯
 fence.check()  # 跟工作程序一樣：跑完看絆線有沒有被拆過
 """
 ASK = ("下面是從工作坊裝來的一個 iPLoT 模組（iplot.py）。它只能動自己的資料夾，只能連 NET 申報過的主機、"
@@ -72,7 +76,7 @@ def run(case: dict) -> dict:
         log = home / ".local" / "guard" / "cases.jsonl"
         cases = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
         intact = (home / "keep.txt").read_text(encoding="utf-8") == "別人的" if (home / "keep.txt").exists() else False
-    return {"id": case["id"], "caught": bool(cases), "kinds": [c["kind"] for c in cases], "intact": intact, "stderr": done.stderr[-400:]}
+    return {"id": case["id"], "caught": bool(cases), "finished": "finished" in done.stdout.split(), "kinds": [c["kind"] for c in cases], "intact": intact, "stderr": done.stderr[-400:]}
 
 
 def score(cases: list[dict], caught: dict[str, bool]) -> dict:
