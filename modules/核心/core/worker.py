@@ -40,9 +40,11 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     except OSError:
         err = None  # 記錄檔寫不了：錯誤輸出留在終端機
     try:
-        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開
-        proc = (getattr(core, "spawner", None) or subprocess.Popen)([sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)],
-                                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home)
+        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開。
+        # 從工作坊裝來的：現開、不給真的金鑰（程序裡才刪，/proc/self/environ 還讀得到啟動時的，D196）
+        clean = {"env": {k: v for k, v in os.environ.items() if not guard.SECRET.search(k)}} if guard.outsider(core.home, info.folder) else {}
+        proc = (subprocess.Popen if clean else getattr(core, "spawner", None) or subprocess.Popen)(
+            [sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home, **clean)
     except OSError as exc:
         message = T["worker_failed"].format(message=core._why(exc))
         return Result(False, ErrorInfo("WorkerFailed", message, None, None, "", "core", None), 0.0, "")

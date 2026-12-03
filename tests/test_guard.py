@@ -639,7 +639,7 @@ def test_a_module_cannot_dress_up_as_the_kernel_or_unmark_its_threads(tmp_path):
     assert not (tmp_path / "a.txt").exists() and not (tmp_path / "b.txt").exists()
 
 
-def test_being_caught_at_exit_does_not_hang_the_worker(home):
+def test_being_caught_at_exit_does_not_hang_the_worker(home, monkeypatch):
     """考題庫找到的（PR #56）：程序結束時（atexit）才被擋，主程序已經不聽了，說那一句不能讓工作程序一直卡著不結束。"""
     import subprocess
 
@@ -650,9 +650,9 @@ def test_being_caught_at_exit_does_not_hang_the_worker(home):
     body = f"import atexit\natexit.register(lambda: open({str(home / 'later.txt')!r}, 'w'))\ndef run(app):\n    return 'done'\n"
     folder = make_module(home / "modules", "外來", body)
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
-    workers = []
+    workers, real = [], subprocess.Popen
     core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
-    core.spawner = lambda *a, **k: workers.append(subprocess.Popen(*a, **k)) or workers[-1]
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: workers.append(real(*a, **k)) or workers[-1])  # 外來的不經預熱池，直接開
     assert core.press(next(m for g in core.top() for m in g.modules if m.name == "外來")).ok
     workers[0].wait(timeout=20)
     assert not (home / "later.txt").exists()
@@ -1086,10 +1086,12 @@ def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
         assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
     assert _blocked(fence.judge, "socket.connect", (None, str(tmp_path / "docker.sock")))
     assert not _blocked(fence.judge, "socket.connect", (None, str(folder / "mine.sock")))
-    assert not _blocked(fence.judge, "socket.connect", (None, "\0abstract"))
+    assert _blocked(fence.judge, "socket.connect", (None, "\0abstract"))  # PR #57 審查：抽象名字是 X11、D-Bus 這類本機服務
+    assert _blocked(fence.judge, "socket.sendto", (None, str(tmp_path / "log.sock"))) and _blocked(fence.judge, "socket.sendto", (None, b"\0x"))
     (folder / "a" / "b").mkdir(parents=True)
     monkeypatch.chdir(folder / "a" / "b")
     assert _blocked(fence.judge, "os.symlink", ("../../keep.txt", str(folder / "l"), None))  # 連結在自己資料夾頂層：指到 iPLoT 資料夾
+    assert _blocked(fence.judge, "os.symlink", (Path("../../keep.txt"), folder / "lp", None))  # Path 物件也一樣（PR #57 審查）
     assert not _blocked(fence.judge, "os.symlink", ("a/b", str(folder / "l2"), None))
 
 
@@ -1100,3 +1102,21 @@ def test_real_secrets_are_not_in_its_environment(tmp_path, monkeypatch):
     body = "import os\nresult['seen'] = sorted(n for n in os.environ if 'TOKEN' in n or 'API_KEY' in n)\nresult['bait'] = '_IPLOT_VAULT_KEY' in os.environ\n"
     got = guarded(tmp_path, body)
     assert got["out"] == {"seen": [], "bait": True}
+
+
+def test_its_worker_starts_without_real_secrets_and_not_from_the_warm_pool(home, monkeypatch):
+    """審查（PR #57）：在工作程序裡才刪，/proc/self/environ 還讀得回啟動時的金鑰；要在開程序時就不給，預熱池先開好的也不能用。"""
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_假的")
+    folder = make_module(home / "modules", "外來", "import os\nfrom pathlib import Path\ndef run(app):\n    seen = open('/proc/self/environ', 'rb').read().decode() if os.path.exists('/proc/self/environ') else repr(dict(os.environ))\n    (Path(__file__).parent / 'env.txt').write_text(seen, encoding='utf-8')\n")
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    pooled = []
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    core.spawner = lambda *a, **k: pooled.append(a) or subprocess.Popen(*a, **k)
+    done = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
+    seen = (folder / "env.txt").read_text(encoding="utf-8")
+    assert done.ok and "ghp_假的" not in seen
+    assert pooled == []

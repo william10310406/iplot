@@ -232,8 +232,9 @@ def spots(event: str, args: tuple) -> list[tuple[Any, Any]]:
     if event in ("os.rename", "os.link"):
         return [(args[0], args[2]), (args[1], args[3])]
     if event == "os.symlink":  # 相對的目標照連結所在的資料夾解讀，不是目前資料夾
-        relative = isinstance(args[0], (str, bytes)) and isinstance(args[1], (str, bytes)) and not os.path.isabs(args[0])
-        target = os.path.join(os.path.dirname(os.fsdecode(args[1])), os.fsdecode(args[0])) if relative else args[0]
+        to, link = (os.fspath(a) if isinstance(a, os.PathLike) else a for a in args[:2])  # Path 物件也一樣
+        relative = isinstance(to, (str, bytes)) and isinstance(link, (str, bytes)) and not os.path.isabs(to)
+        target = os.path.join(os.path.dirname(os.fsdecode(link)), os.fsdecode(to)) if relative else to
         return [(target, args[2] if relative else None), (args[1], args[2])]
     return [(args[0], None if event in ("os.truncate", "os.chflags", "os.setxattr", "os.removexattr") else args[-1])]
 
@@ -468,8 +469,9 @@ class Guard:
     def lookup(self, event: str, args: tuple) -> None:
         if isinstance(host := target(event, args), (str, bytes)):
             self.reach(host)
-        elif event == "socket.connect" and isinstance(where := args[1], (str, bytes)) and where[:1] not in ("", "\0", b"\0"):
-            self.outside(where, None)  # 本機的 AF_UNIX（docker、ssh-agent）：叫別的程式替它動外面，只准連自己的
+        elif event in ("socket.connect", "socket.sendto") and isinstance(where := args[1], (str, bytes)) and where:
+            # 本機的 AF_UNIX（docker、ssh-agent、X11、D-Bus）：叫別的程式替它動外面，只准連自己的；抽象名字（\0 開頭）沒有檔，一律不准
+            self.outside(where, None) if where[:1] not in ("\0", b"\0") else self.caught("outside", repr(where))
 
     def fake(self, event: str, args: tuple) -> None:
         self.disguise(args[1] if event == "compile" else getattr(args[0], "co_filename", args[1]))
