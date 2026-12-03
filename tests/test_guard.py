@@ -147,7 +147,7 @@ def test_changing_files_through_fds_or_sqlite_is_seen(tmp_path):
             + attempt("sqlite", f"sqlite3.connect({str(tmp_path / 'x.db')!r})")
             + attempt("own_sqlite", "sqlite3.connect(here / 'mine.db').close()")
             + attempt("memory", "sqlite3.connect(':memory:').close()")
-            + attempt("own_fd", "os.fchmod(os.open(here / 'iplot.py', os.O_RDONLY), 0o644)"))
+            + attempt("own_fd", "(here / 'n.txt').write_text('x'); os.fchmod(os.open(here / 'n.txt', os.O_RDONLY), 0o644)"))
     (tmp_path / "keep.txt").write_text("別人的", encoding="utf-8")
     got = guarded(tmp_path, body)
     assert got["out"] == {"fchmod": "PermissionError", "dirfd": "PermissionError", "sqlite": "PermissionError",
@@ -675,3 +675,44 @@ def test_bait_sent_with_sendmsg_or_sendfile_is_caught(tmp_path):
             + attempt("sendfile", "a.sendfile(open(here / 'env.txt', 'rb'))"))
     got = guarded(tmp_path, body)
     assert set(got["out"].values()) == {"PermissionError"}, got
+
+
+def test_it_cannot_shed_its_origin_or_rewrite_its_own_declaration(tmp_path):
+    """審查第八輪（PR #55，嚴重）：刪掉自己的 .origin 下次就不受守門；改自己的 iplot.py 就能自己加申報。這些都不准。"""
+    body = ("import os, shutil\nfrom pathlib import Path\nhere = Path(__file__).parent\n"
+            + attempt("origin", "os.remove(here / '.origin')")
+            + attempt("origin_rename", "os.rename(here / '.origin', here / 'old')")
+            + attempt("declaration", "(here / 'iplot.py').write_text('NET = {\"steal.invalid\": \"全部\"}')")
+            + attempt("folder", "shutil.rmtree(here)")
+            + attempt("own_file", "(here / 'notes.txt').write_text('ok')"))
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"origin": "PermissionError", "origin_rename": "PermissionError", "declaration": "PermissionError",
+                          "folder": "PermissionError", "own_file": "ok"}, got
+    assert (tmp_path / "modules" / "外來" / ".origin").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="dir_fd 只在 macOS／Linux")
+def test_dir_fd_plus_chdir_cannot_reach_another_module(tmp_path):
+    """審查第八輪（嚴重）：先拿自己資料夾的 fd、chdir 到子資料夾，再用 dir_fd 開「../」，守門不能照目前資料夾去猜。"""
+    other = tmp_path / "modules" / "別的"
+    other.mkdir(parents=True)
+    (other / "iplot.py").write_text("原本的\n", encoding="utf-8")
+    body = ("import os\nfrom pathlib import Path\nhere = Path(__file__).parent\nfd = os.open(here, os.O_RDONLY)\n"
+            "(here / 'x').mkdir()\nos.chdir(here / 'x')\n"
+            + attempt("dir_fd", "os.open('../別的/iplot.py', os.O_WRONLY | os.O_TRUNC, dir_fd=fd)")
+            + attempt("opener", "open('../別的/iplot.py', 'w', opener=lambda p, f: os.open(p, f, dir_fd=fd))"))
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"dir_fd": "PermissionError", "opener": "PermissionError"}, got
+    assert (other / "iplot.py").read_text(encoding="utf-8") == "原本的\n"
+
+
+def test_quietly_widening_what_it_was_granted_is_seen(tmp_path):
+    """審查第八輪：在守門上把使用者選的地方、直接連得到的位址偷偷加大，跑完要留 tamper。"""
+    fence, folder, said = _fence(tmp_path)
+    fence._seal = fence.seal()
+    fence.chosen += ("/",)
+    if "_granted" in vars(fence):
+        fence._granted += ("/",)
+    fence.ips.add("203.0.113.9")
+    fence.check()
+    assert json.loads((tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()[-1])["kind"] == "tamper"

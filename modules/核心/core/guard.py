@@ -59,6 +59,7 @@ DELEGATE = "iplot.call"  # core/app.py 交給別的模組（角色）之前發�
 WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 open 開檔寫檔、做捷徑
 WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
 READONLY, OPEN_EXISTING = 0x80000000 | 0x1 | 0x8 | 0x80 | 0x20000 | 0x100000, 3  # Windows CreateFile 只讀的權限位元、打開已經在的檔
+ORIGIN, DIRECTORY = ".origin", getattr(os, "O_DIRECTORY", 0)  # 從工作坊裝來的記號；拿資料夾 fd 的旗標（Windows 沒有）
 STALE, DAY = "iplot-guard-", 86400  # 守門給的暫存資料夾的名字開頭；放了多久算舊的
 SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasattr(socket.socket, "sendmsg") else ())),
          (ssl.SSLSocket, ("send", "sendall", "write")))  # 送出資料的那幾個（看誘餌、看叫代理去連哪）
@@ -208,7 +209,7 @@ class Guard:
         self.local = {socket.gethostname().lower(), "localhost", "::1", ""}  # 空的：沒寫主機的 bind、查名字
         self._busy = threading.local()
         self._seal: tuple = ()
-        self._granted: tuple = ()  # 經過 app 的對話框給的（跟 chosen 對得上才沒被改過）
+        self._note, self._agrees = self.ledger()  # 正路給的（對話框選的、查到的位址）另記一本：chosen、ips 被偷偷加大就對不上
         self._codes: dict[str, set] = {}  # 每個核心模組真的有的程式碼
         self._count = 0  # 這次執行被擋幾次
         self._threads: Any = weakref.WeakKeyDictionary()  # 每條執行緒算不算它的（記在守門這裡，不掛在它摸得到的執行緒上）
@@ -218,7 +219,7 @@ class Guard:
         if name in ("choose_files", "choose_folder") and result and not self.who():  # 它自己摸到守門來叫的不算
             for path in result if isinstance(result, (list, tuple)) else [result]:
                 self.chosen += both(Path(path))
-                self._granted += both(Path(path))
+                self._note("chosen", both(Path(path)))
         return result
 
     def install(self) -> None:
@@ -235,6 +236,7 @@ class Guard:
         def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:  # 查到的位址記著：之後直接連這些位址不算偷連
             found = getaddrinfo(host, *args, **kwargs)
             self.ips.update(str(a[4][0]) for a in found)
+            self._note("ips", self.ips)
             return found
         socket.getaddrinfo = resolve
         start = threading.Thread.start
@@ -261,6 +263,15 @@ class Guard:
         def sending_file(sock: Any, *args: Any, **kwargs: Any) -> Any:  # 不經 send 直接交給系統送檔：改走看得到的 send
             return sock._sendfile_use_send(*args, **kwargs) if self.who() else sendfile(sock, *args, **kwargs)
         socket.socket.sendfile = sending_file
+        opener = os.open
+
+        def opening_at(path: Any, flags: int, *args: Any, dir_fd: Any = None, **kwargs: Any) -> Any:  # open 事件不帶 dir_fd：在這裡照它真正指的位置看
+            if dir_fd is not None and not getattr(self._busy, "on", False) and self.who() and (changes(None, flags) or flags & DIRECTORY):
+                self.outside(path, dir_fd)
+            return opener(path, flags, *args, dir_fd=dir_fd, **kwargs)
+        for place in (os, sys.modules.get("posix")):
+            if place is not None:
+                place.open = opening_at
         if fork := sys.modules.get(FORK):  # 工作程序開頭（worker.py）就載入了；Windows 沒有
             fork_exec = fork.fork_exec
 
@@ -275,9 +286,21 @@ class Guard:
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
         sends = tuple(getattr(c, n) for c, names in SENDS for n in names) + (socket.socket.sendfile,)
-        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), getattr(sys.modules.get(FORK), "fork_exec", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
+        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), getattr(sys.modules.get(FORK), "fork_exec", None), os.open, getattr(sys.modules.get("posix"), "open", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
-                self.chosen == self._granted)
+                self._agrees("chosen", self.chosen) and self._agrees("ips", self.ips), self._note, self._agrees)
+
+    @staticmethod
+    def ledger() -> tuple[Callable, Callable]:
+        """另一本帳，只放在這兩個函式裡面：note 記下正路給的，agrees 看現在的有沒有超出記下的。"""
+        kept: dict[str, set] = {}
+
+        def note(name: str, values: Any) -> None:
+            kept.setdefault(name, set()).update(values)
+
+        def agrees(name: str, now: Any) -> bool:
+            return set(now) <= kept.get(name, set())
+        return note, agrees
 
     def check(self) -> None:
         """跑完之後（worker 叫）：絆線被拆過就留一筆案例、說一句（這時不再擋什麼，案例會讓它被下架）。"""
@@ -360,7 +383,7 @@ class Guard:
 
     def change(self, event: str, args: tuple) -> None:
         for path, at in spots(event, args):
-            self.outside(path, at)
+            self.outside(path, at, touch=True)
 
     def binding(self, event: str, args: tuple) -> None:
         """開伺服器讓別人連進來拿東西，也是往外送：只准綁自己這台；本機的 AF_UNIX 是建一個檔，照改檔看。"""
@@ -431,7 +454,9 @@ class Guard:
         path, mode, flags = args[:3]
         if isinstance(path, int):
             return  # 把已經開著的 fd 包成檔案：開那個 fd 的時候看過了
-        if changes(mode, flags) or (mode is None and os.path.isdir(path)):  # os.open 一個資料夾拿 fd：之後用 dir_fd 改檔，路徑看不出來
+        if changes(mode, flags):
+            self.outside(path, None, touch=True)
+        elif mode is None and os.path.isdir(path):  # os.open 一個資料夾拿 fd：之後用 dir_fd 改檔，路徑看不出來
             self.outside(path, None)
 
     def database(self, event: str, args: tuple) -> None:
@@ -454,8 +479,9 @@ class Guard:
             return DENY
         return 0
 
-    def outside(self, path: Any, at: Any) -> None:
-        """path（相對 at 這個資料夾 fd）在它自己的資料夾、它的暫存、使用者選的地方以外，就是動到別人的。"""
+    def outside(self, path: Any, at: Any, touch: bool = False) -> None:
+        """path（相對 at 這個資料夾 fd）在它自己的資料夾、它的暫存、使用者選的地方以外，就是動到別人的。
+        touch：真的要改它。自己資料夾本身、.origin（從哪裡裝來的，刪了就不受守門）、iplot.py（NET 申報寫在裡面）也不准改。"""
         if isinstance(path, int):
             where = fd_path(path)
         elif not isinstance(path, (str, bytes, os.PathLike)):
@@ -466,6 +492,16 @@ class Guard:
             where = os.fsdecode(path)
         if where is None or not (os.path.realpath(where) + os.sep).startswith(self.mine + self.temp + self.chosen):
             self.caught("outside", str(where or path))
+        if touch and any(self.same(where, os.path.join(self.mine[0], name)) for name in ("", ORIGIN, "iplot.py")):
+            self.caught("own", str(where))
+
+    @staticmethod
+    def same(a: str, b: str) -> bool:
+        """同一個檔或資料夾（大小寫不分的磁碟、硬連結、捷徑都認得出來）。"""
+        try:
+            return os.path.samefile(a, b)
+        except (OSError, ValueError):
+            return os.path.realpath(a) == os.path.realpath(b)
 
     def reach(self, host: Any) -> None:
         """連 host：自己這台一律可以；申報過的主機與它的子網域、它解析出來的位址可以；其他是偷連。"""
