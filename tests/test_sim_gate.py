@@ -216,9 +216,13 @@ def test_failed_or_killed_runs_never_reach_train(tmp_path):
     trace = [{"persona": p, "sim_run": r, "task": 0, "action": {"do": "press", "module": m}}
              for p, r, m in (("p1", "ok", "行事曆"), ("p2", "failed", "整理"), ("p3", "killed", "頁面"))]
     (tmp_path / "trace.jsonl").write_text("".join(json.dumps(x) + "\n" for x in trace), encoding="utf-8")
+    events = [{"tags": {"persona": "p1", "run_id": "ok"}}, {"tags": {"persona": "p4", "run_id": "early"}}]  # p4 還沒寫軌跡就被殺
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in events), encoding="utf-8")
     day = _day_for_sort(tmp_path)
     day.sort(tmp_path, [{"persona": "p1", "run_id": "ok", "status": "done"},
                         {"persona": "p2", "run_id": "failed", "status": "failed"}])  # p3 被殺掉，沒有結果
     text = (day.out["train"] / "trace.jsonl").read_text()
     assert "p1" in text and "p2" not in text and "p3" not in text
+    ev = (day.out["train"] / "events.jsonl").read_text()
+    assert "p1" in ev and "p4" not in ev
     assert day.dropped["broken"] == 2 and len(day.traj.rows) == 1  # 壞的不佔軌跡名額

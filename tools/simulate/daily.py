@@ -300,7 +300,8 @@ class Day:
             self.traj_today.append(r)
             fate[run] = "train" if r["keep"] else "dropped"
             self.dropped["runs"] += not r["keep"]
-        dirs, bad = route(work, lambda persona, run: fate.get(run, self.default(persona)))
+        dirs, bad = route(work, lambda persona, run: fate.get(
+            run, self.default(persona) if run in done or persona in self.holdout else "dropped"))  # 只有事件、沒有軌跡的壞段落
         self.bad_lines += bad
         for k, d in dirs.items():
             rows = [x for x in summary if fate.get(x.get("run_id"), self.default(x.get("persona"))) == k]
