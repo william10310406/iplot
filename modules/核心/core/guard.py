@@ -469,7 +469,12 @@ class Guard:
             self.caught("route", f"{event} {os.path.basename(os.fsdecode(args[0]))}")
 
     def brought(self, path: Any) -> bool:
-        return isinstance(path, (str, bytes)) and (os.path.realpath(os.fsdecode(path)) + os.sep).startswith(self.mine + self.temp + self.chosen)
+        if not isinstance(path, (str, bytes)):
+            return False
+        name = os.fsdecode(path)
+        if not os.path.dirname(name):  # 只有名字（libc.so.6、kernel32）：系統照自己的路徑找；只有目前資料夾真的有這個檔才可能是它帶來的
+            name = next((n for n in (name, name + ".dll") if os.path.isfile(n)), "")
+        return bool(name) and (os.path.realpath(name) + os.sep).startswith(self.mine + self.temp + self.chosen)
 
     def learned(self, host: Any, found: list) -> bool:
         """查到的位址記著（之後直接連這些位址不算偷連）：只記它自己查的、申報過的主機。"""

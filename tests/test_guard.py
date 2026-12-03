@@ -1005,3 +1005,16 @@ def test_round_eleven_rules_in_this_process(tmp_path):
     asks = lambda file: _made("def ask():\n    return fence.who()\n", file, "ask", {"fence": fence})()  # noqa: E731
     assert asks(brother) is True  # 只有兄弟的程式在堆疊上（像它提供的角色在這個程序裡跑）：算它的，照樣守
     assert asks(bundled) is False  # 隨附模組替它做的照舊不算
+
+
+def test_a_bare_library_name_is_found_by_the_system_not_in_its_folder(tmp_path, monkeypatch):
+    """Windows 上 import ctypes 被誤擋（考題 H09）：只有名字的程式庫照系統的路徑找，不是目前資料夾（跑模組時就是它自己的資料夾）。"""
+    fence, folder, said = _fence(tmp_path)
+    monkeypatch.chdir(folder)
+    fence.native("ctypes.dlopen", ("libc.so.6", 0))
+    fence.native("ctypes.dlopen", ("python dll", 0))
+    (folder / "evil.dll").write_bytes(b"")
+    with pytest.raises(PermissionError):
+        fence.native("ctypes.dlopen", ("evil", 0))  # Windows 會在目前資料夾找到 evil.dll
+    with pytest.raises(PermissionError):
+        fence.native("ctypes.dlopen", ("evil.dll", 0))
