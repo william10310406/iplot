@@ -26,7 +26,7 @@ T: dict[str, str] = {
     "guard_disguise": "「{title}」把自己的程式碼掛上別人的檔名（{detail}），被擋下來了。",
     "guard_browser": "「{title}」用 Python 內建的 webbrowser 開網頁，這會另開程序，從工作坊裝來的模組不能這樣開，所以沒有打開。請作者改用作業系統模組的角色開網頁。",
     "guard_tamper": "「{title}」跑的時候把守門拆掉或改過了。",
-    "guard_next": "這個模組可能不安全：可以把它移到垃圾桶，或把 iPLoT 資料夾裡 .local/guard/cases.jsonl 的紀錄回報給作者。",
+    "guard_next": "這個模組可能不安全，可以把它移到垃圾桶。被擋的紀錄在 iPLoT 資料夾的 .local/guard/ 裡，裡面有這台電腦上的路徑，不要整份交給別人。",
     "worker_died": "模組的程序意外結束（代碼 {code}）。細節在 logs/worker.log；再按一次試試，還是這樣請按「回報這個問題」",
     "worker_failed": "開不了跑模組的程序：{message}。請重新啟動 iPLoT 再試",
     "events_failed": "使用紀錄寫不進 iPLoT 資料夾的 .local/events/：{message}。模組照常能用，這次開著期間的紀錄不會留下",

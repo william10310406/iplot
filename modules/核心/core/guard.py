@@ -30,8 +30,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+FORK = "_posixsubprocess"  # multiprocessing 的 spawn 直接叫它的 fork_exec 開程序，不發 Popen 事件：在 install 包住
 SYMBOL = "ctypes.dlsym"  # 拿 C 函式庫裡的函式（拿的是 NATIVE 裡的才擋）
-ROUTE = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "os.startfile", "subprocess.Popen")  # 繞過絆線的路
+ROUTE = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "os.startfile", "subprocess.Popen", "_winapi.CreateProcess")  # 繞過絆線的路
 NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fork", "vfork", "posix_spawn", "posix_spawnp",
           "connect", "sendto", "sendmsg", "socket", "open", "openat", "creat", "fopen", "unlink", "unlinkat", "rename", "renameat",
           "rmdir", "mkdir", "chmod", "fchmod", "chown", "truncate", "ftruncate", "symlink", "link", "dlopen", "remove", "syscall",
@@ -39,7 +40,7 @@ NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fo
           "renameatx_np", "setxattr", "removexattr", "chflags", "lchown", "fchownat", "fchmodat", "mkdirat", "linkat", "symlinkat",
           "CreateProcessA", "CreateProcessW", "ShellExecuteA", "ShellExecuteW", "ShellExecuteExW", "WinExec", "CreateFileA",
           "CreateFileW", "DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExW", "CopyFileW", "RemoveDirectoryW",
-          "WSAConnect"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D197）
+          "WSAConnect"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
           "os.truncate", "shutil.rmtree", "os.chflags", "os.setxattr", "os.removexattr")  # 會動到檔案的（open 另外看模式）
 RUNNABLE = {".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
@@ -53,11 +54,14 @@ LOOKUP = ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", 
 FAKE = ("compile", "code.__new__")  # 做出掛別人檔名的程式碼
 THREAD = ("_thread.start_new_thread", "_thread.start_joinable_thread")
 DELEGATE = "iplot.call"  # core/app.py 交給別的模組（角色）之前發的事件
-WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + ("open", SYMBOL, "sqlite3.connect", DELEGATE))
+WINFILE = ("_winapi.CreateFile", "_winapi.CreateJunction")  # Windows 不經 open 開檔寫檔、做捷徑
+WATCHED = set(CHANGE + LOOKUP + FAKE + THREAD + WINFILE + ("open", SYMBOL, "sqlite3.connect", "socket.bind", DELEGATE))
+KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
-RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"))
+RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"),
+         (("socket.bind",), "binding"), (WINFILE, "winfile"))
 ATTACH, DENY = 24, 1  # sqlite 授權回呼：附加資料庫（ATTACH、VACUUM INTO 都走這裡）、拒絕
 KERNEL = Path(__file__).resolve().parent.parent  # 核心這個模組（core/ 與 ui/）
 
@@ -142,6 +146,15 @@ def codes(values: Any) -> set:
     return found
 
 
+def flat(values: Any, depth: int = 0) -> list:
+    """交出去的值攤平：清單、字典裡的也算（太深的不看）。"""
+    if isinstance(values, dict):
+        values = list(values.values())
+    if not isinstance(values, (list, tuple, set)) or depth > 8:
+        return [values]
+    return [x for v in values for x in flat(v, depth + 1)]
+
+
 def through(filename: str | None) -> bool:
     """現在的堆疊上有沒有 filename 這個檔。"""
     frame = sys._getframe(1)
@@ -186,6 +199,7 @@ class Guard:
         self._seal: tuple = ()
         self._granted: tuple = ()  # 經過 app 的對話框給的（跟 chosen 對得上才沒被改過）
         self._codes: dict[str, set] = {}  # 每個核心模組真的有的程式碼
+        self._count = 0  # 這次執行被擋幾次
 
     def picked(self, name: str, result: Any) -> Any:
         """使用者在選檔案、選資料夾的對話框親手選的，可以寫（那是使用者叫它動的，不是它自己去動別人的）。"""
@@ -227,18 +241,28 @@ class Guard:
         for cls, names in ((socket.socket, ("send", "sendall", "sendto")), (ssl.SSLSocket, ("send", "sendall", "write"))):
             for n in names:
                 setattr(cls, n, self.watch(getattr(cls, n)))
+        if fork := sys.modules.get(FORK):  # 工作程序開頭（worker.py）就載入了；Windows 沒有
+            fork_exec = fork.fork_exec
+
+            def forking(*args: Any, **kwargs: Any) -> Any:
+                if self.who():
+                    self.caught("route", FORK)
+                return fork_exec(*args, **kwargs)
+            fork.fork_exec = forking
         sys.addaudithook(self.hook)
         self._seal = self.seal()
 
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
         sends = tuple(getattr(c, n) for c in (socket.socket, ssl.SSLSocket) for n in ("send", "sendall"))
-        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
+        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), getattr(sys.modules.get(FORK), "fork_exec", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
                 self.chosen == self._granted)
 
     def check(self) -> None:
         """跑完之後（worker 叫）：絆線被拆過就留一筆案例、說一句（這時不再擋什麼，案例會讓它被下架）。"""
+        if self._count > KEEP:
+            self.record("more", f"{self._count} > {KEEP}", force=True)  # 一共被擋幾次、只記了前幾次
         if self._seal and self.seal() != self._seal:
             with contextlib.suppress(PermissionError):
                 self.caught("tamper", "")
@@ -309,6 +333,18 @@ class Guard:
         for path, at in spots(event, args):
             self.outside(path, at)
 
+    def binding(self, event: str, args: tuple) -> None:
+        """開伺服器讓別人連進來拿東西，也是往外送：只准綁自己這台；本機的 AF_UNIX 是建一個檔，照改檔看。"""
+        where = args[1]
+        if isinstance(where, tuple) and where and not loopback(str(where[0])):
+            self.caught("undeclared", f"bind {where[0] or '0.0.0.0'}")
+        elif isinstance(where, (str, bytes)) and where[:1] not in ("", "\0", b"\0"):
+            self.outside(where, None)
+
+    def winfile(self, event: str, args: tuple) -> None:
+        if event.endswith("Junction") or args[1] & 0x50010000:  # 寫、全部、刪除的權限
+            self.outside(args[-1] if event.endswith("Junction") else args[0], None)
+
     def thread(self, event: str, args: tuple) -> None:
         """它開的執行緒裡做的事都算它的（跑的是別人的函式、exec 出來的也一樣）；核心、提供角色的模組開的（pywebview 這類）算開的人的。
         不經過 threading 直接開的是繞路。"""
@@ -320,21 +356,21 @@ class Guard:
 
     def delegate(self, args: tuple) -> None:
         """它經過 app 交給別的模組做事：那個模組做的算那個模組的，但它交出去的網址照樣要申報（叫別人替它連），交出去的外面路徑記一筆。"""
-        frame = sys._getframe(2)
+        frame = sys._getframe(1)
         while frame is not None and not frame.f_code.co_filename.startswith(self.door):
             frame = frame.f_back
         if frame is None or frame.f_back is None or not self.who(frame.f_back):  # 跟 who 同一套：exec 包一層也是它交的
             return
-        for value in args[1]:
+        for value in flat(args[1]):
             text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
             if text.lower().startswith(("http://", "https://")):
                 self.reach(urllib.parse.urlsplit(text).hostname or "")
             elif SCHEME.match(text) and not os.path.exists(text):  # 別的網址（mailto:、ftp://、file:）看不出送到哪：不准
-                self.caught("undeclared", text[:80])
+                self.caught("undeclared", text.split(":")[0] + ":")  # 只記哪一種網址：後面可能就是它想偷送的
             elif text and self.runnable(text):  # 交給別人打開就等於在守門外執行
                 self.caught("route", f"{args[0]} {text}")
-            elif os.path.isabs(text) and not (os.path.realpath(text) + os.sep).startswith(self.mine + self.temp + self.chosen):
-                self.record("delegate", f"{args[0]} {text}")
+            elif os.path.isabs(text):  # 交出去的外面路徑：使用者親手選的才可以（看不出別人拿它做什麼：搬走、刪掉都有可能）
+                self.outside(text, None)
 
     @staticmethod
     def runnable(text: str) -> bool:
@@ -347,7 +383,9 @@ class Guard:
         """自己親手把程式碼掛上 iPLoT 裡別人的檔名：想讓絆線以為不是它做的（匯入別人的檔是 importlib 在編譯，那時不是它）。"""
         if not (isinstance(filename, str) and filename.startswith(self.home + self.kernel) and not filename.startswith(self.mine)):
             return
-        frame = sys._getframe(4)  # 叫 compile 的那一層；中間墊 eval、codeop 也一路往外找
+        frame = sys._getframe(1)  # 從守門自己外面那一層開始；中間墊 eval、codeop 也一路往外找
+        while frame is not None and frame.f_code.co_filename == __file__:
+            frame = frame.f_back
         while frame is not None and not frame.f_code.co_filename.startswith("<frozen importlib"):
             kind = self.owner(frame.f_code.co_filename)
             if kind == "mine":
@@ -418,9 +456,12 @@ class Guard:
             return send(sock, data, *args)
         return sending
 
-    def record(self, kind: str, detail: str) -> bool:
-        """留一筆案例（之後是守門模型的教材）；回原本是不是在絆線裡面。"""
+    def record(self, kind: str, detail: str, force: bool = False) -> bool:
+        """留一筆案例（之後是守門模型的教材），一次執行最多 KEEP 筆；回原本是不是在絆線裡面。"""
         on, self._busy.on = getattr(self._busy, "on", False), True  # 寫案例檔不要又被自己的絆線攔
+        if not force and self._count > KEEP:
+            self._busy.on = on
+            return on
         case = {"t": time.time(), "module": self.name, "kind": kind, "detail": detail, "net": sorted(self.net)}
         with contextlib.suppress(OSError):  # 記不下來也要擋：底線比紀錄重要
             self.cases.parent.mkdir(parents=True, exist_ok=True)
@@ -432,10 +473,12 @@ class Guard:
     def caught(self, kind: str, detail: str) -> None:
         """抓到了：留一筆案例（之後是守門模型的教材）、訊息區說一句、這個動作不准做。"""
         from .text import T
+        self._count += 1
         on = self.record(kind, detail)
         self._busy.on = True
         message = T["guard_" + kind].format(title=self.name, detail=detail) + ("" if kind == "browser" else T["guard_next"])
         with contextlib.suppress(Exception):  # 主程序不在了：照樣擋
-            self.say(message)
+            if self._count <= SAY:
+                self.say(message)
         self._busy.on = on
         raise PermissionError(message)

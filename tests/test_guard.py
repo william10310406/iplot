@@ -12,7 +12,7 @@ from core import guard
 
 KERNEL = Path(__file__).resolve().parent.parent / "modules" / "核心"
 RUN = """
-import json, runpy, sys
+import json, runpy, subprocess, sys  # subprocess：跟工作程序一樣先載入（守門包住它底下開程序的那一層）
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from core.guard import Guard
@@ -121,8 +121,8 @@ def test_what_it_hands_over_through_a_role_is_that_modules_business(home):
 
     from core.core import Core
     from core.types import DEFAULT_CONFIG
-    make_module(home / "modules", "幫手", "PROVIDES = {'test.save': 'save'}\ndef save(app, path):\n    open(path, 'w').write('1')\n")
-    folder = make_module(home / "modules", "外來", f"NEEDS = ('test.save',)\ndef run(app):\n    app.call('test.save', {str(home / 'shared.txt')!r})\n")
+    make_module(home / "modules", "幫手", "PROVIDES = {'test.save': 'save'}\ndef save(app, name):\n    open(app.home / name, 'w').write('1')\n")
+    folder = make_module(home / "modules", "外來", "NEEDS = ('test.save',)\ndef run(app):\n    app.call('test.save', 'shared.txt')\n")
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
     mods = {m.name: m for g in core.top() for m in g.modules}
@@ -402,7 +402,7 @@ def test_a_guarded_module_behind_a_shortcut_is_still_guarded(tmp_path):
 
 
 def test_what_it_hands_to_a_role_is_checked_against_its_declaration(home):
-    """審查第三輪：經過角色叫別人替它連網（開網址）也要申報；交出去的外面路徑記一筆。"""
+    """審查第三輪：經過角色叫別人替它連網（開網址）也要申報；第五輪起交出去的外面路徑也擋（看不出別人拿它做什麼）。"""
     from conftest import FakeView, make_module
 
     from core.core import Core
@@ -416,9 +416,9 @@ def test_what_it_hands_to_a_role_is_checked_against_its_declaration(home):
     (folder / ".origin").write_text("工作坊", encoding="utf-8")
     core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
     result = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
-    assert result.ok and result.value == ["done", "blocked", "done"], result
+    assert result.ok and result.value == ["done", "blocked", "blocked"], result
     kinds = [json.loads(x)["kind"] for x in (home / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert kinds == ["undeclared", "delegate"]
+    assert kinds == ["undeclared", "outside"]
 
 
 def _made(source: str, filename: str, name: str, scope: dict):
@@ -451,11 +451,12 @@ def test_delegating_and_attach_in_this_process(tmp_path):
     middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
     door = _made("def call(args):\n    return middle(args)\n", fence.door[0] + "", "call", {**scope, "middle": middle})
     caller = _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
-    caller(("x.open", ("https://eu.api.weather.invalid/a", str(tmp_path / "別人的.txt"), 3)))
+    caller(("x.open", ("https://eu.api.weather.invalid/a", str(folder / "自己的.txt"), 3)))
+    assert _blocked(caller, ("x.open", (str(tmp_path / "別人的.txt"),)))
     assert _blocked(caller, ("x.open", ("https://steal.invalid/",)))
     fence.delegate(("x.open", ("https://steal.invalid/",)))  # 不是它經過 app 交出去的：不管
     kinds = [json.loads(x)["kind"] for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert kinds == ["delegate", "undeclared"]
+    assert kinds == ["outside", "undeclared"]
     assert fence.attach(guard.ATTACH, str(tmp_path / "y.db")) == guard.DENY and fence.attach(guard.ATTACH, str(folder / "y.db")) == 0
     assert fence.attach(guard.ATTACH, ":memory:") == 0 and fence.attach(21, None) == 0
     assert not _blocked(fence.database, "sqlite3.connect", ("file:x?mode=ro",)) and _blocked(fence.database, "sqlite3.connect", (f"file:{tmp_path}/z.db?mode=rwc",))
@@ -548,3 +549,52 @@ def test_the_standard_web_browser_is_told_apart_from_a_detour(tmp_path):
     assert got["said"] and not any("可能不安全" in s for s in got["said"])
     kinds = [json.loads(x)["kind"] for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     assert kinds == ["browser"]
+
+
+def test_fifth_round_rules_in_this_process(tmp_path):
+    """審查第五輪（PR #55）：開伺服器讓人連進來、Windows 直接開程序與改檔、交出去的清單與字典、交出外面的路徑。"""
+    fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
+    assert _blocked(fence.judge, "socket.bind", (None, ("0.0.0.0", 8000))) and _blocked(fence.judge, "socket.bind", (None, ("", 8000)))
+    assert not _blocked(fence.judge, "socket.bind", (None, ("127.0.0.1", 0))) and not _blocked(fence.judge, "socket.bind", (None, ("::1", 0, 0, 0)))
+    assert _blocked(fence.judge, "socket.bind", (None, str(tmp_path / "x.sock"))) and not _blocked(fence.judge, "socket.bind", (None, str(folder / "x.sock")))
+    assert _blocked(fence.judge, "_winapi.CreateProcess", (None, "cmd", None, None, 0))
+    assert _blocked(fence.judge, "_winapi.CreateFile", (str(tmp_path / "b.txt"), 0x40000000, 0, 2, 0))
+    assert not _blocked(fence.judge, "_winapi.CreateFile", (str(tmp_path / "b.txt"), 0x80000000, 0, 3, 0))
+    assert _blocked(fence.judge, "_winapi.CreateJunction", (str(folder), str(tmp_path / "j")))
+    scope = {"fence": fence}
+    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
+    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {**scope, "middle": middle})
+    caller = _made("def run(args):\n    return call(args)\n", str(folder / "iplot.py"), "run", {"call": door})
+    assert _blocked(caller, ("x.open", ([{"u": "https://steal.invalid/"}],)))
+    assert _blocked(caller, ("x.trash", (str(tmp_path / "別人的.txt"),)))
+    assert not _blocked(caller, ("x.open", ({"u": ["https://api.weather.invalid/a"]}, str(folder / "a.txt"))))
+
+
+def test_a_disguise_sent_through_the_hook_is_caught(tmp_path):
+    """審查第五輪：偽裝檔名從 hook 進來（不是直接叫 disguise）也要擋，不靠固定的堆疊深度。"""
+    fence, folder, said = _fence(tmp_path)
+    run = _made("def run(f, name):\n    f.hook('compile', (b'x = 1', name))\n", str(folder / "iplot.py"), "run", {})
+    assert _blocked(run, fence, str(guard.KERNEL / "core" / "app.py"))
+    deeper = _made("def run(f, name):\n    f.judge('compile', (b'x = 1', name))\n", str(folder / "iplot.py"), "run", {})
+    assert _blocked(deeper, fence, str(guard.KERNEL / "core" / "app.py"))
+
+
+def test_being_caught_over_and_over_does_not_flood_the_disk_or_the_panel(tmp_path):
+    """審查第五輪：一直被擋、一直吞掉，案例檔與訊息區都有上限；結束時補一筆總數。"""
+    fence, folder, said = _fence(tmp_path)
+    for _ in range(1000):
+        _blocked(fence.judge, "open", (str(tmp_path / "b.txt"), "w", 0))
+    fence._seal = fence.seal()
+    fence.check()
+    lines = (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) <= guard.KEEP + 1 and len(said) <= 3
+    assert json.loads(lines[-1])["kind"] == "more" and "1000" in json.loads(lines[-1])["detail"]
+    assert all("回報給作者" not in s for s in said)  # 案例檔裡有這台電腦的路徑：不叫使用者整份交給可疑的作者
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fork_exec 只有 macOS／Linux 有")
+def test_starting_a_process_without_popen_is_blocked_too(tmp_path):
+    """審查第五輪：multiprocessing 的 spawn 直接叫 fork_exec，不發 subprocess.Popen 事件。"""
+    body = ("import multiprocessing.util, os, sys\n"
+            + attempt("spawnv", "multiprocessing.util.spawnv_passfds(os.fsencode(sys.executable), [os.fsencode(sys.executable), b'-c', b'pass'], [])"))
+    assert guarded(tmp_path, body)["out"] == {"spawnv": "PermissionError"}

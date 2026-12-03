@@ -23,12 +23,12 @@ def test_core_has_no_os_code():
     """碰作業系統的事放 modules/作業系統，核心連字都不能出現（含註解、docstring 與新模組的範本：
     0.5.1 的範本回到 0.5.0，不再帶「互通」那一小段，所以不再有例外）。
     唯一的例外：core/worker.py 用 subprocess 開工作程序（D161）。開程序是「執行」本身，不分平台，只用 sys.executable。
-    core/guard.py 的 ROUTE、SYMBOL 那兩行列出要擋的事件名（D196：從工作坊裝來的模組另開程序、直接叫系統底層會繞過守門）；
+    core/guard.py 的 ROUTE、SYMBOL、FORK 那三行列出要擋的事件名與模組名（D196：從工作坊裝來的模組另開程序、直接叫系統底層會繞過守門）；
     只有那兩行可以出現，檔裡別的地方照樣不行。guard.py 的 fd_path 問 fd 在哪要碰 /proc、/dev/fd、fcntl（沒有禁字，登記在 exceptions.json 的 D196）。"""
     for p in sorted(CORE.glob("*.py")):
         src = p.read_text(encoding="utf-8")
         if p.name == "guard.py":
-            src = "\n".join(line for line in src.splitlines() if not line.startswith(("ROUTE = ", "SYMBOL = ")))
+            src = "\n".join(line for line in src.splitlines() if not line.startswith(("ROUTE = ", "SYMBOL = ", "FORK = ")))
         for word in FORBIDDEN:
             if p.name == "worker.py" and word == "subprocess":
                 continue
