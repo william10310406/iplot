@@ -692,7 +692,7 @@ def _main_pr(tmp_path, monkeypatch, name, *, draft=False, action="opened", body=
 
 def test_draft_pr_runs_only_the_rule_layer(tmp_path, monkeypatch):
     code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_draft", draft=True)
-    assert (code, calls) == (0, 0) and "草稿" in comments[0]
+    assert (code, calls) == (1, 0) and "草稿" in comments[0]  # 紅：轉成可審查時同一個 commit 上不留沒經過 Claude 的綠燈
     code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_draft2", draft=True,
                                  guarded=[("T2", "tests/test_a.py", "test_x")])
     assert (code, calls) == (1, 0)  # 草稿也照樣擋刪測試
@@ -752,6 +752,10 @@ def test_spent_today_adds_up_only_todays_bot_comments(monkeypatch):
     paths = []
     monkeypatch.setattr(cr, "_github", lambda method, path, body=None: paths.append(path) or rows)
     assert cr.spent_today("o/r") == 1.75
+    rows += [{"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": [[day, "x"], [day, -9], [day], 3]})},
+             {"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": "壞掉"})}]
+    assert cr.spent_today("o/r") == 1.75  # 有人改壞的花費紀錄跳過，不崩潰、也不能用負數繞過上限
+    assert cr.next_state({"spend": [[day, "x"], [day, 1]]}, None, "d")["spend"] == [[day, 1.0]]
     assert paths[0].startswith("/repos/o/r/issues/comments?since=")
     monkeypatch.setenv("IPLOT_REVIEW_DAILY_USD", "2.5")
     assert cr.daily_limit() == 2.5
@@ -798,6 +802,43 @@ def test_rules_go_in_the_cached_system_prompt(monkeypatch):
     assert result["input"].startswith(system[-1]["text"]) and "+x" in result["input"]  # 訓練紀錄的格式跟以前一樣
     assert result["usage"] == {"input": 1000, "cache_write": 0, "cache_read": 10_000, "output": 2000}
     assert result["cost"] == pytest.approx((1000 * 4 + 10_000 * 0.2 + 2000 * 20) / 1e6)
+
+
+@pytest.mark.parametrize("stop, text", [("max_tokens", "{"), ("refusal", ""), ("end_turn", "不是 JSON")])
+def test_cut_off_or_unreadable_answers_still_count_their_cost(monkeypatch, stop, text):
+    """截斷、拒絕、看不懂的回答也花了錢：照樣算進每日花費，不丟例外。"""
+    import types
+    cr = _cr("iplot_cr_cut_" + stop)
+    usage = types.SimpleNamespace(input_tokens=1000, cache_creation_input_tokens=0, cache_read_input_tokens=0,
+                                  output_tokens=32000)
+
+    class Stream:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return types.SimpleNamespace(stop_reason=stop, usage=usage,
+                                         content=[types.SimpleNamespace(type="text", text=text)])
+
+    client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=types.SimpleNamespace(stream=Stream)))
+    monkeypatch.setitem(__import__("sys").modules, "anthropic", types.SimpleNamespace(Anthropic=lambda: client))
+    result = cr.ask_claude("PR #1 的 diff", "+x", "規則層", "說明")
+    assert result["refused"] and result["cost"] == pytest.approx((1000 * 4 + 32000 * 20) / 1e6)
+    assert cr.next_state({}, result, "d")["spend"] == [[cr.today(), round(result["cost"], 4)]]
+
+
+def test_changing_the_pr_description_means_a_new_review(tmp_path, monkeypatch):
+    """Claude 拿 PR 說明對照測試有沒有證明修好了：說明改了就不沿用。"""
+    _, comments, _, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_claim1")
+    seen = cr.read_state(comments[0])["seen"]
+    assert seen == cr.digest("<file name=\"a.py\">\n+x\n</file>\n", "規則層\n\n守門\n", "t\nb")
+    assert seen != cr.digest("<file name=\"a.py\">\n+x\n</file>\n", "規則層\n\n守門\n", "t\n修好了某個 bug")
 
 
 def test_review_job_passes_the_limit_and_the_wait():
