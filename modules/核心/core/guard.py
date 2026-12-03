@@ -279,6 +279,7 @@ class Guard:
             self._count = 0
             with contextlib.suppress(PermissionError):
                 self.caught("tamper", "")
+        self.say = lambda message: None  # 跑完了主程序不再聽：之後（atexit）被擋只記不說，不然工作程序等回答卡著不結束
 
     def owner(self, path: str) -> str:
         if path.startswith(self.mine):

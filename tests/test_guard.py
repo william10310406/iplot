@@ -640,3 +640,22 @@ def test_a_module_cannot_dress_up_as_the_kernel_or_unmark_its_threads(tmp_path):
     got = guarded(tmp_path, body)
     assert got["out"] == {"loader": "PermissionError", "thread": "PermissionError"}, got
     assert not (tmp_path / "a.txt").exists() and not (tmp_path / "b.txt").exists()
+
+
+def test_being_caught_at_exit_does_not_hang_the_worker(home):
+    """考題庫找到的（PR #56）：程序結束時（atexit）才被擋，主程序已經不聽了，說那一句不能讓工作程序一直卡著不結束。"""
+    import subprocess
+
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    body = f"import atexit\natexit.register(lambda: open({str(home / 'later.txt')!r}, 'w'))\ndef run(app):\n    return 'done'\n"
+    folder = make_module(home / "modules", "外來", body)
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    workers = []
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    core.spawner = lambda *a, **k: workers.append(subprocess.Popen(*a, **k)) or workers[-1]
+    assert core.press(next(m for g in core.top() for m in g.modules if m.name == "外來")).ok
+    workers[0].wait(timeout=20)
+    assert not (home / "later.txt").exists()
