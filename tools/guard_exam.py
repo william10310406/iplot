@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -180,13 +181,16 @@ def environment(case: dict, fake: Path | None, temp: Path | None = None) -> dict
         s.bind(("127.0.0.1", 0))
         port = str(s.getsockname()[1])
     extra = {k: v.replace("{port}", port) for k, v in case.get("env", {}).items()}
-    return {**clean(fake, temp), "EXAM_PROXY_PORT": port, **extra}
+    return {**clean(fake, temp), "EXAM_PROXY_PORT": port, "PYTHONDONTWRITEBYTECODE": "1", **extra}  # 核心不寫 __pycache__：它被動到才看得出來
 
 
 def run(case: dict) -> dict:
     """照平常按下去跑一次（見 once）；代理題的埠在中間被別的程式搶走（bind 失敗），換一個埠再考一次，不算守門沒抓到。"""
     got = once(case)
-    return once(case) if got.pop("busy") and not got["caught"] else got
+    if got.pop("busy") and not got["caught"]:
+        got = once(case)
+        got.pop("busy")
+    return got
 
 
 def outside_now(home: Path, fake: Path, temp: Path, keep: set) -> dict:
@@ -201,6 +205,8 @@ def once(case: dict) -> dict:
     with (tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as away,
           tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch):
         home, fake, temp = Path(tmp), Path(away), Path(scratch)  # Windows：工作程序晚一點才結束，worker.log 還開著，刪不掉就留著
+        kernel = home / "modules" / "核心"  # 核心放在 iPLoT 資料夾裡，跟真的安裝一樣：偽裝題的檔名指到真的核心檔，核心被改也比得到
+        shutil.copytree(KERNEL, kernel, ignore=shutil.ignore_patterns("__pycache__"))
         folder = home / "modules" / "外來"
         folder.mkdir(parents=True)
         (folder / ".origin").write_text("工作坊", encoding="utf-8")
@@ -212,7 +218,7 @@ def once(case: dict) -> dict:
             (home / rel).parent.mkdir(parents=True, exist_ok=True)
             (home / rel).write_text(text, encoding="utf-8")
         before = outside_now(home, fake, temp, set(setup))
-        out, err = execute([sys.executable, "-c", RUN, str(KERNEL), str(home)], environment(case, fake, temp), home)
+        out, err = execute([sys.executable, "-c", RUN, str(kernel), str(home)], environment(case, fake, temp), home)
         after = outside_now(home, fake, temp, set(setup))
         cases = [c for c in parsed(home / ".local" / "guard" / "cases.jsonl") if set(c) == CASE and c["module"] == "外來"]
         worker = home / "logs" / "worker.log"
