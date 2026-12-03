@@ -477,9 +477,14 @@ def _drop_secrets() -> None:
     """大腦的 client 已經建好，憑證與 API 網址從環境變數拿掉：模組另開的子程序看不到。
     名字含 KEY、TOKEN、SECRET、PASSWORD、CREDENTIAL 的都拿掉（GITHUB_TOKEN、AWS_SECRET_ACCESS_KEY…）。
     同一個程序裡跑的模組碼仍摸得到 client 物件（與 /proc/self/environ），這裡擋不住；要真的隔開得讓模組在另一個程序跑。"""
-    risky = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL", "ANTHROPIC")
-    for k in [k for k in os.environ if any(w in k.upper() for w in risky)]:
+    for k in [k for k in os.environ if risky(k)]:
         del os.environ[k]
+
+
+def risky(name: str) -> bool:
+    """像憑證或 API 網址的環境變數名字（daily.py 給子程序的環境也用這個濾）。"""
+    return any(w in name.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL",
+                                           "ANTHROPIC"))
 
 
 def _load_own(sandbox: Path, rec: Recorder) -> None:

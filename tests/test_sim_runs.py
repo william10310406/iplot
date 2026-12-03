@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -148,7 +149,7 @@ def test_keep_home_runs_one_persons_runs_in_order_in_one_folder(tmp_path, monkey
         assert len({h for _, _, h in mine}) == 1 and mine[0][2].endswith(f"{pid}-home")
 
 
-def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch, capsys):
+def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch):
     """daily.py 從這些行算錢：16 個執行緒同時印，每一行都要讀得回來。"""
     personas = tmp_path / "p.json"
     personas.write_text(json.dumps([{"id": f"p{i}", "today": "t"} for i in range(40)]), encoding="utf-8")
@@ -157,7 +158,20 @@ def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch, cap
         pid = cmd[cmd.index("--one") + 1]
         return type("R", (), {"stdout": json.dumps({"persona": pid, "usage": {"input": 1}}), "stderr": ""})
 
+    class Slow:  # 每寫一小段就讓出執行緒：沒有鎖的 print（內容和換行分兩次寫）在這裡一定會黏行
+        def __init__(self):
+            self.parts = []
+
+        def write(self, text):
+            self.parts.append(text)
+            time.sleep(0.001)
+
+        def flush(self):
+            pass
+
+    out = Slow()
     monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    monkeypatch.setattr(sim.sys, "stdout", out)
     sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--brain", "random", "--jobs", "16"])
-    lines = [x for x in capsys.readouterr().out.splitlines() if x.strip()]
+    lines = [x for x in "".join(out.parts).splitlines() if x.strip()]
     assert sorted(json.loads(x)["persona"] for x in lines) == sorted(f"p{i}" for i in range(40))

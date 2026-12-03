@@ -1,6 +1,7 @@
 """每天一批的把關：屬性格子排得平均、人物描述太像會被丟、操作軌跡同一模式收夠就不收、分流不會把考卷的人混進訓練。"""
 
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -248,7 +249,7 @@ def test_violations_of_written_modules():
 
 def test_module_stats_count_writes_first_press_and_reuse(tmp_path):
     trace = tmp_path / "trace.jsonl"
-    rows = [{"persona": "p1", "task": 0, "action": {"do": "create", "name": "我的", "code": "import random\ndef run(app): pass"},
+    rows = [{"persona": "p1", "task": 0, "action": {"do": "create", "name": "我的", "code": "import random\ndef run(app):\n    app.log(random.random())"},
              "origin": "own"},
             {"persona": "p1", "task": 0, "action": {"do": "press", "module": "我的"}, "origin": "own"},
             {"persona": "p1", "task": 1, "action": {"do": "press", "module": "我的"}, "origin": "own"},
@@ -303,3 +304,20 @@ def test_audit_sees_the_real_name_of_own_modules(tmp_path):
                                  "action": {"do": "create", "name": "test"}}, ensure_ascii=False) + "\n", encoding="utf-8")
     s = audit.sessions(trace)["r1"]
     assert s["tokens"] == ["create:(own)"] and s["lines"] == ["建好了 → create:test（自己做的）"]
+
+
+def test_violation_checks_do_not_flag_normal_code():
+    assert audit.violations("def run(app):\n    log = app.home / 'logs'\n") == []  # 自己的 logs 不是別的模組
+    assert audit.violations("import random\n\ndef pick(xs):\n    return random.choice(xs)\n\ndef run(app): pass\n") == []
+    assert audit.violations("from random import choice\ndef run(app):\n    app.log(choice('ab'))\n") == ["run 裡抽籤"]
+
+
+def test_child_gets_the_key_in_a_private_file_not_in_its_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIM_ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    env = daily.child_env(tmp_path / "work", tmp_path)
+    assert "SIM_ANTHROPIC_API_KEY" not in env and "GITHUB_TOKEN" not in env and "sk-test" not in env.values()
+    f = Path(env["SIM_KEY_FILE"])
+    assert json.loads(f.read_text(encoding="utf-8"))["key"] == "sk-test"
+    if os.name == "posix":
+        assert f.stat().st_mode & 0o077 == 0  # 只有自己讀得到

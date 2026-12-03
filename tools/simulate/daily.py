@@ -36,6 +36,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from audit import read_jsonl  # noqa: E402
 
+SONNET_WAVE = 6  # Sonnet 貴 20 倍，一輪只生、只跑這麼多人
+MIN_AUDITS = 6  # 抽查到這麼多段以上，才用不合理的比例決定要不要停
 WRITER, AUDITOR = "claude-haiku-5-5", "claude-sonnet-5-5"  # 生人物與大多數大腦用便宜的，抽查與少數大腦用另一個
 PRICE = {WRITER: (0.10, 0.50, 0.01, 0.125), AUDITOR: (2.0, 10.0, 0.10, 2.5)}  # 每百萬 token：輸入、輸出、讀快取、寫快取
 
@@ -90,12 +92,24 @@ def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) ->
     """一輪模擬：這些人物各跑 runs 段，回 summary（沙盒跑完就刪，硬碟才不會滿）。"""
     shutil.rmtree(work, ignore_errors=True)
     (work / "sandbox").mkdir(parents=True)
+    secret_dir = Path(tempfile.mkdtemp(prefix="iplot-key-"))  # 不在 work 底下：沙盒的相對路徑走不到
     cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(a.root / "personas-all.json"), "--only", *ids,
            "--runs", str(runs), "--jobs", str(a.jobs), "--steps", str(a.steps), "--out", str(work), "--model", model,
            "--seed", str(seed), "--exclude-runs", str(a.root / "eval-source-runs.json"), "--keep-home"]
+    try:
+        _run(a, cmd, work, secret_dir)
+    finally:  # 出錯也要把金鑰檔刪掉
+        shutil.rmtree(secret_dir, ignore_errors=True)
+    summary = finished(work / "sim.log")
+    shutil.rmtree(work / "sandbox", ignore_errors=True)
+    shutil.rmtree(work / "parts", ignore_errors=True)
+    return summary
+
+
+def _run(a, cmd: list[str], work: Path, secret_dir: Path) -> None:
     with (work / "sim.log").open("w", encoding="utf-8") as log:
         # 自己一個程序群組：逾時時連 sim.py 開的每個人物子程序一起殺掉，不會在背後繼續花錢
-        proc = subprocess.Popen(cmd, cwd=HERE, env={**os.environ, "SIM_SANDBOX": str(work / "sandbox")},
+        proc = subprocess.Popen(cmd, cwd=HERE, env=child_env(work, secret_dir),
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=hasattr(os, "killpg"))
         try:
             proc.wait(timeout=a.wave_timeout)
@@ -106,10 +120,19 @@ def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) ->
                 proc.kill()
             proc.wait()
             log.write(f"\n（這一輪超過 {a.wave_timeout} 秒，整組殺掉）\n")
-    summary = finished(work / "sim.log")
-    shutil.rmtree(work / "sandbox", ignore_errors=True)
-    shutil.rmtree(work / "parts", ignore_errors=True)
-    return summary
+
+
+def child_env(work: Path, secret_dir: Path) -> dict:
+    """sim.py 的環境：拿掉像憑證的變數，金鑰與 API 網址寫進只有自己讀得到的檔（SIM_KEY_FILE），一輪跑完就刪。"""
+    from sim import risky  # noqa: PLC0415
+
+    f = secret_dir / "key.json"
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump({"key": os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY"),
+                   "base": os.environ.get("SIM_ANTHROPIC_BASE_URL")}, out)
+    return {k: v for k, v in os.environ.items() if not risky(k)} | {"SIM_SANDBOX": str(work / "sandbox"),
+                                                                     "SIM_KEY_FILE": str(f)}
 
 
 def finished(log: Path) -> list[dict]:
@@ -267,12 +290,12 @@ class Day:
         haiku = per_wave.get(WRITER, 0.05)
         if model == WRITER:
             return haiku
-        return haiku * PRICE[model][1] / PRICE[WRITER][1] * 6 / self.a.wave  # Sonnet 一輪只生、只跑 6 人
+        return haiku * PRICE[model][1] / PRICE[WRITER][1] * SONNET_WAVE / self.a.wave
 
     def wave(self, model: str) -> bool:
         a, rng = self.a, self.rng
         self.waves += 1
-        fresh = self.new_people(6 if model == AUDITOR else a.wave)  # Sonnet 貴 20 倍，一輪只生、只跑幾個人
+        fresh = self.new_people(SONNET_WAVE if model == AUDITOR else a.wave)
         if not fresh:
             self.stop = "生不出新人物"
             return False
@@ -348,7 +371,7 @@ class Day:
     def too_odd(self) -> bool:
         """抽查到 6 段以上、判不合理超過三成：這天的資料可能有系統性問題，停下來。"""
         n = len(self.audits)
-        return n >= 6 and sum(x.get("reasonable") == "no" for x in self.audits) / n > self.a.max_odd
+        return n >= MIN_AUDITS and sum(x.get("reasonable") == "no" for x in self.audits) / n > self.a.max_odd
 
     def finish(self) -> dict:
         def rows(k):

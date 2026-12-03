@@ -104,8 +104,15 @@ class TrajIndex:
 
 # 寫出來的模組違反哪一條 AGENTS.md（只看程式文字，跟審查機器人同一個方向，粗略即可）
 RULES = [("import core／ui", re.compile(r"^\s*(from|import)\s+(core|ui)\b", re.M)),
-         ("寫死別的模組路徑", re.compile(r"modules\s*[\"'/]|\.parent\s*/\s*[\"']|app\.home\s*/")),
-         ("run 裡抽籤", re.compile(r"^\s*(import random|from random import)", re.M))]
+         ("寫死別的模組路徑", re.compile(r"modules\s*[\"'/]|\.parent\s*/\s*[\"']"))]  # app.home / "logs" 不算
+
+
+def _draws_in_run(tree: ast.Module) -> bool:
+    """run 的函式體裡真的用到 random（random.xxx，或 from random import 進來的名字）。"""
+    names = {"random"} | {a.asname or a.name for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == "random"
+                          for a in n.names}
+    run = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run"), None)
+    return run is not None and any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(run))
 
 
 def violations(code: str) -> list[str]:
@@ -115,6 +122,8 @@ def violations(code: str) -> list[str]:
     except SyntaxError:
         return ["跑不起來（語法錯）"]
     found = [name for name, rx in RULES if rx.search(code)]
+    if _draws_in_run(tree):
+        found.append("run 裡抽籤")
     if "app.call(" in code and not re.search(r"^NEEDS\s*=", code, re.M):
         found.append("用了 app.call 沒寫 NEEDS")
     if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):

@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+from pathlib import Path
 
 RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS 上的小程式：面板上每個按鈕是一個「模組」（資料夾），
 按一下就執行；有子模組的可以進到下一層；每個人都能新增模組、改模組的原始碼（多半請 ChatGPT／Claude 幫忙寫）。
@@ -69,10 +70,13 @@ class ClaudeBrain:
         import anthropic  # noqa: PLC0415  random 大腦不需要裝
 
         # 明確用 SIM_ANTHROPIC_API_KEY 和官方網址：雲端環境的 ANTHROPIC_* 可能指向 Claude Code 自己的代理
-        key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+        # daily.py 不把金鑰放進子程序的環境變數（Linux 的 /proc/self/environ 一直留著啟動時的值），改給一個只有自己讀得到的檔
+        f = os.environ.get("SIM_KEY_FILE")
+        secret = json.loads(Path(f).read_text(encoding="utf-8")) if f else {}
+        key = secret.get("key") or os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY（或 ANTHROPIC_API_KEY）")
-        base = os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        base = secret.get("base") or os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
         self.client, self.model = anthropic.Anthropic(api_key=key, base_url=base), model
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
