@@ -360,3 +360,29 @@ def test_links_follow_the_order_of_presses_not_the_order_they_finish(two):
     first.join(10)
     assert memory_of(two, "甲")["out"] == {"乙": 1}
     assert not (two / "modules" / "乙" / ".local").exists() and core.last[0].name == "乙"
+
+
+def test_a_panel_stuck_in_signal_does_not_stop_the_next_press(two):
+    import threading
+
+    stuck, inside = threading.Event(), threading.Event()
+
+    class Stuck(SignalView):
+        def signal(self, info, lit):
+            if info.name == "甲":  # 視窗正在關、GUI 執行緒在忙：這一次叫面板回不來
+                inside.set()
+                stuck.wait(10)
+
+    seed(two / "modules" / "甲", {"out": {"乙": 5}})
+    core = Core(two, DEFAULT_CONFIG, Stuck())
+    first = threading.Thread(target=press, args=(core, "甲"))
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=press, args=(core, "乙"))
+    try:
+        second.start()
+        second.join(3)
+        assert not second.is_alive() and memory_of(two, "甲")["out"]["乙"] == 6
+    finally:
+        stuck.set()
+        first.join(10)

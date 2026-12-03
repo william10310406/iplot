@@ -825,7 +825,7 @@ def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window
     rescan(panel)
     panel.signal(None, [{"name": "甲", "folder": str(a), "strength": 0.5, "dice": False},
                         {"name": "不在這層", "folder": str(home / "別處" / "甲"), "strength": 0.3, "dice": True},
-                        {"name": "甲", "folder": ["甲"]}, "亂"])
+                        {"name": "甲", "folder": ["甲"]}, {"name": "甲", "folder": str(a)}, "亂"])
     assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}]]
     panel.signal(None, [])
     assert window.calls("signal")[-1] == [[]]

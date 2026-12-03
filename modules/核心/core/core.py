@@ -83,7 +83,8 @@ class Core:
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.shown: tuple[Group, ...] = ()  # 上一次重掃畫出來的最上層，神經元從這裡挑能亮的，不必每按一次就重掃（D194）
         self.last: tuple[ModuleInfo, float] | None = None  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
-        self._neuron_lock, self._mute, self._lit = threading.Lock(), set(), False  # _mute：神經元讀寫出過錯、已經記過的模組資料夾；_lit：畫面上還亮著
+        self._neuron_lock, self._last_lock, self._seq = threading.Lock(), threading.Lock(), 0  # 兩把鎖都不在裡面叫面板
+        self._mute, self._lit = set(), False  # _mute：神經元讀寫出過錯、已經記過的模組資料夾；_lit：畫面上還亮著
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
     def roots(self) -> list[Root]:
@@ -135,7 +136,7 @@ class Core:
             marker.unlink(missing_ok=True)
         caller = self.running[-1] if self.running and not self.separate else None  # 主程序裡好幾個同時在跑：猜不準就不記
         if neural := user and role is None and handler == "run" and self.remote is None and self.config.neurons:
-            with self._neuron_lock:  # 照按下的順序記，不照跑完的順序：開頁面的模組要等視窗關掉才跑完（D194）
+            with self._last_lock:  # 照按下的順序記，不照跑完的順序：開頁面的模組要等視窗關掉才跑完（D194）
                 before, at = self.last, time.time()
                 self.last = (info, at)
         self.running.append(info)
@@ -176,10 +177,10 @@ class Core:
     def fire(self, info: ModuleInfo, last: tuple[ModuleInfo, float] | None, now: float) -> None:
         """每顆神經元自己記、自己發訊號（D194）：last（在 info 之前按的那一顆與時間）通往 info 的連結加強，info 照它自己的記憶亮起別的模組，
         面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
+        parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
+        here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
+        mods = {m.name: m for m in reversed(here)}  # 同名的認最先掃到的
         with self._neuron_lock:  # 兩個按下同時結束：一次只交接一個，連結次數不會掉
-            parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
-            here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
-            mods = {m.name: m for m in reversed(here)}  # 同名的認最先掃到的
             if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
                 try:  # 上一顆寫不了（唯讀的位置、剛被移走）不連累這一顆
                     neuron.write(last[0].folder, neuron.learn(neuron.read(last[0].folder), info.name))
@@ -197,21 +198,27 @@ class Core:
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
                 lit, said = [], None
                 self._neuron_failed(info.folder, exc)
-            self._lit = bool(lit)  # 畫面上現在有沒有亮著的：失敗的按下只在有的時候才去熄
-            if (signal := getattr(self.view, "signal", None)) is not None:  # 也在鎖裡：面板收到的訊號照按下的順序，不會舊的蓋掉新的
-                signal(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit])  # 帶上資料夾：面板照它對，不再照名字猜
-            if said:
-                self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
+            self._lit, self._seq = bool(lit), self._seq + 1  # _lit：失敗的按下只在還亮著時才去熄；_seq：哪一份訊號是最新的
+            seq = self._seq
+        # 出了鎖才叫面板（面板卡住也不擋下一次按下）；已經有更新的一份就不送，舊的不會蓋掉新的
+        if seq == self._seq and (signal := getattr(self.view, "signal", None)) is not None:
+            signal(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit])  # 帶上資料夾：面板照它對，不再照名字猜
+        if said:
+            self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
 
     def dark(self, info: ModuleInfo, before: tuple[ModuleInfo, float] | None, at: float) -> None:
         """失敗的按下不算：之後也沒人按的話，「上一顆」退回 before；畫面上還亮著上一顆的提議就熄掉，不讓人以為是 info 提的。
-        跟 fire 同一把鎖，訊號照順序到。"""
-        with self._neuron_lock:
+        跟 fire 一樣出了鎖才叫面板，比它新的訊號已經送了就不送。"""
+        with self._last_lock:
             if self.last == (info, at):
                 self.last = before
-            if self._lit and (signal := getattr(self.view, "signal", None)) is not None:
-                self._lit = False
-                signal(info, [])
+        with self._neuron_lock:
+            if not self._lit:
+                return
+            self._lit, self._seq = False, self._seq + 1
+            seq = self._seq
+        if seq == self._seq and (signal := getattr(self.view, "signal", None)) is not None:
+            signal(info, [])
 
     def _neuron_failed(self, folder: Path | tuple, exc: Exception) -> None:
         """神經元讀寫出錯：原因記進 logs/iplot.log，同一個資料夾只記一次，不每按一次就洗版。"""
