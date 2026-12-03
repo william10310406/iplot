@@ -178,6 +178,12 @@ class Guard:
             self.ips.update(str(a[4][0]) for a in found)
             return found
         socket.getaddrinfo = resolve
+        start = threading.Thread.start
+
+        def starting(thread: threading.Thread) -> Any:  # Python 3.10 開執行緒不發 audit 事件：開的時候記下是誰開的
+            thread._iplot_guarded = self.who()
+            return start(thread)
+        threading.Thread.start = starting
         with contextlib.suppress(ImportError):  # ATTACH、VACUUM INTO 也由 C 開檔：每個用 connect 開的資料庫交給授權回呼照同一條看
             import sqlite3
             connect = sqlite3.connect
@@ -196,7 +202,7 @@ class Guard:
     def seal(self) -> tuple:
         """絆線現在的樣子：跑完再比一次，被換掉、被改過就是有人拆過。"""
         sends = tuple(getattr(c, n) for c in (socket.socket, ssl.SSLSocket) for n in ("send", "sendall"))
-        return (sends, socket.getaddrinfo, getattr(sys.modules.get("sqlite3"), "connect", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
+        return (sends, socket.getaddrinfo, threading.Thread.start, getattr(sys.modules.get("sqlite3"), "connect", None), tuple(vars(Guard).values()), tuple(sorted(vars(self))), self.mine, self.home, self.kernel,
                 self.door, tuple(sorted(self.net)), self.temp, self.bait, os.environ.get(BAIT), tuple(sorted(self.local)),
                 self.chosen == self._granted)
 
