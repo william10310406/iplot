@@ -27,7 +27,9 @@ def test_personal_table_overrides_the_shared_one_once_it_has_enough_evidence():
     t = tiny.Tables(rows, beta=5)
     assert t.guess(_row("a", None), personal=False)["module"] == "車車"
     assert t.guess(_row("a", None), personal=True)["module"] == "車車"  # 1 次還不夠蓋過 beta=5 的共同表
-    t = tiny.Tables(rows + [_row("a", ("press", "行事曆"))] * 20, beta=5)
+    rows = [_row("a", ("press", "行事曆"))] * 20 + [_row("b", ("press", "車車"))] * 40
+    t = tiny.Tables(rows, beta=5)
+    assert t.guess(_row("a", None), personal=False)["module"] == "車車"  # 共同表仍偏車車
     assert t.guess(_row("a", None), personal=True)["module"] == "行事曆"
 
 

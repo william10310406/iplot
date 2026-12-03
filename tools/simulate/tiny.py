@@ -45,7 +45,7 @@ def sequences(steps: list[dict]) -> dict[str, dict]:
         rs.sort(key=lambda r: r["t"])
         prev = ("start", None)
         for r in rs:
-            if usable(r):
+            if usable(r):  # usable 回傳的是「不能用的原因」，有原因就跳過
                 continue
             view = r["view"] if isinstance(r["view"], dict) else {}
             out[r["id"]] = {"persona": r.get("persona"), "kind": view.get("kind"), "prev": prev,
