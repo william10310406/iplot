@@ -202,8 +202,7 @@ class Core:
             self._lit, self._seq = bool(lit), self._seq + 1  # _lit：失敗的按下只在還亮著時才去熄；_seq：哪一份訊號是最新的
             seq = self._seq
         # 出了鎖才叫面板（面板卡住也不擋下一次按下）；已經有更新的一份就不送（盡量不讓舊的蓋掉新的，同時跑完的極少數時候仍可能，下一次按下就換掉）
-        if seq == self._seq and (signal := getattr(self.view, "signal", None)) is not None:
-            signal(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit])  # 帶上資料夾：面板照它對，不再照名字猜
+        self._send(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit], seq)  # 帶上資料夾：面板照它對，不再照名字猜
         if said:
             self.view.log(T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title))
 
@@ -218,8 +217,12 @@ class Core:
                 return
             self._lit, self._seq = False, self._seq + 1
             seq = self._seq
+        self._send(info, [], seq)
+
+    def _send(self, info: ModuleInfo, lit: list, seq: int) -> None:
+        """在鎖外把訊號交給面板（面板沒有 signal 就不送）；比它新的已經有了就不送。"""
         if seq == self._seq and (signal := getattr(self.view, "signal", None)) is not None:
-            signal(info, [])
+            signal(info, lit)
 
     def _neuron_failed(self, folder: Path | tuple, exc: Exception) -> None:
         """神經元讀寫出錯：原因記進 logs/iplot.log，同一個資料夾只記一次，不每按一次就洗版。"""

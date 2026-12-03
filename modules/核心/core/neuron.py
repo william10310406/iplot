@@ -47,7 +47,11 @@ def write(folder: Path, data: dict, fired: dict | None = None) -> None:
         ignore.write_text("*\n", encoding="utf-8")
     part = local / f"neuron.json.{os.getpid()}.{threading.get_ident()}.part"
     part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(part, local / "neuron.json")
+    try:
+        os.replace(part, local / "neuron.json")
+    except OSError:  # 換不上去（Windows 上 neuron.json 正被別的程序打開）：暫存檔不留著越積越多
+        part.unlink(missing_ok=True)
+        raise
     if fired is not None:
         if (log := local / "neuron.jsonl").exists() and log.stat().st_size > LOG_MAX:
             os.replace(log, local / "neuron.jsonl.1")

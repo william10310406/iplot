@@ -395,3 +395,13 @@ def test_a_name_used_by_two_modules_on_the_same_level_is_never_suggested(two):
     core = Core(two, Config(("modules", "另一處"), None, 20), view)
     press(core, "甲")
     assert [x["name"] for x in view.signals[-1][1]] == ["丙"]  # 分不出是哪一個「乙」，就不提
+
+
+def test_a_write_that_cannot_be_swapped_in_leaves_no_temporary_file(tmp_path, monkeypatch):
+    def busy(*a):
+        raise PermissionError(13, "另一個程序正打開 neuron.json")
+
+    monkeypatch.setattr(neuron.os, "replace", busy)
+    with pytest.raises(PermissionError):
+        neuron.write(tmp_path, {"out": {"B": 1}})
+    assert sorted(p.name for p in (tmp_path / ".local").iterdir()) == [".gitignore"]
