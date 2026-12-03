@@ -373,6 +373,7 @@ class Core:
     def action(self, name: str, *args: Any) -> Any:
         """碰作業系統的事（open、edit、reveal、terminal、trash、requirements、webview_ready）：交給提供 os.<name> 的模組；
         沒有就在訊息區說一句（1.0 起不再照名字找「作業系統」，D164）。"""
+        sys.audit("iplot.call", "os." + name, args)  # 這也是交給別的模組做：守門（D196）看交出去的東西
         if found := self.providers("os." + name):
             return self.run_role(found[0], "os." + name, args)
         return self.view.log(T["no_system"].format(role="os." + name))

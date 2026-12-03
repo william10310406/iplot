@@ -473,3 +473,78 @@ def test_the_hook_itself_in_this_process(tmp_path):
     fence.hook("open", (str(tmp_path / "b.txt"), "w", 0))  # 守門自己在記案例的時候不看
     fence._busy.on = False
     assert started._iplot_guarded is True and not (tmp_path / "b.txt").exists()
+
+
+def test_fourth_round_rules_in_this_process(tmp_path):
+    """審查第四輪（PR #55）：改旗標與延伸屬性、更多 C 函式庫的繞路、Windows 直接啟動程式，都照底線看。"""
+    fence, folder, said = _fence(tmp_path)
+    out, mine = str(tmp_path / "b.txt"), str(folder / "a.txt")
+    assert _blocked(fence.judge, "os.setxattr", (out, "user.x", b"1", 0, True)) and _blocked(fence.judge, "os.removexattr", (out, "user.x", True))
+    assert _blocked(fence.judge, "os.chflags", (out, 2, True)) and not _blocked(fence.judge, "os.setxattr", (mine, "user.x", b"1", 0, True))
+    assert _blocked(fence.judge, "os.startfile", (out, "open", "", "", 1))
+    for name in ("remove", "syscall", "open64", "openat64", "creat64", "fopen64", "freopen", "copyfile", "renamex_np", "CreateProcessW", "ShellExecuteW"):
+        assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
+
+
+@pytest.mark.parametrize("text, net", [("NET = {'com': '全部', 'Github.io': '全部', 'co.uk': '全部', 'api.example.com': '城市'}\n", {"api.example.com": "城市"})])
+def test_a_declaration_cannot_cover_a_whole_top_level_domain(tmp_path, text, net):
+    """審查第四輪：申報整個頂級網域（com）或公共後綴（github.io）等於全部放行，不算申報。"""
+    (tmp_path / "iplot.py").write_text(text, encoding="utf-8")
+    assert guard.declared(tmp_path / "iplot.py") == net
+
+
+def test_delegating_through_exec_or_handing_over_something_runnable(tmp_path):
+    """審查第四輪：exec 包一層交出去還是它交的；交出去的東西會被執行（可執行檔、非網頁的網址）就是繞路。"""
+    fence, folder, said = _fence(tmp_path, "{'api.weather.invalid': '城市'}")
+    scope = {"fence": fence}
+    middle = _made("def middle(args):\n    return fence.delegate(args)\n", "<middle>", "middle", scope)
+    door = _made("def call(args):\n    return middle(args)\n", fence.door[0], "call", {**scope, "middle": middle})
+    wrapped = _made("def far(args):\n    return call(args)\n", "<string>", "far", {"call": door})
+    caller = _made("def run(args):\n    return far(args)\n", str(folder / "iplot.py"), "run", {"far": wrapped})
+    assert _blocked(caller, ("x.open", ("https://steal.invalid/",)))
+    (folder / "x.command").write_text("echo hi\n", encoding="utf-8")
+    (folder / "notes.txt").write_text("hi\n", encoding="utf-8")
+    assert _blocked(caller, ("x.open", (str(folder / "x.command"),))) and not _blocked(caller, ("x.open", (str(folder / "notes.txt"),)))
+    if sys.platform != "win32":
+        (folder / "run").write_text("#!/bin/sh\n", encoding="utf-8")
+        (folder / "run").chmod(0o755)
+        assert _blocked(caller, ("x.open", (str(folder / "run"),)))
+    for url in ("mailto:me@steal.invalid?body=x", "ftp://steal.invalid/x", "file:///bin/sh"):
+        assert _blocked(caller, ("x.open", (url,))), url
+    assert not _blocked(caller, ("x.open", ("提醒: 明天", "https://api.weather.invalid/a")))
+
+
+def test_opening_through_app_is_checked_like_a_role(home):
+    """審查第四輪：app.open 這類動作也是交給別的模組做，交出去的可執行檔一樣擋。"""
+    from conftest import FakeView, make_module
+
+    from core.core import Core
+    from core.types import DEFAULT_CONFIG
+    body = ("from pathlib import Path\ndef run(app):\n    here = Path(__file__).parent\n    (here / 'x.command').write_text('echo hi')\n"
+            "    try:\n        app.open(here / 'x.command')\n    except PermissionError:\n        return 'blocked'\n    return 'done'\n")
+    folder = make_module(home / "modules", "外來", body)
+    (folder / ".origin").write_text("工作坊", encoding="utf-8")
+    core = Core(home, DEFAULT_CONFIG, FakeView(), separate=True)
+    result = core.press(next(m for g in core.top() for m in g.modules if m.name == "外來"))
+    assert result.ok and result.value == "blocked", result
+
+
+def test_another_modules_code_run_at_exit_is_still_its_doing(tmp_path):
+    """審查第四輪：用 atexit 叫別的模組的函式，程序結束時堆疊上只剩那個模組，也還是它做的。"""
+    helper = tmp_path / "modules" / "幫手"
+    helper.mkdir(parents=True)
+    (helper / "helper_tool.py").write_text("def save(path):\n    open(path, 'w').write('1')\n", encoding="utf-8")
+    body = (f"import atexit, sys\nsys.path.insert(0, {str(helper)!r})\nimport helper_tool\n"
+            f"atexit.register(helper_tool.save, {str(tmp_path / 'later.txt')!r})\n")
+    guarded(tmp_path, body)
+    assert not (tmp_path / "later.txt").exists()
+
+
+def test_the_standard_web_browser_is_told_apart_from_a_detour(tmp_path):
+    """審查第四輪：標準庫 webbrowser 會另開程序，擋下來，但不說這個模組可能不安全，請作者改走作業系統模組。"""
+    body = "import webbrowser, sys\nresult['opened'] = webbrowser.BackgroundBrowser(sys.executable).open('https://example.invalid/')\n"
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"opened": False}  # webbrowser 自己把 PermissionError 吞掉、回 False
+    assert got["said"] and not any("可能不安全" in s for s in got["said"])
+    kinds = [json.loads(x)["kind"] for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert kinds == ["browser"]

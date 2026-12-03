@@ -31,12 +31,24 @@ from pathlib import Path
 from typing import Any
 
 SYMBOL = "ctypes.dlsym"  # 拿 C 函式庫裡的函式（拿的是 NATIVE 裡的才擋）
-ROUTE = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "subprocess.Popen")  # 繞過絆線的路
+ROUTE = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "os.startfile", "subprocess.Popen")  # 繞過絆線的路
 NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fork", "vfork", "posix_spawn", "posix_spawnp",
           "connect", "sendto", "sendmsg", "socket", "open", "openat", "creat", "fopen", "unlink", "unlinkat", "rename", "renameat",
-          "rmdir", "mkdir", "chmod", "fchmod", "chown", "truncate", "ftruncate", "symlink", "link", "dlopen"}  # 從 C 函式庫叫這些就繞過絆線
+          "rmdir", "mkdir", "chmod", "fchmod", "chown", "truncate", "ftruncate", "symlink", "link", "dlopen", "remove", "syscall",
+          "open64", "openat64", "creat64", "fopen64", "freopen", "freopen64", "copyfile", "fcopyfile", "clonefile", "renamex_np",
+          "renameatx_np", "setxattr", "removexattr", "chflags", "lchown", "fchownat", "fchmodat", "mkdirat", "linkat", "symlinkat",
+          "CreateProcessA", "CreateProcessW", "ShellExecuteA", "ShellExecuteW", "ShellExecuteExW", "WinExec", "CreateFileA",
+          "CreateFileW", "DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExW", "CopyFileW", "RemoveDirectoryW",
+          "WSAConnect"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D197）
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
-          "os.truncate", "shutil.rmtree")  # 會動到檔案的（open 另外看模式）
+          "os.truncate", "shutil.rmtree", "os.chflags", "os.setxattr", "os.removexattr")  # 會動到檔案的（open 另外看模式）
+RUNNABLE = {".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
+            ".wsf", ".msi", ".scr", ".lnk", ".url", ".webloc", ".desktop", ".jar", ".py", ".pyw", ".pyz", ".scpt",
+            ".applescript", ".workflow", ".terminal", ".pkg"}  # 交給別的模組「打開」就等於執行的檔
+SCHEME = re.compile(r"^[a-z][a-z0-9+.-]+:\S", re.IGNORECASE)  # 網址（mailto:、ftp://…）；「提醒: 明天」不算
+SUFFIX = {"github.io", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app", "herokuapp.com", "appspot.com",
+          "blogspot.com", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "duckdns.org", "cloudfront.net",
+          "azurewebsites.net", "s3.amazonaws.com", "web.app", "firebaseapp.com"}  # 誰都能開一個子網域的：申報它等於全部放行
 LOOKUP = ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.connect", "socket.sendto", "socket.sendmsg")
 FAKE = ("compile", "code.__new__")  # 做出掛別人檔名的程式碼
 THREAD = ("_thread.start_new_thread", "_thread.start_joinable_thread")
@@ -62,8 +74,16 @@ def declared(file: Path) -> dict:
                 net = ast.literal_eval(node.value)
             except ValueError:
                 return {}
-            return {str(k).lower(): v for k, v in net.items()} if isinstance(net, dict) else {}
+            return {str(k).lower(): v for k, v in net.items() if narrow(str(k).lower())} if isinstance(net, dict) else {}
     return {}
+
+
+def narrow(host: str) -> bool:
+    """申報的主機要看得出是哪一台：不是頂級網域（com）、國家的公共後綴（co.uk、com.tw），也不是誰都能開子網域的（github.io）。"""
+    parts = host.strip(".").split(".")
+    if len(parts) < 2 or host in SUFFIX:
+        return False
+    return not (len(parts) == 2 and len(parts[1]) == 2 and parts[0] in ("co", "com", "net", "org", "edu", "gov", "ac", "or", "ne", "idv", "go"))
 
 
 def both(folder: Path) -> tuple[str, ...]:
@@ -122,6 +142,16 @@ def codes(values: Any) -> set:
     return found
 
 
+def through(filename: str | None) -> bool:
+    """現在的堆疊上有沒有 filename 這個檔。"""
+    frame = sys._getframe(1)
+    while filename and frame is not None:
+        if frame.f_code.co_filename == filename:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def changes(mode: Any, flags: Any) -> bool:
     return any(c in mode for c in "wax+") if isinstance(mode, str) else isinstance(flags, int) and bool(flags & WRITING)
 
@@ -132,7 +162,7 @@ def spots(event: str, args: tuple) -> list[tuple[Any, Any]]:
         return [(args[0], args[2]), (args[1], args[3])]
     if event == "os.symlink":
         return [(args[0], None), (args[1], args[2])]
-    return [(args[0], None if event == "os.truncate" else args[-1])]
+    return [(args[0], None if event in ("os.truncate", "os.chflags", "os.setxattr", "os.removexattr") else args[-1])]
 
 
 def target(event: str, args: tuple) -> Any:
@@ -184,6 +214,7 @@ class Guard:
             thread._iplot_guarded = self.who()
             return start(thread)
         threading.Thread.start = starting
+        threading.main_thread()._iplot_guarded = True  # 程序結束時（atexit）堆疊上只剩別人的檔：主執行緒還是它的
         with contextlib.suppress(ImportError):  # ATTACH、VACUUM INTO 也由 C 開檔：每個用 connect 開的資料庫交給授權回呼照同一條看
             import sqlite3
             connect = sqlite3.connect
@@ -219,10 +250,10 @@ class Guard:
             return "kernel"
         return "other" if path.startswith(self.home) else ""
 
-    def who(self) -> bool:
+    def who(self, frame: Any = None) -> bool:
         """這一刻是不是這個模組在做。由內往外看：碰到它自己的檔之前，最外一層核心是 app.py（它經過 app 交出去）就不算它的；
         直接叫核心、別的模組的函式還是算它的。完全沒有它的檔：核心的執行緒不算，它開的執行緒、它造的程式碼算。"""
-        frame, entry, other = sys._getframe(1), None, False
+        frame, entry, other = frame or sys._getframe(1), None, False
         while frame is not None:
             path = frame.f_code.co_filename
             kind = "" if path == __file__ else self.owner(path)
@@ -261,7 +292,8 @@ class Guard:
     def judge(self, event: str, args: tuple) -> None:
         """這個模組自己做的一件事：繞路、連線、偽裝檔名、開執行緒、改檔，各照底線看一次。"""
         if event.startswith(ROUTE) or (event == SYMBOL and args[1] in NATIVE):
-            self.caught("route", event if event.startswith(ROUTE) else f"{event} {args[1]}")
+            browser = through(getattr(sys.modules.get("webbrowser"), "__file__", None))  # 標準庫開網頁：擋，但不是它可疑
+            self.caught("browser" if browser else "route", event if event.startswith(ROUTE) else f"{event} {args[1]}")
         for events, rule in RULES:
             if event in events:
                 getattr(self, rule)(event, args)
@@ -291,14 +323,25 @@ class Guard:
         frame = sys._getframe(2)
         while frame is not None and not frame.f_code.co_filename.startswith(self.door):
             frame = frame.f_back
-        if frame is None or frame.f_back is None or self.owner(frame.f_back.f_code.co_filename) != "mine":
+        if frame is None or frame.f_back is None or not self.who(frame.f_back):  # 跟 who 同一套：exec 包一層也是它交的
             return
         for value in args[1]:
             text = os.fsdecode(value) if isinstance(value, (str, bytes, os.PathLike)) else ""
             if text.lower().startswith(("http://", "https://")):
                 self.reach(urllib.parse.urlsplit(text).hostname or "")
+            elif SCHEME.match(text) and not os.path.exists(text):  # 別的網址（mailto:、ftp://、file:）看不出送到哪：不准
+                self.caught("undeclared", text[:80])
+            elif text and self.runnable(text):  # 交給別人打開就等於在守門外執行
+                self.caught("route", f"{args[0]} {text}")
             elif os.path.isabs(text) and not (os.path.realpath(text) + os.sep).startswith(self.mine + self.temp + self.chosen):
                 self.record("delegate", f"{args[0]} {text}")
+
+    @staticmethod
+    def runnable(text: str) -> bool:
+        path = Path(text).absolute()
+        if path.suffix.lower() in RUNNABLE:
+            return path.exists()
+        return path.is_file() and bool(path.stat().st_mode & 0o111)  # 可執行位元（Windows 只有 .exe 這類才有，上面的副檔名已經算了）
 
     def disguise(self, filename: Any) -> None:
         """自己親手把程式碼掛上 iPLoT 裡別人的檔名：想讓絆線以為不是它做的（匯入別人的檔是 importlib 在編譯，那時不是它）。"""
@@ -391,7 +434,7 @@ class Guard:
         from .text import T
         on = self.record(kind, detail)
         self._busy.on = True
-        message = T["guard_" + kind].format(title=self.name, detail=detail) + T["guard_next"]
+        message = T["guard_" + kind].format(title=self.name, detail=detail) + ("" if kind == "browser" else T["guard_next"])
         with contextlib.suppress(Exception):  # 主程序不在了：照樣擋
             self.say(message)
         self._busy.on = on
