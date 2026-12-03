@@ -179,7 +179,8 @@ class Core:
         面板有 signal 就畫出來，訊息區由它說一句想試什麼。核心只照 neuron 的規則交接，不看內容；寫不了就這次不亮。"""
         parent = scan.parent_of(info, self.roots())  # 跟面板同一層：最上層從上次重掃的結果拿，不每按一次就重掃
         here = self.children_of(parent) if parent else [m for g in (self.shown or self.top()) for m in g.modules]
-        mods = {m.name: m for m in reversed(here)}  # 同名的認最先掃到的
+        names = [m.name for m in here]
+        mods = {m.name: m for m in here if names.count(m.name) == 1}  # 這一層有同名的就都不提：連結用名字記，分不出是哪一個
         with self._neuron_lock:  # 兩個按下同時結束：一次只交接一個，連結次數不會掉
             if last and last[0].folder != info.folder and now - last[1] <= neuron.FRESH.total_seconds():
                 try:  # 上一顆寫不了（唯讀的位置、剛被移走）不連累這一顆
@@ -200,7 +201,7 @@ class Core:
                 self._neuron_failed(info.folder, exc)
             self._lit, self._seq = bool(lit), self._seq + 1  # _lit：失敗的按下只在還亮著時才去熄；_seq：哪一份訊號是最新的
             seq = self._seq
-        # 出了鎖才叫面板（面板卡住也不擋下一次按下）；已經有更新的一份就不送，舊的不會蓋掉新的
+        # 出了鎖才叫面板（面板卡住也不擋下一次按下）；已經有更新的一份就不送（盡量不讓舊的蓋掉新的，同時跑完的極少數時候仍可能，下一次按下就換掉）
         if seq == self._seq and (signal := getattr(self.view, "signal", None)) is not None:
             signal(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit])  # 帶上資料夾：面板照它對，不再照名字猜
         if said:
@@ -208,7 +209,7 @@ class Core:
 
     def dark(self, info: ModuleInfo, before: tuple[ModuleInfo, float] | None, at: float) -> None:
         """失敗的按下不算：之後也沒人按的話，「上一顆」退回 before；畫面上還亮著上一顆的提議就熄掉，不讓人以為是 info 提的。
-        跟 fire 一樣出了鎖才叫面板，比它新的訊號已經送了就不送。"""
+        跟 fire 一樣出了鎖才叫面板，比它新的訊號已經送了就盡量不送。"""
         with self._last_lock:
             if self.last == (info, at):
                 self.last = before

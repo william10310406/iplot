@@ -386,3 +386,12 @@ def test_a_panel_stuck_in_signal_does_not_stop_the_next_press(two):
     finally:
         stuck.set()
         first.join(10)
+
+
+def test_a_name_used_by_two_modules_on_the_same_level_is_never_suggested(two):
+    make_module(two / "另一處", "乙", "def run(app):\n    pass\n")
+    seed(two / "modules" / "甲", {"out": {"乙": 9, "丙": 5}, "eps": 0.0})
+    view = SignalView()
+    core = Core(two, Config(("modules", "另一處"), None, 20), view)
+    press(core, "甲")
+    assert [x["name"] for x in view.signals[-1][1]] == ["丙"]  # 分不出是哪一個「乙」，就不提
