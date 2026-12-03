@@ -154,9 +154,9 @@ class Core:
                 self.view.report(result.error)
             elif not quiet:
                 self.view.log(T["done"].format(title=info.title, seconds=result.duration))
-            if result.ok and user and role is None and handler == "run" and self.remote is None and self.config.neurons:  # 出錯的那一次不算
-                try:
-                    self.fire(info)
+            if user and role is None and handler == "run" and self.remote is None and self.config.neurons:
+                try:  # 出錯的那一次不算，只把上一次的亮光熄掉，不讓人以為是它提的
+                    self.fire(info) if result.ok else getattr(self.view, "signal", lambda *a: None)(info, [])
                 except Exception as exc:  # noqa: BLE001  面板的 signal 是別人的程式：出什麼錯都不讓成功的按下變成錯誤
                     self._neuron_failed(info.folder, exc)
             return result

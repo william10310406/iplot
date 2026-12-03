@@ -126,11 +126,13 @@ def test_a_curious_module_says_it_with_a_dice(two):
 
 
 def test_a_role_call_or_another_handler_is_not_a_press(two):
+    (two / "modules" / "乙" / "iplot.py").write_text("def run(app):\n    pass\n\ndef other(app):\n    pass\n", encoding="utf-8")
     core = Core(two, DEFAULT_CONFIG, SignalView())
     press(core, "甲")
     info = next(m for g in core.top() for m in g.modules if m.name == "乙")
     core.press(info, role="某個角色")
     core.press(info, "run", quiet=True, role="另一個")
+    assert core.press(info, "other").ok  # 右鍵選單的項目走的是別的 handler
     assert core.last[0].name == "甲" and not (two / "modules" / "甲" / ".local").exists()
 
 
@@ -169,6 +171,20 @@ def test_a_memory_that_cannot_be_written_does_not_stop_the_module(two, monkeypat
     monkeypatch.setattr(neuron, "write", fail)
     assert press(core, "甲").ok and press(core, "乙").ok
     assert view.signals == [("甲", []), ("乙", [])]  # 寫不了這次就不亮，但照樣發空的訊號，把上一次亮的熄掉
+
+
+def test_a_press_that_fails_puts_out_the_last_glow(home):
+    make_module(home / "modules", "甲", "def run(app):\n    pass\n")
+    make_module(home / "modules", "乙", "def run(app):\n    pass\n")
+    make_module(home / "modules", "壞", "def run(app):\n    1 / 0\n")
+    (home / "modules" / "甲" / ".local").mkdir()
+    (home / "modules" / "甲" / ".local" / "neuron.json").write_text(json.dumps({"out": {"乙": 5}}), encoding="utf-8")
+    view = SignalView()
+    core = Core(home, DEFAULT_CONFIG, view)
+    press(core, "甲")
+    assert view.signals[-1][1]
+    press(core, "壞")
+    assert view.signals[-1] == ("壞", [])
 
 
 def test_a_press_that_fails_does_not_count(home):
