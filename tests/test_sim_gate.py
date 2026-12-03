@@ -220,9 +220,11 @@ def test_failed_or_killed_runs_never_reach_train(tmp_path):
     (tmp_path / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in events), encoding="utf-8")
     day = _day_for_sort(tmp_path)
     day.sort(tmp_path, [{"persona": "p1", "run_id": "ok", "status": "done"},
-                        {"persona": "p2", "run_id": "failed", "status": "failed"}])  # p3 被殺掉，沒有結果
+                        {"persona": "p2", "run_id": "failed", "status": "failed"},  # p3 被殺掉，沒有結果
+                        {"persona": "p5", "run_id": "boot", "status": "failed"}])  # p5 一開始就壞，沒有軌跡也沒有事件
     text = (day.out["train"] / "trace.jsonl").read_text()
     assert "p1" in text and "p2" not in text and "p3" not in text
     ev = (day.out["train"] / "events.jsonl").read_text()
     assert "p1" in ev and "p4" not in ev
-    assert day.dropped["broken"] == 2 and len(day.traj.rows) == 1  # 壞的不佔軌跡名額
+    assert "p5" not in (day.out["train"] / "summary.json").read_text()
+    assert day.dropped["broken"] == 3 and len(day.traj.rows) == 1  # p2、p3、p5；壞的不佔軌跡名額

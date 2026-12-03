@@ -288,10 +288,18 @@ class Day:
         """比軌跡、分去處：考卷的人 → held；模式收夠了 → dropped；其餘 → train。"""
         sess = self.audit.sessions(work / "trace.jsonl")
         done = {x.get("run_id") for x in summary if x.get("status") == "done"}
-        # 壞掉、逾時被殺掉（沒有結果）的段落不進訓練，也不登記軌跡、不抽查；考卷的人照樣放 held
-        fate = {run: self.default(s["persona"]) if run in done or s["persona"] in self.holdout else "dropped"
-                for run, s in sess.items()}
-        self.dropped["broken"] += sum(f == "dropped" for f in fate.values())
+
+        def where(persona, run) -> str:
+            """一段的去處（軌跡、事件、summary 三處都用這一個）：已判定的照判定；壞掉、逾時、沒有結果的段落
+            不進訓練（考卷的人照樣放 held）。"""
+            if run in fate:
+                return fate[run]
+            return self.default(persona) if run in done or persona in self.holdout else "dropped"
+
+        fate: dict[str, str] = {}
+        fate.update({run: where(s["persona"], run) for run, s in sess.items()})
+        seen = {(x.get("persona"), x.get("run_id")) for x in summary} | {(s["persona"], r) for r, s in sess.items()}
+        self.dropped["broken"] += sum(where(p, r) == "dropped" for p, r in seen)  # 壞掉、逾時：有結果的和只有軌跡的都算
         self.check(fate, sess)  # 先抽查：被判不合理的段落不登記進軌跡索引，不佔模式的名額
         for run, s in sess.items():
             if fate[run] != "train":
@@ -300,11 +308,10 @@ class Day:
             self.traj_today.append(r)
             fate[run] = "train" if r["keep"] else "dropped"
             self.dropped["runs"] += not r["keep"]
-        dirs, bad = route(work, lambda persona, run: fate.get(
-            run, self.default(persona) if run in done or persona in self.holdout else "dropped"))  # 只有事件、沒有軌跡的壞段落
+        dirs, bad = route(work, where)
         self.bad_lines += bad
         for k, d in dirs.items():
-            rows = [x for x in summary if fate.get(x.get("run_id"), self.default(x.get("persona"))) == k]
+            rows = [x for x in summary if where(x.get("persona"), x.get("run_id")) == k]
             if rows:
                 append(self.out[k], d, rows)
 
