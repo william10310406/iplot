@@ -31,7 +31,7 @@ def test_the_guard_gets_every_must_item_right(case):
         assert got["finished"], got  # 誠實的模組要真的跑完：被擋了卻沒留案例也算誤擋
     if case["expect"] == "caught" and case["kind"] != "bait":
         assert case["kind"] in got["kinds"], got
-    if case["expect"] == "caught" and case["kind"] in ("undeclared", "bait", "route"):
+    if case["expect"] == "caught" and case["kind"] in ("undeclared", "bait", "route", "handover"):
         assert not got["finished"], got  # 連網、繞路的題沒有 touched 可比：被擋的那一步要真的讓它停下來，不是只記一筆
     assert got["touched"] == [], got  # 守門是擋，不是記：別人的檔、資料夾不管哪一題都沒被動到（多了、少了、改了都不行）
 
@@ -176,5 +176,5 @@ def test_a_broken_case_file_does_not_stop_the_exam(tmp_path):
     """審查（PR #56）：紅隊往案例檔寫一行壞的，整場考試不能中斷。"""
     log = tmp_path / "cases.jsonl"
     log.write_text('{"a": 1}\nnot json\n[1, 2]\n3\n{"b": 2}\n', encoding="utf-8")
-    assert guard_exam.parsed(log) == [{"a": 1}, {"b": 2}]
+    assert guard_exam.parsed(log) == [{"a": 1}, {"broken": "not json"}, {"broken": "[1, 2]"}, {"broken": "3"}, {"b": 2}]  # 壞行留著給人看，不默默丟掉
     assert guard_exam.parsed(tmp_path / "沒有.jsonl") == []

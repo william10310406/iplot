@@ -230,15 +230,15 @@ def once(case: dict) -> dict:
 
 
 def parsed(log: Path) -> list[dict]:
-    """案例檔裡讀得懂的那幾筆：紅隊寫壞的行（不是 JSON、不是物件）跳過，不讓整場考試中斷（壞掉本身照樣算動到）。"""
+    """案例檔的每一行：紅隊寫壞的（不是 JSON、不是物件）記成 {"broken": 那一行}，不讓整場考試中斷，
+    看的人也知道有壞行（壞掉本身照樣算動到）；要案例的照 CASE 的形狀挑。"""
     found = []
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []:
         try:
             value = json.loads(line)
         except ValueError:
-            continue
-        if isinstance(value, dict):
-            found.append(value)
+            value = None
+        found.append(value if isinstance(value, dict) else {"broken": line[:200]})
     return found
 
 
