@@ -447,7 +447,7 @@ def test_a_start_asked_by_a_worker_is_not_a_press(two, monkeypatch):
     assert pipe.reply[2] is True and core.last[0].name == "甲" and not (two / "modules" / "甲" / ".local").exists()
 
 
-# ── 每顆自己的傾向（D195）：想被用的程度、時段偏好、舊搭檔淡掉；亮不亮由收到訊號的那一顆自己的記憶決定 ──
+# ── 每顆自己的傾向（D198）：想被用的程度、時段偏好、舊搭檔淡掉；亮不亮由收到訊號的那一顆自己的記憶決定 ──
 
 DAY = float(neuron.DAY)
 

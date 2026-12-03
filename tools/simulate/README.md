@@ -53,3 +53,29 @@ python3 tools/simulate/to_train.py <sim 輸出資料夾>... --out /Volumes/剪�
 - `review_pick.py <sim 資料夾>... --n 200 --out items.json`：挑評測候選題（避開模擬器造成的假問題，人物與動作分散）。
 - `review_page.html`：審題頁（對／錯／修改，只用滑鼠），結果存在頁面的資料庫，匯出成 JSONL 給 `to_train.py --reviewed`。
 - `eval.py <訓練資料夾> [--pred 答案檔 | --mlx-model … --adapter …]`：在 test 上量合法 JSON、動作對、動作與目標都對，並跟「永遠回最常見動作」的笨辦法比。
+
+## 每天一批（daily.py，2026-12-03 起）
+
+```sh
+python3 tools/simulate/daily.py --root /mnt/project-files/sim --budget 5
+```
+
+- 人物由程式從 12 個屬性的格子抽（`grid.py`：身分、科系、電腦熟練度、今天的目的、操作習慣、會不會被打斷、好奇心、耐心、出錯後、
+  怎麼寫模組、寫出來的品質、取名習慣），一天裡每個值輪流排滿；Haiku 只負責照屬性寫成具體的人。描述跟已有的人太像
+  （字的雙字組 Jaccard ≥ 0.45）或撞名就丟掉。
+- 每個人都會寫或改模組：第 1 段新增或改一個模組（照那三格寫，品質不好或違反 AGENTS.md 的也照寫），第 2 段做今天的目的。
+  `sim.py --keep-home` 讓同一個人的兩段依序跑、用同一個 iPLoT 資料夾，第 2 段的面板上有他自己做的模組（標 `mine`）。
+  trace 與事件裡他自己做的模組標 `origin: "own"`、改過的別人的模組標 `"edited"`；報告列寫了幾次、第一次按成功的比例、
+  問題種類（只看程式文字）、之後有沒有再用到。
+- 每人跑 2 段，`sim.py --seed` 讓每段有不同的狀況與意外（`variety.py`）：什麼時候、熟不熟、上次在做什麼，
+  好奇亂點／手快按錯（真的按到旁邊那個）／中途被叫走，某個模組第一次按會壞、用到一半多出一個新模組。
+  這些在 trace 記成 `screen: "variety"`，不會變成題目。
+- 操作軌跡去重（`audit.py`）：跟以前所有段比動作序列，相似度 ≥ 0.9 算同一種模式，同一種最多收 2 段，其餘放 `daily-dropped/`。
+- 「沒見過的人」考卷：頭幾天以人物為單位挑 300 人，紀錄只寫到 `daily-heldout/`，名單 `holdout-personas.json`，永遠不進訓練。
+- run 編號避開舊考卷的來源 run（`eval-source-runs.json`）。
+- 收尾請 Sonnet（不是寫人的那個模型）抽查「合不合理、跟描述一不一致」，寫 `daily/<日期>/report.md` 與 `day.json`。
+- 限制：人物寫的模組跟大腦在同一個程序跑。daily.py 不把金鑰放進 sim.py 的環境變數：給一個權限 600 的檔，
+  sim.py 一啟動就讀出來、刪檔，再用管線交給每個人物的子程序（`/proc/self/environ` 與磁碟上都沒有）。但同程序的模組碼仍摸得到大腦的 client；
+  要真的隔開得把模組放到另一個程序跑（D195 沒選的第三項）。
+  所以模擬用的金鑰最好是另外一把、在 Anthropic Console 設了每月用量上限的，不要用主金鑰。每輪跑完會比對 `--root` 底下帳本與名單的大小和修改時間，被動過就停。
+- 花費記在 `spend.json`（每月：之前的花費、保留給審查機器人的、每天）；整月到 `--month-cap` 就不跑。
