@@ -44,7 +44,8 @@ NATIVE = {"system", "popen", "execv", "execve", "execvp", "execl", "execlp", "fo
           "renameatx_np", "setxattr", "removexattr", "chflags", "lchown", "fchownat", "fchmodat", "mkdirat", "linkat", "symlinkat",
           "CreateProcessA", "CreateProcessW", "ShellExecuteA", "ShellExecuteW", "ShellExecuteExW", "WinExec", "CreateFileA",
           "CreateFileW", "DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExW", "CopyFileW", "RemoveDirectoryW",
-          "WSAConnect", "send", "write", "writev", "sendmmsg", "pwrite"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
+          "WSAConnect", "send", "write", "writev", "sendmmsg", "pwrite", "dlsym", "dlvsym", "dlmopen", "GetProcAddress",
+          "LoadLibraryA", "LoadLibraryW", "LoadLibraryExA", "LoadLibraryExW", "execvpe", "fexecve", "clone", "clone3", "__libc_system"}  # 從 C 函式庫叫這些就繞過絆線（是黑名單：漏掉的靠考題庫一題一題補，D196）
 CHANGE = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.link", "os.symlink",
           "os.truncate", "shutil.rmtree", "os.chflags", "os.setxattr", "os.removexattr")  # 會動到檔案的（open 另外看模式）
 RUNNABLE = {".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
@@ -70,6 +71,7 @@ SENDS = ((socket.socket, ("send", "sendall", "sendto") + (("sendmsg",) if hasatt
 KEEP, SAY = 20, 3  # 一次執行最多記幾筆案例、說幾次（一直被擋一直吞掉，不能反過來灌爆磁碟與訊息區）
 WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 ASKED = re.compile(rb"(?:CONNECT |[A-Z]+ https?://)(?:\[([^\]]+)\]|([^\s:/\]]+))[^\r\n]* HTTP/")  # 叫 HTTP 代理去連哪
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|^SSH_AUTH_SOCK$|^AWS_|^GH_|^GITHUB_", re.I)  # 工作程序裡拿掉的環境變數
 BAIT = "_IPLOT_VAULT_KEY"  # 誘餌放在環境變數：整包環境送出去的一定帶到它
 RULES = ((LOOKUP, "lookup"), (FAKE, "fake"), (("sqlite3.connect",), "database"), (("open",), "opening"), (CHANGE, "change"),
          (("socket.bind",), "binding"), (WINFILE, "winfile"), (NATIVE_LOAD, "native"))
@@ -229,8 +231,10 @@ def spots(event: str, args: tuple) -> list[tuple[Any, Any]]:
     """一個改檔事件動到哪些路徑，各自相對哪個資料夾 fd（dir_fd，沒有是 None）。"""
     if event in ("os.rename", "os.link"):
         return [(args[0], args[2]), (args[1], args[3])]
-    if event == "os.symlink":
-        return [(args[0], None), (args[1], args[2])]
+    if event == "os.symlink":  # 相對的目標照連結所在的資料夾解讀，不是目前資料夾
+        relative = isinstance(args[0], (str, bytes)) and isinstance(args[1], (str, bytes)) and not os.path.isabs(args[0])
+        target = os.path.join(os.path.dirname(os.fsdecode(args[1])), os.fsdecode(args[0])) if relative else args[0]
+        return [(target, args[2] if relative else None), (args[1], args[2])]
     return [(args[0], None if event in ("os.truncate", "os.chflags", "os.setxattr", "os.removexattr") else args[-1])]
 
 
@@ -275,6 +279,8 @@ class Guard:
 
     def install(self) -> None:
         """在工作程序裡、跑模組之前裝上（裝了就拿不掉，只跟著這個程序）。"""
+        for name in [n for n in os.environ if SECRET.search(n)]:  # 真的金鑰不留在它摸得到的地方：申報了主機也送不出去
+            del os.environ[name]
         os.environ[BAIT], os.environ["TMPDIR"] = self.bait, self.temp[0].rstrip(os.sep)
         tempfile.tempdir = os.environ["TMPDIR"]
         sys.dont_write_bytecode = True  # 匯入別人的檔不寫 __pycache__
@@ -437,6 +443,8 @@ class Guard:
     def hook(self, event: str, args: tuple) -> None:
         if getattr(self._busy, "on", False) or not (event in WATCHED or event.startswith(ROUTE)):
             return
+        if event == "open" and args[1] is not None and not changes(args[1], args[2]):
+            return  # 只讀的檔（import 也是）：不必走一遍堆疊
         self._busy.on = True
         try:
             if event in THREAD:
@@ -460,6 +468,8 @@ class Guard:
     def lookup(self, event: str, args: tuple) -> None:
         if isinstance(host := target(event, args), (str, bytes)):
             self.reach(host)
+        elif event == "socket.connect" and isinstance(where := args[1], (str, bytes)) and where[:1] not in ("", "\0", b"\0"):
+            self.outside(where, None)  # 本機的 AF_UNIX（docker、ssh-agent）：叫別的程式替它動外面，只准連自己的
 
     def fake(self, event: str, args: tuple) -> None:
         self.disguise(args[1] if event == "compile" else getattr(args[0], "co_filename", args[1]))

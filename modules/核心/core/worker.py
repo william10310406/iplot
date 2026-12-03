@@ -58,7 +58,7 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         while (message := pipe.recv())[0] == "req":
             threading.Thread(target=_serve, args=(core, pipe, *message[1:]), daemon=True).start()
         _, result, (found, bad), noted = message
-        if outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
+        if guard.outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
             found = {f: t for f, t in found.items() if Path(f).resolve() == info.folder.resolve()}
             bad = [f for f in bad if Path(f).resolve() == info.folder.resolve()]
             noted = [e for e in noted[:LIMIT] if events.plain(e) and info.name in (e["module"], e["caller"])]  # 照核心記的形狀，值都是短的
@@ -71,7 +71,6 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     return result
 
 
-outsider = guard.outsider  # 從工作坊裝來的：守門與這裡用同一套判斷
 
 
 def _serve(core: Any, pipe: Pipe, n: int, name: str, args: tuple) -> None:
@@ -157,7 +156,7 @@ def serve(pipe: Pipe) -> None:
     threading.Thread(target=remote.listen, daemon=True).start()
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
-    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if outsider(home, info.folder) else None  # D196
+    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if guard.outsider(home, info.folder) else None  # D196
     ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
     if fence:
         fence.asker = remote

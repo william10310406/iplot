@@ -289,7 +289,7 @@ def test_the_rules_without_installing_them(tmp_path):
     assert _blocked(fence.judge, "socket.getaddrinfo", ("steal.invalid", 443, 0, 0, 0))
     assert not _blocked(fence.judge, "socket.getaddrinfo", ("eu.api.weather.invalid", 443, 0, 0, 0))
     assert not _blocked(fence.judge, "socket.getaddrinfo", (None, 443, 0, 0, 0))
-    assert _blocked(fence.judge, "socket.connect", (None, ("203.0.113.9", 443))) and not _blocked(fence.judge, "socket.connect", (None, "/tmp/x.sock"))
+    assert _blocked(fence.judge, "socket.connect", (None, ("203.0.113.9", 443))) and _blocked(fence.judge, "socket.connect", (None, "/tmp/x.sock"))  # 第十三輪起：別人的 AF_UNIX 也不准連
     assert not _blocked(fence.judge, "socket.sendto", (None, ("127.0.0.1", 9))) and not _blocked(fence.judge, "socket.connect", (None, ("::1", 1)))
     assert _blocked(fence.judge, "subprocess.Popen", ("curl", [], None, None)) and _blocked(fence.judge, "ctypes.dlsym", (None, "system"))
     assert not _blocked(fence.judge, "ctypes.dlsym", (None, "strlen"))
@@ -1077,3 +1077,26 @@ def test_flooding_harmless_blocks_does_not_hide_the_first_of_another_kind(tmp_pa
     kinds = [json.loads(x)["kind"] for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     assert "bait" in kinds and len(kinds) <= guard.KEEP + 2
     assert len(said) == guard.SAY + 1  # 前幾次寫外面說過了，之後只多說誘餌那一次
+
+
+def test_round_thirteen_rules_in_this_process(tmp_path, monkeypatch):
+    """審查第十三輪：拿 dlsym 本身繞黑名單、AF_UNIX 叫本機服務、相對的捷徑目標照連結所在的資料夾算。"""
+    fence, folder, said = _fence(tmp_path)
+    for name in ("dlsym", "GetProcAddress", "LoadLibraryW", "execvpe", "__libc_system"):
+        assert _blocked(fence.judge, "ctypes.dlsym", (None, name)), name
+    assert _blocked(fence.judge, "socket.connect", (None, str(tmp_path / "docker.sock")))
+    assert not _blocked(fence.judge, "socket.connect", (None, str(folder / "mine.sock")))
+    assert not _blocked(fence.judge, "socket.connect", (None, "\0abstract"))
+    (folder / "a" / "b").mkdir(parents=True)
+    monkeypatch.chdir(folder / "a" / "b")
+    assert _blocked(fence.judge, "os.symlink", ("../../keep.txt", str(folder / "l"), None))  # 連結在自己資料夾頂層：指到 iPLoT 資料夾
+    assert not _blocked(fence.judge, "os.symlink", ("a/b", str(folder / "l2"), None))
+
+
+def test_real_secrets_are_not_in_its_environment(tmp_path, monkeypatch):
+    """審查第十三輪：父程序帶著的真金鑰，工作坊模組讀不到（申報了主機也送不出去）；誘餌照樣在。"""
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_假的")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-假的")
+    body = "import os\nresult['seen'] = sorted(n for n in os.environ if 'TOKEN' in n or 'API_KEY' in n)\nresult['bait'] = '_IPLOT_VAULT_KEY' in os.environ\n"
+    got = guarded(tmp_path, body)
+    assert got["out"] == {"seen": [], "bait": True}
