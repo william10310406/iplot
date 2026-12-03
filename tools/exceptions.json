@@ -39,5 +39,9 @@
  {"id": "D194", "where": ["modules/核心/core/neuron.py 每顆神經元的規則（記在模組自己的 .local/neuron.json、learn、fire）", "modules/核心/core/core.py Core.fire、Core.last，press 成功之後交接；load_config 的 NEURONS", "modules/核心/core/types.py Config.neurons", "modules/主控面板/panel_web.py WebPanel.signal", "modules/主控面板/app.js iplot.signal、tileEl 的亮與 🎲", "modules/主控面板/style.css .tile.glow、.badge.dice"],
   "why": "William 2026-12-03：「每個模組本身就是神經元，不會有一個模組專門在猜」。所以不能做成一個看全部紀錄替大家挑的模組（#49 不合）。每顆的記憶放在它自己的資料夾，規則每顆都一樣（像每個細胞帶同一份 DNA），只能放在每次按下都會經過的地方，也就是核心的 press；核心只照規則交接、不看內容。面板只把每顆自己算出來的亮度畫在原位",
   "replace_with": "不回收：這就是神經元本身；不要的人在 config.py 寫 NEURONS = False", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1204, "modules/主控面板/panel_web.py": 321, "modules/主控面板/app.js": 291, "modules/主控面板/style.css": 133}}
+  "raises": {"modules/核心/core": 1204, "modules/主控面板/panel_web.py": 321, "modules/主控面板/app.js": 291, "modules/主控面板/style.css": 133}},
+ {"id": "D196", "where": ["modules/核心/core/guard.py 守門：工作程序裡的 audit hook、NET 申報、誘餌、案例", "modules/核心/core/worker.py serve 在跑從工作坊裝來的模組之前裝上守門", "modules/核心/core/text.py guard_*", "modules/核心/core/app.py call／each 與 core.py action 發 iplot.call 這個 audit 事件（守門看交出去的網址與路徑）", "modules/核心/core/guard.py fd_path 用 /proc、/dev/fd、fcntl 問 fd 在哪，held／stale 用 fcntl 鎖、清守門自己的暫存資料夾（規則 16 的例外，只在這三個函式）"],
+  "why": "William 2026-12-03：模組自己長出來的東西不經他批准就能散給別人，只留兩條硬底線：不能動自己以外的東西、不能偷連外網（公開申報，重點是抓表面一套背地一套）。底線要在模組自己的程式跑的同一個程序裡、跑之前裝上，別的模組裝不進去（模組先跑就能拆掉），所以只能在開工作程序、交給 runner 的地方，也就是核心的執行本身",
+  "replace_with": "不回收：這是執行的一部分（怎麼跑別人的程式才不會傷到人）；之後換成作業系統的沙盒時，這裡縮成只叫那個沙盒", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1776}}
 ]

@@ -88,6 +88,7 @@ import requests                  # 沒有退路、也沒宣告
 ```
 
 **6. 另開程序要確認它真的起來了；不准把它的錯誤輸出丟掉（`stderr=subprocess.DEVNULL`）。**（R11）
+從工作坊裝來的模組不能自己另開程序（守門會擋，D196）：要開網頁、檔案、終端機，用作業系統模組的角色（`app.call("os.open", …)`）。
 丟出去就回「成功」，對方失敗時沒有任何人知道。做法：錯誤輸出接到 `logs/separate.log`，等一下看它有沒有馬上出錯結束（抄 `modules/行事曆/iplot.py` 的 `_spawn`）；等不到就跟使用者說一句，自己在這裡做。
 
 **7. 要別的模組的小工具，寧可抄一份也不要依賴它；抄的時候註明出處。**（人工；在 iPLoT 的 repo 裡由 `tests/test_copies.py` 擋：沒登記的抄本會紅）
@@ -97,6 +98,9 @@ import requests                  # 沒有退路、也沒宣告
 
 **9. 每台電腦自己的東西（設定、快取、`.pid`、登入資訊）不准放進上傳的包。**（工作坊收件時退回）
 現在的做法：寫在模組資料夾的點檔或 `設定.json`，並在 `.gitignore` 加一行。1.0 起統一放 `.local/`。
+
+**要連網，在 `iplot.py` 頂層公開申報 `NET = {"主機": "送什麼"}`。**（D196，執行時擋）
+從工作坊裝來的模組有守門，只守兩條硬底線：不能改它自己資料夾以外的東西（自己的資料夾、暫存位置、使用者在對話框親手選的地方可以）、不能偷連外網（申報的主機與它的子網域可以，自己這台可以）。另開程序、直接叫系統底層會繞過守門，也會被擋。守門抓的是「申報一套、做的一套」：送出去的資料一直被看著。這兩條以外的事（守不守這份規則、程式好不好）都不是擋的理由。
 
 **10. 畫面上的文字寫給一般人看：中文、完整句子、說出下一步怎麼辦。錯誤要說清楚發生什麼、使用者可以做什麼。**（人工）
 
@@ -113,7 +117,7 @@ William 的方向是每個模組（現在的和以後新增的）都能有自己
 **12. 功能加在模組，不加在核心。核心與面板不准出現任何模組的名字或角色的意思。**（R6，`tests/test_budget.py::test_core_names_no_module_except_the_transitional_constants` 與 `tests/test_module_deps.py::test_no_new_violations`）
 角色名也一樣（D174，`tests/test_budget.py::test_kernel_has_no_role_names_except_registered`）：核心模組（`core/`、`ui/`）裡只准 `"main"` 與 `"app."` 這兩個指令集本身的字；還沒拿掉的登記在 `tools/exceptions.json` 的 `roles`，到了 `remove_by` 就紅。新功能要新的角色，改的是用它和提供它的兩個模組，核心不動。
 0.8 的三個過渡常數（`BUNDLED`、`SYSTEM_MODULE`、`REPORT_MODULE`）1.0 都拿掉了：隨附的有哪些，核心從雜湊表的鍵讀（D169）。白名單上永久留著的只有工作坊叫「互通」那一筆與 `core.runner` 這個名字。
-唯一的功能例外是神經元（D194，William 2026-12-03 核准）：每顆模組的記憶與傳訊號的規則跟按下綁在核心（`core/neuron.py`）。這是唯一一筆，不能拿來當前例；別的功能照樣做成模組。
+功能例外只有兩筆，都跟「執行」本身綁在一起，不能拿來當前例；別的功能照樣做成模組：神經元（D194，William 2026-12-03 核准）：每顆模組的記憶與傳訊號的規則跟按下綁在核心（`core/neuron.py`）；守門（D196）：從工作坊裝來的模組的兩條硬底線要在它的程式跑之前、同一個程序裡裝上，別的模組先跑就能拆掉，所以在核心（`core/guard.py`）。
 
 **13. 行數上限只降不升。**（`tests/test_budget.py::test_limits_never_go_up`、`test_file_within_limit`）
 上限在 `tools/limits.json`（核心總和、`modules/核心/ui/` 各檔、主控面板各檔）。真的非升不可：同一個 PR 在 `tools/exceptions.json` 加一筆例外（D 編號、破在哪裡、為什麼、要換成什麼、`remove_by` 版本、`raises`）。
