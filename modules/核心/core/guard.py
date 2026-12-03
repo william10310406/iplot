@@ -128,7 +128,7 @@ class Guard:
 
     def picked(self, name: str, result: Any) -> Any:
         """使用者在選檔案、選資料夾的對話框親手選的，可以寫（那是使用者叫它動的，不是它自己去動別人的）。"""
-        if name in ("choose_files", "choose_folder") and result:
+        if name in ("choose_files", "choose_folder") and result and not self.who():  # 它自己摸到守門來叫的不算
             for path in result if isinstance(result, (list, tuple)) else [result]:
                 self.chosen += both(Path(path))
         return result

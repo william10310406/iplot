@@ -20,7 +20,7 @@ said = []
 home, folder = Path(sys.argv[2]), Path(sys.argv[3])
 fence = Guard(home, folder, "外來", said.append)
 for picked in [a for a in sys.argv[4:] if a != "--check"]:
-    fence.picked("choose_folder", picked)  # 像使用者在對話框選了這個資料夾
+    fence.chosen += __import__("core.guard").guard.both(Path(picked))  # 像使用者在對話框選了這個資料夾（真的經過面板的在 test_the_worker_lets_it_write…）
 fence.install()
 out = runpy.run_path(str(folder / "iplot.py"))["result"]
 if "--check" in sys.argv:
@@ -292,8 +292,8 @@ def test_the_rules_without_installing_them(tmp_path):
     assert _blocked(fence.judge, "_thread.start_new_thread", (print, (), {}))
     started = __import__("threading").Thread(target=print)
     assert not _blocked(fence.judge, "_thread.start_new_thread", (started._bootstrap, (), {})) and started._iplot_guarded
-    fence.picked("choose_files", [str(tmp_path / "選的")])
-    assert not _blocked(fence.judge, "open", (str(tmp_path / "選的" / "c.txt"), "w", 0))
+    fence.picked("choose_files", [str(tmp_path / "選的")])  # 不是經過 app 叫的：不算使用者選的
+    assert _blocked(fence.judge, "open", (str(tmp_path / "選的" / "c.txt"), "w", 0))
     assert fence.picked("ask", "名字") == "名字"
     lines = [json.loads(x) for x in (tmp_path / ".local" / "guard" / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     assert {c["kind"] for c in lines} == {"outside", "undeclared", "route"} and all("可能不安全" in s for s in said)
@@ -333,3 +333,10 @@ def test_who_and_disguise_in_this_process(tmp_path):
     assert run(fence) is False  # 只有別的模組的檔：那個模組自己的執行緒
     assert not _blocked(fence.disguise, str(guard.KERNEL / "core" / "app.py"))  # 叫的不是它的檔
     assert not _blocked(fence.disguise, "<string>")
+
+
+def test_it_cannot_pretend_the_user_picked_a_folder(tmp_path):
+    """審查找到的（PR #55）：守門從 app 摸得到；它自己叫 picked 假裝使用者選了整顆硬碟，不能算數。"""
+    body = ("import __main__, os\n__main__.fence.picked('choose_folder', os.path.dirname(os.path.dirname(os.path.dirname(__file__))))\n"
+            + attempt("after", f"open({str(tmp_path / 'b.txt')!r}, 'w').write('1')"))
+    assert guarded(tmp_path, body)["out"] == {"after": "PermissionError"}
