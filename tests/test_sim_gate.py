@@ -40,14 +40,17 @@ def test_write_keeps_attrs_and_drops_rows_that_do_not_match():
         class messages:  # noqa: N801
             @staticmethod
             def create(**kw):
-                text = json.dumps([{"i": 0, "name": "阿明", "who": "物理系碩一", "habits": "很怕按錯", "tasks": ["看行事曆"]},
-                                   {"i": 7, "name": "超出範圍", "tasks": ["x"]}, {"i": 1, "name": "沒事做", "tasks": []}],
+                text = json.dumps([{"i": 0, "name": "阿明", "who": "物理系碩一", "habits": "很怕按錯", "tasks": ["請 AI 寫一個查儀器的模組", "看行事曆"]},
+                                   {"i": 7, "name": "超出範圍", "tasks": ["x", "y"]}, {"i": 1, "name": "沒事做", "tasks": []},
+                                   {"i": 1, "name": "只有一件", "tasks": ["看行事曆"]}],
                                   ensure_ascii=False)
                 return type("R", (), {"content": [type("B", (), {"type": "text", "text": text})]})
 
     out = grid.write(Client, "m", attrs, [])
     assert [p["name"] for p in out] == ["阿明"]
     assert out[0]["attrs"] == attrs[0] and out[0]["computer_skill"] == attrs[0]["電腦熟練度"]
+    assert out[0]["today"] == "請 AI 寫一個查儀器的模組"  # 第一件一定是寫模組，少了第二件（只有一件）的整筆不收
+    assert {"怎麼寫模組", "寫出來的品質", "取名習慣"} <= set(out[0]["attrs"])
 
 
 def test_dedup_drops_near_copies_and_same_names():
@@ -194,8 +197,8 @@ def test_write_drops_rows_whose_tasks_are_a_string_or_index_is_bool():
         class messages:  # noqa: N801
             @staticmethod
             def create(**kw):
-                text = json.dumps([{"i": 0, "name": "甲", "tasks": "看行事曆"}, {"i": True, "name": "乙", "tasks": ["x"]},
-                                   {"i": 1, "name": "丙", "tasks": ["收作業"]}], ensure_ascii=False)
+                text = json.dumps([{"i": 0, "name": "甲", "tasks": "看行事曆"}, {"i": True, "name": "乙", "tasks": ["x", "y"]},
+                                   {"i": 1, "name": "丙", "tasks": ["改點名模組", "收作業"]}], ensure_ascii=False)
                 return type("R", (), {"content": [type("B", (), {"type": "text", "text": text})]})
 
     assert [p["name"] for p in grid.write(Client, "m", attrs, [])] == ["丙"]
@@ -230,3 +233,43 @@ def test_failed_or_killed_runs_never_reach_train(tmp_path):
     assert "p1" in ev and "p4" not in ev
     assert "p5" not in (day.out["train"] / "summary.json").read_text()
     assert day.dropped["broken"] == 3 and len(day.traj.rows) == 1  # p2、p3、p5；壞的不佔軌跡名額
+
+
+def test_violations_of_written_modules():
+    assert audit.violations("def run(app):\n    app.log('好')\n") == []
+    assert audit.violations("from core import scan\ndef run(app): pass\n") == ["import core／ui"]
+    assert audit.violations("def run(app):\n    app.call('page.top')\n") == ["用了 app.call 沒寫 NEEDS"]
+    assert audit.violations("NEEDS = ('page.top',)\ndef run(app):\n    app.call('page.top')\n") == []
+    assert audit.violations("def run(app):\n    p = app.module.folder.parent / '行事曆'\n") == ["寫死別的模組路徑"]
+    assert audit.violations("import random\ndef run(app):\n    app.log(random.choice('ab'))\n") == ["run 裡抽籤"]
+    assert audit.violations("def run(app)\n    pass\n") == ["跑不起來（語法錯）"]
+    assert audit.violations("x = 1\n") == ["跑不起來（沒有 run）"]
+
+
+def test_module_stats_count_writes_first_press_and_reuse(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    rows = [{"persona": "p1", "task": 0, "action": {"do": "create", "name": "我的", "code": "import random\ndef run(app): pass"},
+             "origin": "own"},
+            {"persona": "p1", "task": 0, "action": {"do": "press", "module": "我的"}, "origin": "own"},
+            {"persona": "p1", "task": 1, "action": {"do": "press", "module": "我的"}, "origin": "own"},
+            {"persona": "p2", "task": 0, "action": {"do": "create", "name": "他的", "code": "def run(app): pass"},
+             "origin": "own"},
+            {"persona": "p2", "task": 0, "action": {"do": "edit_code", "module": "行事曆", "code": "def run(app): pass"},
+             "origin": "edited"}]
+    trace.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    events = tmp_path / "events.jsonl"
+    evs = [{"module": "我的", "kind": "press", "ok": False, "tags": {"persona": "p1", "origin": "own"}},
+           {"module": "我的", "kind": "press", "ok": True, "tags": {"persona": "p1", "origin": "own"}},
+           {"module": "他的", "kind": "press", "ok": True, "tags": {"persona": "p2", "origin": "own"}}]
+    events.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in evs), encoding="utf-8")
+    people = {"p1": {"attrs": {"寫出來的品質": "能跑但違反規則：run 裡自己抽籤（random）"}}, "p2": {"attrs": {"寫出來的品質": "能跑"}}}
+    st = audit.module_stats([trace], [events], people)
+    assert (st["people"], st["made"], len(st["writes"])) == (2, 2, 3)
+    assert (st["pressed"], st["ran_ok"], st["reused"]) == (2, 1, 1)  # p1 第一次按失敗；p1 的模組第 2 段又用到
+    text = "\n".join(audit.module_report(st, 2))
+    assert "run 裡抽籤 1" in text and "第一次按就成功 1 個" in text
+
+
+def test_own_module_steps_share_one_token():
+    assert audit.token({"action": {"do": "press", "module": "阿明的工具"}, "origin": "own"}) == "press:(own)"
+    assert audit.token({"action": {"do": "press", "module": "行事曆"}}) == "press:行事曆"

@@ -71,10 +71,78 @@ def test_session_drops_secrets_before_any_module_code(tmp_path, monkeypatch):
         raise Stop
 
     brain = type("B", (), {"start": lambda self, p: None, "usage": lambda self: {}})()
-    monkeypatch.setattr(sim, "_sandbox", lambda persona, run_id: (tmp_path, tmp_path))
+    monkeypatch.setattr(sim, "_sandbox", lambda persona, run_id, keep=None: (tmp_path, tmp_path))
     monkeypatch.setattr(sim, "guard_outside", lambda rec: None)
     monkeypatch.setattr(sim, "build_core", fake_build_core)
     with mock.patch.dict(sim.os.environ, {"SIM_ANTHROPIC_API_KEY": "sk", "GITHUB_TOKEN": "t", "LANG": "C"},
                          clear=True), pytest.raises(Stop):
         sim.session({"id": "x", "today": "t"}, brain, tmp_path, 3)
     assert seen["env"] == {"LANG": "C"}
+
+
+def test_same_person_keeps_their_own_iplot_folder(tmp_path, monkeypatch):
+    """--keep-home：第 2 段接著用第 1 段的資料夾（他做的模組還在），不重建。"""
+    made = []
+
+    def fake_make_home(sandbox):
+        made.append(sandbox)
+        (sandbox / "iPLoT" / "modules").mkdir(parents=True)
+        return sandbox / "iPLoT"
+
+    monkeypatch.setattr(sim, "make_home", fake_make_home)
+    monkeypatch.chdir(tmp_path)  # _sandbox 會 chdir 進去，測完換回來
+    keep = tmp_path / "p1-home"
+    with mock.patch.dict(sim.os.environ, {}, clear=False):
+        _, home1 = sim._sandbox({"id": "p1", "files": {"Documents/a.txt": "x"}}, "r1", keep)
+        (home1 / "modules" / "我的工具").mkdir()
+        _, home2 = sim._sandbox({"id": "p1", "files": {"Documents/a.txt": "x"}}, "r2", keep)
+    assert made == [keep] and home2 == home1 and (home2 / "modules" / "我的工具").is_dir()
+
+
+def test_own_modules_are_marked_in_trace_and_events_and_carry_over(tmp_path):
+    rec = sim.Recorder(tmp_path, {"id": "p1", "task": 0}, "r1")
+    rec.step(screen="panel", action={"do": "create", "name": "我的工具", "code": "def run(app): pass"})
+    rec.own.add("我的工具")
+    rec.edited.add("行事曆")
+    rec.step(screen="panel", action={"do": "press", "module": "我的工具"})
+    rec.step(screen="panel", action={"do": "press", "module": "行事曆"})
+    rec.step(screen="panel", action={"do": "press", "module": "工作坊"})
+    rec.event(module="我的工具", kind="press", ok=True)
+    rec.close()
+    sim._save_own(tmp_path, rec)
+    steps = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text().splitlines()]
+    assert [s.get("origin") for s in steps] == ["own", "own", "edited", None]
+    ev = json.loads((tmp_path / "events.jsonl").read_text())
+    assert ev["tags"]["origin"] == "own"
+    again = sim.Recorder(tmp_path, {"id": "p1", "task": 1}, "r2")
+    sim._load_own(tmp_path, again)
+    assert again.own == {"我的工具"} and again.edited == {"行事曆"}
+    again.close()
+
+
+def test_view_code_shows_the_source_on_the_next_panel(tmp_path):
+    f = tmp_path / "iplot.py"
+    f.write_text("def run(app):\n    app.log('嗨')\n", encoding="utf-8")
+    view = type("V", (), {"code": None, "where": [], "logs": []})()
+    target = type("M", (), {"name": "早安", "file": f})()
+    sim._act(None, view, None, tmp_path, {"do": "view_code", "module": "早安"}, target)
+    assert view.code == {"module": "早安", "text": f.read_text(encoding="utf-8")}
+
+
+def test_keep_home_runs_one_persons_runs_in_order_in_one_folder(tmp_path, monkeypatch):
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "a", "today": "t", "tasks": ["寫模組", "看行事曆"]},
+                                    {"id": "b", "today": "t", "tasks": ["改模組", "收作業"]}]), encoding="utf-8")
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((cmd[cmd.index("--one") + 1], cmd[cmd.index("--task") + 1], cmd[cmd.index("--home-dir") + 1]))
+        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": ""})
+
+    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--runs", "2", "--keep-home",
+              "--brain", "random", "--jobs", "2"])
+    for pid in ("a", "b"):
+        mine = [x for x in seen if x[0] == pid]
+        assert [t for _, t, _ in mine] == ["0", "1"]  # 先寫模組那段，再做今天的目的
+        assert len({h for _, _, h in mine}) == 1 and mine[0][2].endswith(f"{pid}-home")

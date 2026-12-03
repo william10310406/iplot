@@ -9,9 +9,11 @@
 
 from __future__ import annotations
 
+import ast
 import difflib
 import json
 import random
+import re
 from pathlib import Path
 
 from gen_personas import first_json
@@ -25,6 +27,8 @@ def token(step: dict) -> str | None:
     do = a.get("do")
     if not do:
         return None
+    if step.get("origin") == "own":  # 自己做的模組名字每人都不一樣：當成同一個「自己的模組」，去重才比得出模式
+        return f"{do}:(own)"
     what = a.get("module") or a.get("method") or a.get("item") or a.get("name") or ""
     return f"{do}:{what}" if what else str(do)
 
@@ -95,6 +99,71 @@ class TrajIndex:
         return {"sim": sim, "pattern": pat, "keep": keep}
 
 
+# 寫出來的模組違反哪一條 AGENTS.md（只看程式文字，跟審查機器人同一個方向，粗略即可）
+RULES = [("import core／ui", re.compile(r"^\s*(from|import)\s+(core|ui)\b", re.M)),
+         ("寫死別的模組路徑", re.compile(r"modules\s*[\"'/]|\.parent\s*/\s*[\"']|app\.home\s*/")),
+         ("run 裡抽籤", re.compile(r"^\s*(import random|from random import)", re.M))]
+
+
+def violations(code: str) -> list[str]:
+    """回這段程式的問題種類；跑不起來（語法錯、沒有 run）也算一種。"""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ["跑不起來（語法錯）"]
+    found = [name for name, rx in RULES if rx.search(code)]
+    if "app.call(" in code and not re.search(r"^NEEDS\s*=", code, re.M):
+        found.append("用了 app.call 沒寫 NEEDS")
+    if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):
+        found.append("跑不起來（沒有 run）")
+    return found
+
+
+def module_stats(traces: list[Path], events: list[Path], personas: dict[str, dict]) -> dict:
+    """自己寫的模組：每個 create／edit_code（附程式）一筆；第一次按成不成功看事件；之後有沒有再用看後來的步驟。"""
+    writes, later = [], set()
+    for path in traces:
+        for _, st in read_jsonl(path)[0]:
+            a = st.get("action") or {}
+            if a.get("do") in ("create", "edit_code") and a.get("code"):
+                writes.append({"persona": st.get("persona"), "task": st.get("task"), "kind": a["do"],
+                               "module": a.get("name") or a.get("module"), "bad": violations(str(a["code"])),
+                               "quality": (personas.get(st.get("persona")) or {}).get("attrs", {}).get("寫出來的品質")})
+            elif st.get("origin") == "own" and a.get("do") in ("press", "enter", "edit_code", "view_code", "menu"):
+                later.add((st.get("persona"), a.get("module"), st.get("task")))
+    first: dict[tuple, bool] = {}
+    for path in events:
+        for _, e in read_jsonl(path)[0]:
+            tags = e.get("tags") or {}
+            if tags.get("origin") == "own" and e.get("kind") == "press":
+                first.setdefault((tags.get("persona"), e.get("module")), bool(e.get("ok")))
+    made = [w for w in writes if w["kind"] == "create"]
+    reused = {(w["persona"], w["module"]) for w in made
+              if any(p == w["persona"] and m == w["module"] and t != w["task"] for p, m, t in later)}
+    return {"writes": writes, "people": len({w["persona"] for w in writes}), "made": len(made),
+            "pressed": len(first), "ran_ok": sum(first.values()), "reused": len(reused)}
+
+
+def module_report(st: dict, n_people: int) -> list[str]:
+    w = st["writes"]
+    kinds: dict[str, int] = {}
+    for x in w:
+        for b in x["bad"] or ["沒看到問題"]:
+            kinds[b] = kinds.get(b, 0) + 1
+    by_q: dict[str, list] = {}
+    for x in w:
+        by_q.setdefault(x["quality"] or "（沒有屬性）", []).append(x)
+    out = ["## 自己寫的模組", "",
+           f"{n_people} 人裡有 {st['people']} 人寫或改了模組，共 {len(w)} 次（新增 {st['made']}、改 {len(w) - st['made']}），"
+           f"平均每人 {len(w) / max(1, st['people']):.1f} 次。",
+           f"自己做的模組被按過的 {st['pressed']} 個，第一次按就成功 {st['ran_ok']} 個"
+           f"（{st['ran_ok'] / max(1, st['pressed']):.0%}）；新增的模組之後那段又用到或再改的 {st['reused']} 個。",
+           "問題種類（只看程式文字）：" + "、".join(f"{k} {v}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])), "",
+           "| 抽到的「寫出來的品質」 | 寫了幾次 | 看得到問題的 |", "|---|---|---|"]
+    out += [f"| {q} | {len(xs)} | {sum(bool(x['bad']) for x in xs)} |" for q, xs in sorted(by_q.items())]
+    return out + [""]
+
+
 AUDIT = """你在幫忙檢查模擬使用者的資料品質。下面是一個模擬出來的人（屬性由程式抽、描述由另一個模型寫），以及他在 iPLoT
 （macOS 上的小程式，面板上的按鈕是模組）裡的操作。請判斷：
 1. reasonable：這個人和他的操作像不像真實的人會做的（yes／no）
@@ -138,7 +207,7 @@ def pair_coverage(personas: list[dict], attrs: dict, a: str, b: str) -> str:
 
 
 def report(day: dict, personas: list[dict], sess: dict, traj: list[dict], audits: list[dict], attrs: dict,
-           rng: random.Random) -> str:
+           rng: random.Random, mods: dict | None = None) -> str:
     sims = [t["sim"] for t in traj]
     hist = " ｜ ".join(f"{lo:.1f}–{min(hi, 1):.1f}：{sum(lo <= s < hi for s in sims)}" for lo, hi in BINS)
     out = [f"# 模擬資料日報 {day['date']}", "",
@@ -152,11 +221,13 @@ def report(day: dict, personas: list[dict], sess: dict, traj: list[dict], audits
            f"（累計 {day['heldout_total']} 人，名單 holdout-personas.json）。", "",
            "## 格子覆蓋（今天的新人物）", "", "| 屬性 | 出現的值 | 每個值幾人 |", "|---|---|---|",
            *coverage(personas, attrs), "",
-           pair_coverage(personas, attrs, "身分", "今天的目的") + "；" + pair_coverage(personas, attrs, "電腦熟練度", "出錯後"), "",
+           pair_coverage(personas, attrs, "身分", "今天的目的") + "；" + pair_coverage(personas, attrs, "電腦熟練度", "出錯後")
+           + ("；" + pair_coverage(personas, attrs, "電腦熟練度", "怎麼寫模組") if "怎麼寫模組" in attrs else ""), "",
            "## 操作軌跡", "",
            f"每段跟以前所有段最像的那一個的相似度：{hist}",
            f"今天出現 {len({t['pattern'] for t in traj})} 種操作模式，其中 {day['new_patterns']} 種以前沒出現過"
            f"（相似度 {SAME} 以上算同一種；同一種最多收 {KEEP} 段）。", "",
+           *(module_report(mods, len(personas)) if mods else []),
            "## Sonnet 抽查", ""]
     ok = sum(x.get("reasonable") == "yes" for x in audits)
     co = sum(x.get("consistent") == "yes" for x in audits)

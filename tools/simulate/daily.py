@@ -91,7 +91,7 @@ def run_wave(a, ids: list[str], model: str, seed: int, runs: int, work: Path) ->
     (work / "sandbox").mkdir(parents=True)
     cmd = [sys.executable, str(HERE / "sim.py"), "--personas", str(a.root / "personas-all.json"), "--only", *ids,
            "--runs", str(runs), "--jobs", str(a.jobs), "--steps", str(a.steps), "--out", str(work), "--model", model,
-           "--seed", str(seed), "--exclude-runs", str(a.root / "eval-source-runs.json")]
+           "--seed", str(seed), "--exclude-runs", str(a.root / "eval-source-runs.json"), "--keep-home"]
     with (work / "sim.log").open("w", encoding="utf-8") as log:
         # 自己一個程序群組：逾時時連 sim.py 開的每個人物子程序一起殺掉，不會在背後繼續花錢
         proc = subprocess.Popen(cmd, cwd=HERE, env={**os.environ, "SIM_SANDBOX": str(work / "sandbox")},
@@ -273,7 +273,7 @@ class Day:
                 self.holdout.add(pid)
         self.save()  # sim.py 從 personas-all.json 讀人物，新的人要先寫進去
         work = self.work / f"w{self.waves}"
-        summary = run_wave(a, ids, model, int(a.date.replace("-", "")) * 1000 + self.waves, rng.choice([1, 2]), work)
+        summary = run_wave(a, ids, model, int(a.date.replace("-", "")) * 1000 + self.waves, 2, work)  # 第 1 段寫模組、第 2 段做今天的目的（接著用同一個資料夾）
         self.sim_usd += sum(cost(x.get("usage")) for x in summary)
         self.sort(work, summary)
         self.save()
@@ -355,6 +355,8 @@ class Day:
         sess = {}
         for k in self.out:
             sess |= self.audit.sessions(self.out[k] / "trace.jsonl")
+        mods = self.audit.module_stats([d / "trace.jsonl" for d in self.out.values()],
+                                       [d / "events.jsonl" for d in self.out.values()], {p["id"]: p for p in self.today})
         audits = self.audits
         self.save()
         known = {r["pattern"] for r in self.traj.rows if r["date"] != self.a.date}
@@ -368,10 +370,11 @@ class Day:
                "new_patterns": len({t["pattern"] for t in self.traj_today} - known),
                "audit": {"n": len(audits), "reasonable": sum(x.get("reasonable") == "yes" for x in audits),
                          "consistent": sum(x.get("consistent") == "yes" for x in audits)},
-               "month_total": round(month_spent(self.ledger, self.month), 2)}
+               "month_total": round(month_spent(self.ledger, self.month), 2),
+               "modules": {k: v for k, v in mods.items() if k != "writes"} | {"writes": len(mods["writes"])}}
         self.out["train"].mkdir(parents=True, exist_ok=True)
         (self.out["train"] / "day.json").write_text(json.dumps(day, ensure_ascii=False, indent=1), encoding="utf-8")
-        text = self.audit.report(day, self.today, sess, self.traj_today, audits, self.grid.ATTRS, random.Random(self.a.date))
+        text = self.audit.report(day, self.today, sess, self.traj_today, audits, self.grid.ATTRS, random.Random(self.a.date), mods)
         (self.out["train"] / "report.md").write_text(text, encoding="utf-8")
         (self.out["train"] / "audit.json").write_text(json.dumps(audits, ensure_ascii=False, indent=1), encoding="utf-8")
         print(json.dumps(day, ensure_ascii=False))

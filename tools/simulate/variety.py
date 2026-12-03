@@ -89,7 +89,7 @@ class Variety:
         if not self.fail:
             return
         cands = sorted(p for p in (home / "modules").glob("*/iplot.py")
-                       if own(p, home) and RUN.search(p.read_text(encoding="utf-8", errors="replace")) and p.parent.name != "核心")
+                       if own(p, home) and p.parent.name not in getattr(rec, "own", ()) and RUN.search(p.read_text(encoding="utf-8", errors="replace")) and p.parent.name != "核心")
         if not cands:
             return
         f = self.rng.choice(cands)
