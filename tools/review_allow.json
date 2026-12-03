@@ -43,12 +43,6 @@
  },
  {
   "rule": "Q2",
-  "file": "tools/simulate/sim.py",
-  "what": "session: 10 層（上限 5）",
-  "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"
- },
- {
-  "rule": "Q2",
   "file": "tools/simulate/suggest.py",
   "what": "roles_in_code: 6 層（上限 5）",
   "why": "上線時（D188）已經有的舊帳（#29 模擬器與審查機器人同一天合併），改掉就刪"

@@ -25,6 +25,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -98,12 +99,20 @@ class Recorder:
         self.events = (out / "events.jsonl").open("a", encoding="utf-8")
         self.trace = (out / "trace.jsonl").open("a", encoding="utf-8")
         self.n_events = 0
+        self.own: set[str] = set()  # 這個人自己新增的模組（同一個人的下一段也算，見 _load_own）
+        self.edited: set[str] = set()  # 他改過原始碼、但不是他做的模組
+
+    def origin(self, module) -> str | None:
+        """紀錄裡標「這個模組是誰的」：own 他自己做的、edited 別人的但他改過；其餘不標（隨附、工作坊裝的）。"""
+        return "own" if module in self.own else "edited" if module in self.edited else None
 
     def _base(self):
         return {"v": 1, "t": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="milliseconds"),
                 "id": secrets.token_hex(6), "run": getattr(self, "core_run", self.run_id)}
 
     def event(self, tags=None, **kw) -> str:
+        if org := self.origin(kw.get("module")):
+            tags = {**(tags or {}), "origin": org}
         rec = self._base() | kw | {"source": "synthetic", "privacy": "shared",
                                    "tags": {"persona": self.persona["id"], "run_id": self.run_id,
                                             "task": self.persona.get("task")} | (tags or {})}
@@ -113,7 +122,11 @@ class Recorder:
         return rec["id"]
 
     def step(self, **kw) -> None:
-        rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task")} | kw
+        rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task"), "sim_run": self.run_id} | kw
+        a = kw.get("action") or {}
+        org = "own" if a.get("do") == "create" else self.origin(a.get("module") or kw.get("module"))
+        if org:
+            rec["origin"] = org
         self.trace.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
         self.trace.flush()
 
@@ -133,6 +146,11 @@ class SimView:
         self.where: list = []  # 面板停在哪一層（ModuleInfo 的清單），面板自己記（D177）
         self.quit = False  # 看了畫面之後選了離開（不是步數用完）
         self.last_event = None
+        self.code = None  # view_code 之後，下一個主面板畫面附上那個模組的原始碼
+
+    def pop_code(self):
+        code, self.code = self.code, None
+        return code
 
     # ── 大腦 ──
     def decide(self, screen: dict) -> dict:
@@ -330,8 +348,10 @@ def right_click(core, view: SimView, rec: Recorder, target) -> None:
 
 def build_core(home: Path, view: SimView, rec: Recorder):
     os.environ["IPLOT_EVENT_SOURCE"] = "synthetic"
-    os.environ["IPLOT_EVENT_TAGS"] = json.dumps({"persona": rec.persona["id"], "run_id": rec.run_id,
-                                                "task": rec.persona.get("task")}, ensure_ascii=False)
+    tags = {"persona": rec.persona["id"], "run_id": rec.run_id, "task": rec.persona.get("task")}
+    if getattr(rec, "variety", None):
+        tags |= {"seed": rec.variety["seed"], "style": rec.variety["style"]}
+    os.environ["IPLOT_EVENT_TAGS"] = json.dumps(tags, ensure_ascii=False)
     sys.path.insert(0, str(home / "modules" / "核心"))
     from core.core import Core, load_config  # noqa: PLC0415  要先把沙盒裡的核心放進 sys.path
 
@@ -372,8 +392,9 @@ def main_screen(core, view):
         mods = [m for g in core.top() for m in g.modules]
     return mods, {"kind": "panel", "where": [m.title for m in view.where],
                   "modules": [{"name": m.name, "title": m.title, "desc": (m.description or "")[:80],
-                               "has_children": m.has_children, "runnable": m.has_run} for m in mods],
-                  "logs": view._recent_logs()}
+                               "has_children": m.has_children, "runnable": m.has_run,
+                               **({"mine": True} if m.name in view.rec.own else {})} for m in mods],
+                  "logs": view._recent_logs(), **({"code": view.pop_code()} if view.code else {})}
 
 
 def guard_outside(rec) -> None:
@@ -434,11 +455,14 @@ class Hint:
         self.file.close()
 
 
-def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
-    """surprise：意外引擎（surprise.Surprise）；給了就在主面板多一排建議，記在 out/surprise.jsonl。"""
-    run_id = secrets.token_hex(4)
-    sandbox = Path(os.environ.get("SIM_SANDBOX", "/tmp")) / f"iplot-sim-{persona['id']}-{run_id}"
+def _sandbox(persona: dict, run_id: str, keep: Path | None = None) -> tuple[Path, Path]:
+    """全新的沙盒：家目錄、人物自己電腦上的檔案、iPLoT 副本；回（沙盒, iPLoT 資料夾）。
+    keep：同一個人每段都用這個資料夾。已經有 iPLoT 就接著用（他上一段做的模組、改的程式、資料都還在），不重建。"""
+    sandbox = keep or Path(os.environ.get("SIM_SANDBOX", "/tmp")) / f"iplot-sim-{persona['id']}-{run_id}"
     os.environ["HOME"] = str(sandbox / "home")  # 模組看到的家目錄（行事曆的 ~/Documents/行事曆 等）也在沙盒裡
+    if keep and (sandbox / "iPLoT").is_dir():
+        os.chdir(sandbox / "iPLoT")
+        return sandbox, sandbox / "iPLoT"
     (sandbox / "home" / "Documents").mkdir(parents=True)
     for rel, body in persona.get("files", {}).items():  # 人物自己電腦上已經有的檔案（作業、筆記）
         p = sandbox / "home" / rel
@@ -446,8 +470,129 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
         p.write_text(body, encoding="utf-8")
     home = make_home(sandbox)
     os.chdir(home)
+    return sandbox, home
+
+
+def _drop_secrets() -> None:
+    """大腦的 client 已經建好，憑證與 API 網址從環境變數拿掉：模組另開的子程序看不到。
+    名字含 KEY、TOKEN、SECRET、PASSWORD、CREDENTIAL 的都拿掉（GITHUB_TOKEN、AWS_SECRET_ACCESS_KEY…）。
+    同一個程序裡跑的模組碼仍摸得到 client 物件（與 /proc/self/environ），這裡擋不住；要真的隔開得讓模組在另一個程序跑。"""
+    for k in [k for k in os.environ if risky(k)]:
+        del os.environ[k]
+
+
+def risky(name: str) -> bool:
+    """像憑證或 API 網址的環境變數名字（daily.py 給子程序的環境也用這個濾）。"""
+    return any(w in name.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL",
+                                           "ANTHROPIC"))
+
+
+def _load_own(sandbox: Path, rec: Recorder) -> None:
+    """同一個人上一段做的、改的模組（存在沙盒裡、iPLoT 資料夾外面，模組看不到）。"""
+    f = sandbox / "own.json"
+    if f.exists():
+        d = json.loads(f.read_text(encoding="utf-8"))
+        rec.own, rec.edited = set(d.get("own", [])), set(d.get("edited", []))
+
+
+def _save_own(sandbox: Path, rec: Recorder) -> None:
+    (sandbox / "own.json").write_text(json.dumps({"own": sorted(rec.own), "edited": sorted(rec.edited)},
+                                                 ensure_ascii=False), encoding="utf-8")
+
+
+def _native_events(home: Path, rec: Recorder) -> None:
+    """核心自己寫的事件併進同一個 events.jsonl，補上 origin；併過就刪，同一個人的下一段不會再併一次。"""
+    for f in sorted((home / ".local" / "events").glob("*.jsonl")):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(json.JSONDecodeError, AttributeError, TypeError):
+                r = json.loads(line)
+                if org := rec.origin(r.get("module")):
+                    r["tags"] = {**(r.get("tags") or {}), "origin": org}
+                    line = json.dumps(r, ensure_ascii=False)
+            rec.events.write(line + "\n")
+            rec.n_events += 1
+        f.unlink()
+
+
+def _create(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
+    parent = view.where[-1].folder if view.where else home / "modules"
+    folder = core.create(parent, str(a["name"]))
+    if folder:
+        rec.own.add(folder.name)
+    # 實際建出來的名字（撞名時核心可能改名、或建不成）：統計「新增了幾個、之後有沒有再用」看這一筆
+    rec.step(screen="created", asked=str(a["name"]), module=folder.name if folder else None, ok=bool(folder))
+    if not folder:
+        return
+    if a.get("code"):
+        (folder / "iplot.py").write_text(str(a["code"]), encoding="utf-8")
+        personal_version(folder, rec, view, a, kind="create")
+        core.rescan()
+
+
+def _view_code(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
+    code = target.file.read_text(encoding="utf-8", errors="replace") if target.file.exists() else ""
+    view.code = {"module": target.name, "text": code[:4000] + ("\n…（後面省略）" if len(code) > 4000 else "")}
+
+
+def _edit_code(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
+    if not a.get("code"):
+        view.logs.append("（沒有改：edit_code 要附上改好的完整 code）")
+        return
+    if target.name not in rec.own:
+        rec.edited.add(target.name)
+    personal_version(target.folder, rec, view, a, kind="edit")  # 先存舊版、記族譜，再蓋過去
+    target.file.write_text(str(a["code"]), encoding="utf-8")  # 人自己改原始碼（iPLoT 的本意）
+    view.logs.append(f"（已存檔：{target.name} 的 iplot.py）")  # 真人在編輯器按儲存時看得到
+    core.rescan()
+
+
+def _trash(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
+    core.action("trash", target.folder)
+    core.rescan()
+
+
+# 主面板上 press、enter 以外的動作：（要不要有對象, 怎麼做）
+ACTS = {"back": (False, lambda core, view, *_: view.where and view.where.pop()),
+        "create": (False, _create), "view_code": (True, _view_code), "edit_code": (True, _edit_code),
+        "menu": (True, lambda core, view, rec, home, a, target: right_click(core, view, rec, target)),
+        "trash": (True, _trash)}
+
+
+def _act(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
+    """主面板上的一個動作（press、enter 以外）。"""
+    need, fn = ACTS.get(a.get("do"), (None, None))
+    if fn is None or (need and target is None) or (a.get("do") == "create" and not a.get("name")):
+        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}）")
+        return
+    fn(core, view, rec, home, a, target)
+
+
+def _start(persona: dict, steps: int, seed, avoid):
+    run_id = secrets.token_hex(4)
+    while run_id in (avoid or ()):
+        run_id = secrets.token_hex(4)
+    if seed is None:
+        return run_id, None, persona
+    from variety import Variety  # noqa: PLC0415
+
+    var = Variety(seed, persona, steps)
+    return run_id, var, var.persona(persona)
+
+
+def session(persona: dict, brain, out: Path, steps: int, surprise=None, seed: int | None = None,
+            avoid: set | None = None, keep: Path | None = None) -> dict:
+    """surprise：意外引擎（surprise.Surprise）；給了就在主面板多一排建議，記在 out/surprise.jsonl。
+    seed 有給就照 variety.py 抽「這次的狀況」與意外；avoid 是不准用的 run 編號（考卷來源）。
+    keep：這個人自己的資料夾，每段接著用（見 _sandbox）。"""
+    run_id, var, persona = _start(persona, steps, seed, avoid)
+    sandbox, home = _sandbox(persona, run_id, keep)
+    _drop_secrets()
     rec = Recorder(out, persona, run_id)
+    _load_own(sandbox, rec)
+    rec.variety = var.describe() if var else None
     guard_outside(rec)
+    if var:
+        var.break_one(home, rec)
     view = SimView(brain, rec, steps)
     brain.start(persona)
     core = build_core(home, view, rec)
@@ -456,40 +601,23 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
     hint = Hint(surprise, out, rec) if surprise else None
     try:
         while True:
+            if var:
+                var.tick(core, view, rec, home, steps - view.left)
             mods, screen = main_screen(core, view)
             shown = hint.show(mods, screen) if hint and not view.where else None
             a = view.decide(screen)
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
+            if var and do == "press":  # 只有按下會手滑；enter 滑到沒有子模組的會變成模擬器自己的假錯誤
+                target = var.slip(mods, target, rec)
             if shown is not None:
                 hint.after(shown, target.name if do == "press" and target else None)
             if do == "press" and target:
                 core.press(target)
             elif do == "enter" and target and target.has_children:
                 view.where.append(target)
-            elif do == "back" and view.where:
-                view.where.pop()
-            elif do == "create" and a.get("name"):
-                parent = view.where[-1].folder if view.where else home / "modules"
-                folder = core.create(parent, str(a["name"]))
-                if folder and a.get("code"):
-                    (folder / "iplot.py").write_text(str(a["code"]), encoding="utf-8")
-                    personal_version(folder, rec, view, a, kind="create")
-                    core.rescan()
-            elif do == "edit_code" and target and a.get("code"):
-                personal_version(target.folder, rec, view, a, kind="edit")  # 先存舊版、記族譜，再蓋過去
-                target.file.write_text(str(a["code"]), encoding="utf-8")  # 人自己改原始碼（iPLoT 的本意）
-                view.logs.append(f"（已存檔：{target.name} 的 iplot.py）")  # 真人在編輯器按儲存時看得到
-                core.rescan()
-            elif do == "menu" and target:
-                right_click(core, view, rec, target)
-            elif do == "trash" and target:
-                core.action("trash", target.folder)
-                core.rescan()
-            elif do == "edit_code" and target:
-                view.logs.append("（沒有改：edit_code 要附上改好的完整 code）")
             else:
-                view.logs.append(f"（沒有這個動作：{_brief(a, 120)}）")
+                _act(core, view, rec, home, a, target)
     except SessionOver:
         pass
     except Exception:  # noqa: BLE001  模擬器自己壞了：記下來換下一個人物
@@ -498,17 +626,16 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None) -> dict:
     finally:
         if hint:
             hint.close(seen=view.quit)
-        if getattr(rec, "native", False):  # 核心自己寫的事件併進同一個 events.jsonl
-            for f in sorted((home / ".local" / "events").glob("*.jsonl")):
-                for line in f.read_text(encoding="utf-8").splitlines():
-                    rec.events.write(line + "\n")
-                    rec.n_events += 1
+        if getattr(rec, "native", False):
+            _native_events(home, rec)
         rec.close()
+        _save_own(sandbox, rec)
         sys.path.remove(str(home / "modules" / "核心"))
         for name in [n for n in sys.modules if n.split(".")[0] in ("core", "ui")]:
             del sys.modules[name]
     return {"persona": persona["id"], "run_id": run_id, "status": status, "events": rec.n_events,
-            "steps": steps - view.left, "usage": brain.usage(), "sandbox": str(sandbox)}
+            "steps": steps - view.left, "usage": brain.usage(), "sandbox": str(sandbox),
+            **({"variety": rec.variety} if var else {})}
 
 
 def _with_task(persona: dict, i: int) -> dict:
@@ -519,6 +646,16 @@ def _with_task(persona: dict, i: int) -> dict:
     return p
 
 
+PRINT = threading.Lock()
+
+
+def _emit(row: dict) -> None:
+    """一段的結果印成一行。幾個執行緒同時印會黏成一行；daily.py 從這些行算錢（finished），一行要一次寫完。"""
+    with PRINT:
+        sys.stdout.write(json.dumps(row, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
 def _merge(out: Path, parts: list[Path]) -> None:
     """每個子程序寫自己的資料夾（平行時才不會互相插行），最後併成一份。"""
     for name in ("events.jsonl", "trace.jsonl", "surprise.jsonl"):
@@ -527,6 +664,54 @@ def _merge(out: Path, parts: list[Path]) -> None:
                 f = d / name
                 if f.exists():
                     dst.write(f.read_text(encoding="utf-8"))
+
+
+def _home_root(parts_root: Path) -> Path:
+    """每個人自己的 iPLoT 放哪：有 SIM_SANDBOX（daily.py 給的沙盒）就放那裡，不跟別人的輸出（parts/）擺在一起。"""
+    return Path(os.environ["SIM_SANDBOX"]) if os.environ.get("SIM_SANDBOX") else parts_root
+
+
+def _units(jobs: list, keep_home: bool, parts_root: Path) -> list[list]:
+    """要平行跑的單位：平常一段一個；--keep-home 時同一個人的幾段排在一起、依序跑（第 r 段接著第 r-1 段的資料夾）。"""
+    if not keep_home:
+        return [[x] for x in enumerate(jobs)]
+    by_p: dict[str, list] = {}
+    for k, (p, r) in enumerate(jobs):
+        by_p.setdefault(p["id"], []).append((k, (p, r)))
+    for pid in by_p:  # 上一次留下的同名資料夾不接著用
+        shutil.rmtree(_home_root(parts_root) / f"{pid}-home", ignore_errors=True)
+    return list(by_p.values())
+
+
+def _take_secret() -> dict | None:
+    """daily.py 給的金鑰檔（SIM_KEY_FILE）：讀出來就刪檔、拿掉變數，之後只放在記憶體裡，用管線交給每個人物的子程序。"""
+    f = os.environ.pop("SIM_KEY_FILE", None)
+    if not f:
+        return None
+    secret = json.loads(Path(f).read_text(encoding="utf-8"))
+    Path(f).unlink()
+    return secret
+
+
+def _one(args, personas: list[dict]) -> None:
+    """子程序：只跑一個人物的一段，印一行結果（HOME、工作目錄、sys.modules 互不干擾）。"""
+    from brain import make_brain  # noqa: PLC0415
+
+    secret = json.loads(sys.stdin.read() or "null") if args.secret_stdin else None
+    persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
+    from variety import excluded  # noqa: PLC0415
+    engine = None
+    if args.surprise != "none":
+        from surprise import Surprise, load_prior  # noqa: PLC0415
+        engine = Surprise(args.surprise, eps=args.surprise_eps, temperature=args.surprise_t,
+                          seed=int(hashlib.sha256(f"{args.one}-{args.task}".encode()).hexdigest()[:8], 16))
+        if args.surprise_prior:
+            _, bad = load_prior(engine, args.surprise_prior)
+            if bad:
+                print(f"--surprise-prior 略過 {bad} 行讀不懂的事件", file=sys.stderr)
+    result = session(persona, make_brain(args.brain, args.model, secret), args.out.resolve(), args.steps, engine,
+                     seed=args.seed, avoid=excluded(args.exclude_runs), keep=args.home_dir)
+    print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
 
 
 def main(argv=None):
@@ -541,36 +726,32 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1, help="同時跑幾個人物（各自一個子程序、一個沙盒）")
     ap.add_argument("--one", help="（內部用）在子程序裡只跑這一個人物")
     ap.add_argument("--task", type=int, default=0, help="（內部用）這次做第幾件事")
+    ap.add_argument("--task-start", type=int, default=0, help="第 r 次改做 tasks 裡第 start+r 件事（每天一批用，輪到不同的事）")
+    ap.add_argument("--seed", type=int, help="給了就每次 session 抽不同的狀況與意外（variety.py），第 k 個是 seed*10000+k")
+    ap.add_argument("--exclude-runs", type=Path, help="考卷來源的 run 清單（JSON 的 runs），新的 run 編號不准跟它們一樣")
     ap.add_argument("--surprise", choices=["none", "off", "on", "random"], default="none",
                     help="none（預設）沒有建議，跟以前一樣；主面板多一排建議：off 只給最常按的、on 有神經元自己挑的意外、random 意外隨便抽（對照）")
     ap.add_argument("--surprise-prior", type=Path, help="先用這份 events.jsonl 教神經元大家通常怎麼走")
     ap.add_argument("--surprise-eps", type=float, default=0.1)
     ap.add_argument("--surprise-t", type=float, default=1.0)
+    ap.add_argument("--keep-home", action="store_true",
+                    help="同一個人的每一段依序跑、接著用他自己的 iPLoT 資料夾（第 2 段看得到第 1 段做的模組）")
+    ap.add_argument("--home-dir", type=Path, help="（內部用）這個人自己的資料夾")
+    ap.add_argument("--secret-stdin", action="store_true", help="（內部用）金鑰從標準輸入讀")
     ap.add_argument("--task-has", help="只做 tasks 裡含這段字的那一件（例如「改壞」）；沒有這件事的人物不跑")
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     personas = json.loads(args.personas.read_text(encoding="utf-8"))
     if args.one:  # 每個人物一個子程序：HOME、工作目錄、sys.modules 互不干擾
-        from brain import make_brain  # noqa: PLC0415
-        persona = _with_task(next(p for p in personas if p["id"] == args.one), args.task)
-        engine = None
-        if args.surprise != "none":
-            from surprise import Surprise, load_prior  # noqa: PLC0415
-            engine = Surprise(args.surprise, eps=args.surprise_eps, temperature=args.surprise_t,
-                              seed=int(hashlib.sha256(f"{args.one}-{args.task}".encode()).hexdigest()[:8], 16))
-            if args.surprise_prior:
-                _, bad = load_prior(engine, args.surprise_prior)
-                if bad:
-                    print(f"--surprise-prior 略過 {bad} 行讀不懂的事件", file=sys.stderr)
-        result = session(persona, make_brain(args.brain, args.model), args.out.resolve(), args.steps, engine)
-        print(json.dumps(result | {"task": persona["task"], "today": persona["today"]}, ensure_ascii=False))
+        _one(args, personas)
         return
     wanted = [p for p in personas if not args.only or p["id"] in args.only]
-    jobs = [(p, r) for r in range(args.runs) for p in wanted]
+    jobs = [(p, args.task_start + r) for r in range(args.runs) for p in wanted]
     if args.task_has:  # 指定那一件事：每個有這件事的人物跑 --runs 次，都做那一件
         jobs = [(p, i) for p in wanted for i, t in enumerate(p.get("tasks") or []) if args.task_has in t
                 for _ in range(args.runs)]
     parts_root = args.out.resolve() / "parts"
+    secret = _take_secret()
 
     def run(numbered):
         k, (p, r) = numbered
@@ -582,7 +763,16 @@ def main(argv=None):
                "--surprise-eps", str(args.surprise_eps), "--surprise-t", str(args.surprise_t)]
         if args.surprise_prior:
             cmd += ["--surprise-prior", str(args.surprise_prior.resolve())]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE)
+        if args.seed is not None:
+            cmd += ["--seed", str(args.seed * 10000 + k)]
+        if args.exclude_runs:
+            cmd += ["--exclude-runs", str(args.exclude_runs.resolve())]
+        if args.keep_home:
+            cmd += ["--home-dir", str(_home_root(parts_root) / f"{p['id']}-home")]
+        if secret:
+            cmd.append("--secret-stdin")
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE,
+                             input=json.dumps(secret) if secret else None)
         line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:
             out = json.loads(line)
@@ -590,12 +780,14 @@ def main(argv=None):
             out = {}
         if "persona" not in out:  # 子程序沒印出結果（當掉或被砍）：記成 failed，附上錯誤輸出
             out = {"persona": p["id"], "task": r, "status": "failed", "stderr": res.stderr[-1500:]}
-        print(json.dumps(out, ensure_ascii=False), flush=True)
+        _emit(out)
         return out, part
+
+    units = _units(jobs, args.keep_home, parts_root)
 
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        results = list(pool.map(run, enumerate(jobs)))
+        results = [x for unit in pool.map(lambda u: [run(x) for x in u], units) for x in unit]
     _merge(args.out, [part for _, part in results])
     summary = [res for res, _ in results]
     (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
