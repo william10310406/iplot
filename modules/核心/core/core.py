@@ -83,7 +83,7 @@ class Core:
         self._declined: set[Path] = set()  # 這次執行期間答了「不允許」的外來模組（有 .origin），不再問
         self.shown: tuple[Group, ...] = ()  # 上一次重掃畫出來的最上層，神經元從這裡挑能亮的，不必每按一次就重掃（D194）
         self.last: tuple[ModuleInfo, float] | None = None  # 最後按下的模組與時間：下一次按下時，它通往那一顆的連結加強（D194）
-        self._neuron_lock, self._mute = threading.Lock(), set()  # _mute：神經元讀寫出過錯、已經記過的模組資料夾
+        self._neuron_lock, self._mute, self._lit = threading.Lock(), set(), False  # _mute：神經元讀寫出過錯、已經記過的模組資料夾；_lit：畫面上還亮著
         self.running, self._pending = [], False  # running：正在執行的模組（ModuleInfo），最裡面的在最後；app.page 被呼叫時 running[-1] 就是開頁面的那一個
 
     def roots(self) -> list[Root]:
@@ -156,7 +156,11 @@ class Core:
                 self.view.log(T["done"].format(title=info.title, seconds=result.duration))
             if user and role is None and handler == "run" and self.remote is None and self.config.neurons:
                 try:  # 出錯的那一次不算，只把上一次的亮光熄掉，不讓人以為是它提的
-                    self.fire(info) if result.ok else getattr(self.view, "signal", lambda *a: None)(info, [])
+                    if result.ok:
+                        self.fire(info)
+                    elif self._lit and (signal := getattr(self.view, "signal", None)) is not None:
+                        self._lit = False
+                        signal(info, [])
                 except Exception as exc:  # noqa: BLE001  面板的 signal 是別人的程式：出什麼錯都不讓成功的按下變成錯誤
                     self._neuron_failed(info.folder, exc)
             return result
@@ -192,6 +196,7 @@ class Core:
             except (OSError, ValueError, ArithmeticError) as exc:  # 不擋模組；這次不亮，但照樣發空的訊號把上一次的熄掉
                 lit, said = [], None
                 self._neuron_failed(info.folder, exc)
+            self._lit = bool(lit)  # 畫面上現在有沒有亮著的：失敗的按下只在有的時候才去熄
             if (signal := getattr(self.view, "signal", None)) is not None:  # 也在鎖裡：面板收到的訊號照按下的順序，不會舊的蓋掉新的
                 signal(info, [{**x, "folder": str(mods[x["name"]].folder)} for x in lit])  # 帶上資料夾：面板照它對，不再照名字猜
             if said:
