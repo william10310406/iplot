@@ -585,6 +585,23 @@ def test_a_module_with_a_memory_marks_every_press_even_without_an_idea(two):
     assert state["seen"] == pytest.approx(time.time(), abs=60) and sum(state["hours"]) == 2
 
 
+def test_a_press_is_marked_once_even_when_the_next_press_hands_over(two):
+    """按下甲時 fire 記一次；接著按乙、交接回甲時是同一次按下，不能再記一次（審查 PR #54）。"""
+    seed(two / "modules" / "甲", {"out": {"乙": 1}, "seen": 1.0})
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    assert sum(memory_of(two, "甲")["hours"]) == 1
+    press(core, "乙")
+    state = memory_of(two, "甲")
+    assert sum(state["hours"]) == 1 and state["out"]["乙"] == 2
+
+
+def test_an_empty_memory_is_not_a_memory(two):
+    seed(two / "modules" / "甲", {"out": {}})
+    press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
+    assert "seen" not in memory_of(two, "甲")
+
+
 def test_a_seen_stuck_in_the_future_does_not_freeze_the_tendency():
     now = at_hour(9, 5)
     state = neuron.mark({"seen": now + 365 * DAY}, now)  # 時鐘曾經被調到未來

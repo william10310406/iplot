@@ -192,7 +192,7 @@ class Core:
             try:
                 mind = self._mind(info.folder)
                 state, seed, names = neuron.read(mind), secrets.randbits(32), sorted(set(mods) - {info.name})
-                has_memory = bool(state)  # 已經有記憶的模組每次被按都記下時間（D198）
+                has_memory = "seen" in state or bool(state.get("out"))  # 已經有記憶的模組每次被按都記下時間（D198）；空的 out 不算
                 pulls = {n: self._pull(mods[n].folder, now) for n in names} if neuron.ready(state, names) else {}  # 還沒有想法就不去問鄰居；收到的每一顆照自己的記憶回應
                 replay = {"rule": 2, "t": now, "seed": seed, "eps": state.get("eps", neuron.EPS), "out": dict(state.get("out") or {}), "names": names, "pull": pulls}
                 lit = neuron.fire(state, names, seed, pulls)  # 只提這一層現在還在的；不在的連結留著不丟
