@@ -263,3 +263,54 @@ def test_kernel_has_no_role_names_except_registered():
     assert extra == {}, f"核心模組裡不准寫角色名（規則 12）：{extra}。功能放進模組；真的要，在 tools/exceptions.json 登記"
     stale = registered - set(found)
     assert stale == set(), f"這些角色名核心已經不用了，從 tools/exceptions.json 的 roles 拿掉：{sorted(stale)}"
+
+
+def _neuron_users(src: str, name: str) -> set:
+    """一個核心檔裡用到 neuron 規則的函式：先找出指到 neuron 的名字（import、as 別名、from .neuron import x、
+    模組頂層 `x = neuron` 這種再取一個名字），再看哪些函式（含巢狀類別的方法）用到它們。"""
+    tree = ast.parse(src)
+    modules, functions = set(), set()  # 指到 neuron 這個模組的名字；從 neuron 拿出來的函式名字
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "neuron":
+            functions |= {a.asname or a.name for a in node.names}
+        elif isinstance(node, (ast.ImportFrom, ast.Import)):
+            modules |= {a.asname or a.name.split(".")[0] for a in node.names if a.name.split(".")[-1] == "neuron"}
+    for node in tree.body:  # 模組頂層再取的別名：_rules = neuron、_fire = neuron.fire
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) and node.value else []
+        value = getattr(node, "value", None)
+        if isinstance(value, ast.Name) and value.id in modules | functions:
+            modules |= {t.id for t in targets if isinstance(t, ast.Name)} if value.id in modules else set()
+            functions |= {t.id for t in targets if isinstance(t, ast.Name)} if value.id in functions else set()
+        elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name) and value.value.id in modules:
+            functions |= {t.id for t in targets if isinstance(t, ast.Name)}
+    found = set()
+
+    def visit(body: list, prefix: str) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                visit(node.body, prefix + node.name + ".")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                parts = list(ast.walk(node))
+                if any(isinstance(x, ast.Name) and x.id in modules | functions for x in parts):
+                    found.add(f"{name} {prefix}{node.name}")
+
+    visit(tree.body, "")
+    return found
+
+
+def test_neuron_scope_check_sees_aliases():
+    src = "from . import neuron as nr\nfrom .neuron import pull\nclass C:\n    def a(self):\n        nr.fire()\n    def b(self):\n        pull()\n    def c(self):\n        pass\n"
+    assert _neuron_users(src, "x.py") == {"x.py C.a", "x.py C.b"}
+    src = "from . import neuron\n_rules = neuron\n_f = neuron.fire\nclass C:\n    class D:\n        def a(self):\n            _rules.fire()\n    def b(self):\n        _f()\n    def c(self):\n        self.pull()\n"
+    assert _neuron_users(src, "x.py") == {"x.py C.D.a", "x.py C.b"}  # 頂層別名、巢狀類別都看得到；別的東西的 .pull 不算
+
+
+def test_neuron_rules_only_reach_the_kernel_through_the_registered_functions():
+    """D194／D198 的範圍寫死（審查 PR #54）：核心裡用到 neuron 規則的函式，只准是 exceptions.json D194 那一筆 `functions` 列的。"""
+    entry = next(e for e in json.loads((ROOT / "tools" / "exceptions.json").read_text(encoding="utf-8")) if e["id"] == "D194")
+    found = set()
+    for path in sorted((ROOT / "modules" / "核心" / "core").glob("*.py")):
+        if path.name != "neuron.py":
+            found |= _neuron_users(path.read_text(encoding="utf-8"), path.name)
+    assert found <= set(entry["functions"]), f"這些函式用到 neuron 但沒登記在 D194 的 functions：{sorted(found - set(entry['functions']))}"
+    assert set(entry["functions"]) <= found, f"從 tools/exceptions.json D194 的 functions 拿掉，程式裡已經不用：{sorted(set(entry['functions']) - found)}"
