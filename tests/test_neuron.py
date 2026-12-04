@@ -118,6 +118,7 @@ def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
     assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
     assert memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
     assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["lit"][0]["name"] == "乙"
+    assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["rule"] == 2  # D198 起的規則：重播照版本走
 
 
 def test_a_curious_module_says_it_with_a_dice(two):
@@ -325,7 +326,7 @@ def test_each_line_of_the_replay_log_fires_the_same_way_again(two):
     lines = (two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3 and json.loads(lines[0])["eps"] == 0.1  # 第一筆：抽籤時的 eps，不是結算 🎲 之後的 0.08
     for line in map(json.loads, lines):
-        assert neuron.fire({"out": line["out"], "eps": line["eps"]}, line["names"], line["seed"]) == line["lit"]
+        assert neuron.fire({"out": line["out"], "eps": line["eps"]}, line["names"], line["seed"], line["pull"]) == line["lit"]
 
 
 def test_a_panel_whose_signal_breaks_does_not_turn_a_good_press_into_an_error(two):
@@ -445,3 +446,189 @@ def test_a_start_asked_by_a_worker_is_not_a_press(two, monkeypatch):
     pipe = Pipe()
     worker._serve(core, pipe, 1, "start", (next(m for g in core.top() for m in g.modules if m.name == "乙"),))
     assert pipe.reply[2] is True and core.last[0].name == "甲" and not (two / "modules" / "甲" / ".local").exists()
+
+
+# ── 每顆自己的傾向（D198）：想被用的程度、時段偏好、舊搭檔淡掉；亮不亮由收到訊號的那一顆自己的記憶決定 ──
+
+DAY = float(neuron.DAY)
+
+
+def at_hour(hour, day=0):
+    """本地時間某一天某個整點的時間戳（傾向照使用者自己的鐘點算）。"""
+    import datetime
+    return datetime.datetime(2026, 12, 1 + day, hour, 30).timestamp()
+
+
+def test_a_module_left_unused_answers_more_eagerly_but_within_bounds():
+    now = at_hour(10, 20)
+    assert neuron.pull({}, now) == 1.0  # 沒有記憶的：不偏不倚
+    assert neuron.pull({"seen": now}, now) == 1.0  # 剛被用過：不急
+    assert 1.0 < neuron.pull({"seen": now - DAY}, now) < neuron.pull({"seen": now - 9 * DAY}, now) <= neuron.HIGH
+
+
+def test_a_module_used_at_this_hour_answers_more_eagerly_at_this_hour():
+    state = {}
+    for day in range(12):
+        neuron.mark(state, at_hour(9, day))
+    assert sum(state["hours"]) == 12 and state["seen"] == at_hour(9, 11)
+    assert neuron.pull(state, at_hour(9, 11)) > 1.0 > neuron.pull(state, at_hour(21, 11)) >= neuron.LOW
+
+
+def test_the_same_press_is_marked_only_once():
+    state = {}
+    neuron.mark(state, at_hour(9))
+    neuron.mark(state, at_hour(9))  # 自己亮的時候記了一次，被接著用的時候又來一次
+    neuron.mark(state, at_hour(8))  # 比上次還早的不算
+    assert sum(state["hours"]) == 1
+
+
+def test_the_hours_halve_instead_of_growing_forever():
+    state = {"hours": [0] * 23 + [neuron.CAP]}
+    neuron.mark(state, at_hour(9))
+    assert sum(state["hours"]) <= neuron.CAP // 2 + 1 and state["hours"][23] == neuron.CAP // 2
+    assert state["hours"][9] == 1  # 剛被按的這一格不跟著減成 0（跟 learn 留住剛學到的連結一樣，審查 PR #54）
+
+
+def test_old_partners_fade_once_the_links_add_up_too_much():
+    state = neuron.learn({"out": {"B": neuron.CAP - 1, "C": 1}}, "B")
+    assert state["out"] == {"B": neuron.CAP // 2}  # 只走過一次的舊搭檔淡到沒有
+
+
+def test_the_receivers_own_eagerness_decides_who_lights_first():
+    state = {"out": {"B": 3, "C": 3}, "eps": 0.0}
+    assert [x["name"] for x in neuron.fire(state, NAMES, seed=1)] == ["B", "C"]
+    lit = neuron.fire(state, NAMES, seed=1, pulls={"C": 2.0})
+    assert [x["name"] for x in lit] == ["C", "B"] and lit[0]["strength"] == pytest.approx(7 / 12.5)  # 乙 3.5、丙 3.5×2、沒走過的四顆各 0.5
+
+
+def test_the_dice_leans_to_modules_that_want_to_be_used():
+    state = {"out": {"B": 9, "C": 9, "D": 9}, "eps": 1.0}
+    picks = [neuron.fire(state, NAMES, seed=s, pulls={"F": 2.0, "A": 0.5})[-1]["name"] for s in range(300)]
+    assert picks.count("F") > 2 * picks.count("A")
+
+
+@pytest.mark.parametrize("bad", [{"seen": "昨天"}, {"seen": -1}, {"seen": True}, {"hours": [1] * 23}, {"hours": [-1] + [0] * 23},
+                                 {"hours": ["1"] * 24}, {"hours": "全天"}, {"seen": float("nan")}, {"seen": 10 ** 30}])
+def test_odd_tendencies_are_dropped_not_trusted(tmp_path, bad):
+    seed(tmp_path, bad)
+    state = neuron.read(tmp_path)
+    assert "seen" not in state and "hours" not in state and neuron.pull(state, at_hour(9)) == 1.0
+
+
+def test_a_neighbour_left_unused_lights_before_one_just_used(two):
+    import time
+    view = SignalView()
+    seed(two / "modules" / "甲", {"out": {"乙": 3, "丙": 3}, "eps": 0.0})
+    seed(two / "modules" / "乙", {"seen": time.time()})
+    seed(two / "modules" / "丙", {"seen": time.time() - 9 * DAY})
+    press(Core(two, DEFAULT_CONFIG, view), "甲")
+    assert [x["name"] for x in view.signals[-1][1]] == ["丙", "乙"]
+    line = json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))
+    assert line["pull"]["丙"] > line["pull"]["乙"] == 1.0  # 每一顆當時多想被用也記下來，可以重播
+
+
+def test_a_press_that_was_followed_is_marked_in_its_own_memory(two):
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "乙")
+    state = memory_of(two, "甲")
+    assert sum(state["hours"]) == 1 and state["seen"] == pytest.approx(core.last[1], abs=60)
+    assert not (two / "modules" / "乙" / ".local").exists()  # 只問了乙多想被用，沒有替它建記憶
+
+
+def test_asking_a_workshop_neighbour_how_eager_it_is_makes_no_folder(two):
+    (two / "modules" / "乙" / ".origin").write_text("工作坊", encoding="utf-8")
+    seed(two / "modules" / "甲", {"out": {"乙": 6}, "eps": 0.0})
+    press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
+    assert not (two / ".local" / "neurons").exists()
+
+
+def test_halving_never_drops_the_partner_just_learned():
+    state = neuron.learn({"out": {"B": neuron.CAP}}, "C")
+    assert state["out"] == {"B": neuron.CAP // 2, "C": 1}
+
+
+def test_a_neighbour_whose_memory_cannot_be_read_does_not_stop_this_one(two, monkeypatch):
+    view = SignalView()
+    seed(two / "modules" / "甲", {"out": {"乙": 6}, "eps": 0.0})
+    seed(two / "modules" / "丙", {"seen": 1.0})
+    real = neuron.read
+
+    def read(folder):
+        if folder.name == "丙":
+            raise PermissionError(13, "丙的記憶讀不了")
+        return real(folder)
+
+    monkeypatch.setattr(neuron, "read", read)
+    core = Core(two, DEFAULT_CONFIG, view)
+    press(core, "甲")
+    assert [x["name"] for x in view.signals[-1][1]] == ["乙"] and memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
+    assert not any("甲" in str(k[0]) for k in core._mute) and any("丙" in str(k[0]) for k in core._mute)  # 錯記在出事的丙身上，不是甲
+
+
+def test_a_neuron_without_ideas_yet_does_not_read_its_neighbours(two, monkeypatch):
+    seed(two / "modules" / "甲", {"out": {"乙": 1}})
+    asked = []
+    real = neuron.read
+    monkeypatch.setattr(neuron, "read", lambda folder: asked.append(folder.name) or real(folder))
+    press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
+    assert asked == ["甲"]
+
+
+def test_a_module_with_a_memory_marks_every_press_even_without_an_idea(two):
+    import time
+    seed(two / "modules" / "甲", {"out": {"乙": 1}, "seen": 1.0})
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "甲")
+    state = memory_of(two, "甲")
+    assert state["seen"] == pytest.approx(time.time(), abs=60) and sum(state["hours"]) == 2
+
+
+def test_a_press_is_marked_once_even_when_the_next_press_hands_over(two):
+    """按下甲時 fire 記一次；接著按乙、交接回甲時是同一次按下，不能再記一次（審查 PR #54）。"""
+    seed(two / "modules" / "甲", {"out": {"乙": 1}, "seen": 1.0})
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    assert sum(memory_of(two, "甲")["hours"]) == 1
+    press(core, "乙")
+    state = memory_of(two, "甲")
+    assert sum(state["hours"]) == 1 and state["out"]["乙"] == 2
+
+
+def test_an_empty_memory_is_not_a_memory(two):
+    seed(two / "modules" / "甲", {"out": {}})
+    press(Core(two, DEFAULT_CONFIG, SignalView()), "甲")
+    assert "seen" not in memory_of(two, "甲")
+
+
+def test_a_press_that_only_marks_the_time_leaves_no_replay_line(two):
+    """只記時間（還沒有想法、沒有要結算的）不寫重播紀錄：不然常用的模組很快把評估要用的紀錄輪掉（審查 PR #54）。"""
+    seed(two / "modules" / "甲", {"out": {"乙": 1}, "seen": 1.0})
+    core = Core(two, DEFAULT_CONFIG, SignalView())
+    press(core, "甲")
+    press(core, "甲")
+    assert sum(memory_of(two, "甲")["hours"]) == 2 and not (two / "modules" / "甲" / ".local" / "neuron.jsonl").exists()
+
+
+def test_a_seen_stuck_in_the_future_does_not_freeze_the_tendency():
+    now = at_hour(9, 5)
+    state = neuron.mark({"seen": now + 365 * DAY}, now)  # 時鐘曾經被調到未來
+    assert state["seen"] == now and sum(state["hours"]) == 1
+
+
+def test_ready_is_the_one_place_that_says_a_neuron_has_ideas():
+    assert not neuron.ready({"out": {"B": 4, "Z": 9}}, NAMES) and neuron.ready({"out": {"B": 5}}, NAMES)
+    assert neuron.fire({"out": {"B": 4, "Z": 9}}, NAMES, seed=1) == []
+
+
+def test_a_keen_stranger_never_lights_twice_or_pushes_out_a_known_one():
+    """審查找到的（PR #54）：乘上 pull 之後，沒走過但很熱切的可以排在走過的前面；亮的不能重複、走過的不能被擠掉。"""
+    state = {"out": {"B": 5, "C": 1}, "eps": 1.0}
+    pulls = {"C": 0.5, "D": 2.0}
+    for seed in range(200):
+        lit = neuron.fire(state, ["B", "C", "D", "E"], seed, pulls)
+        names = [x["name"] for x in lit]
+        assert len(set(names)) == len(names), (seed, lit)
+        assert [x["name"] for x in lit if not x["dice"]][:1] == ["B"], (seed, lit)
+        assert "C" in names, (seed, lit)  # 走過的兩顆都在（K=3，骰子只換掉第三格）
