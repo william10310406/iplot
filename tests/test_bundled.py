@@ -516,6 +516,19 @@ def test_mac_hands_urls_to_open_without_checking_that_they_exist(launches, tmp_p
     assert [a for a, _ in launches] == [["open", "https://example.com/a b"]] and app.logs == []
 
 
+def test_linux_and_windows_hand_urls_to_the_system_as_is(launches, tmp_path, monkeypatch):
+    """Lean 0.2.0 把網頁網址交給 os.open（從工作坊裝來的不能自己開瀏覽器，D196）：三份後端都要原樣交給系統。"""
+    from conftest import FakeApp
+
+    url = "https://adam.math.hhu.de/import"
+    backend("linux").open(FakeApp(tmp_path), url)
+    assert [a for a, _ in launches] == [["xdg-open", url]]
+    started = []
+    monkeypatch.setattr(os, "startfile", started.append, raising=False)
+    backend("win").open(FakeApp(tmp_path), url)
+    assert started == [url]
+
+
 def test_mac_treats_a_path_it_cannot_check_as_existing(launches, tmp_path, monkeypatch):
     """審查 S5：Path.exists() 丟例外（例如沒有權限）時當作存在、交給 open 自己處理，不是丟例外也不是說「找不到」。"""
     from pathlib import Path
