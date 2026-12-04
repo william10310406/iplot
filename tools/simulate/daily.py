@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import random
@@ -128,9 +129,10 @@ def _run(a, cmd: list[str], work: Path, secret_dir: Path) -> None:
 STATE = ("spend.json", "holdout-personas.json", "personas-all.json", "traj-index.jsonl", "eval-source-runs.json")
 
 
-def stamp(root: Path) -> dict[str, tuple]:
-    """root 底下帳本與名單的（大小, 修改時間）：一輪模擬前後要一樣（這段時間只有 sim.py 在跑）。"""
-    return {n: (f.stat().st_size, f.stat().st_mtime_ns) for n in STATE if (f := root / n).exists()}
+def stamp(root: Path) -> dict[str, str]:
+    """root 底下帳本與名單的內容雜湊：一輪模擬前後要一樣（這段時間只有 sim.py 在跑）。
+    不看修改時間：/mnt/project-files 寫完幾秒後修改時間會自己再變一次，內容沒動也會誤停（12/04）。"""
+    return {n: hashlib.sha256(f.read_bytes()).hexdigest() for n in STATE if (f := root / n).exists()}
 
 
 def child_env(work: Path, secret_dir: Path) -> dict:
