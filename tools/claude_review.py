@@ -341,8 +341,8 @@ def write_state(state: dict) -> str:
 
 
 def digest(content: str, rule_layer: str, claim: str) -> str:
-    """Claude 這次會看到的東西（diff、規則層結果、PR 標題與說明）的指紋：一樣就不用再審。貼標籤、重跑都不會變。"""
-    return hashlib.sha256(f"{content}\0{rule_layer}\0{claim}".encode()).hexdigest()
+    """Claude 這次會看到的東西（diff、規則層結果、PR 標題與說明、模組地圖）的指紋：一樣就不用再審。貼標籤、重跑都不會變。"""
+    return hashlib.sha256(f"{content}\0{rule_layer}\0{claim}\0{_map_text()}".encode()).hexdigest()
 
 
 def pr_claim(pr: dict) -> str:

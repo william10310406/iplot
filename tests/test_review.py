@@ -873,3 +873,16 @@ def test_changing_the_pr_description_means_a_new_review(tmp_path, monkeypatch):
 def test_review_job_passes_the_limit_and_the_wait():
     body = (ROOT / ".github" / "workflows" / "審查.yml").read_text(encoding="utf-8")
     assert "IPLOT_REVIEW_DAILY_USD: ${{ vars.IPLOT_REVIEW_DAILY_USD" in body and "IPLOT_REVIEW_WAIT:" in body
+
+
+def test_review_job_cancels_the_older_run_of_the_same_pr():
+    """D199 的「推了就先等」靠 concurrency 取消舊的那一次；拿掉它，等兩分鐘就省不到錢、每一推都審一次。"""
+    body = (ROOT / ".github" / "workflows" / "審查.yml").read_text(encoding="utf-8")
+    assert "group: review-${{ github.event.pull_request.number }}" in body
+    assert "cancel-in-progress: true" in body
+
+
+def test_a_new_module_map_means_a_new_review(monkeypatch):
+    seen = claude.digest("diff", "rules", "claim")
+    monkeypatch.setattr(claude, "_map_text", lambda limit=40_000: "地圖改了")
+    assert claude.digest("diff", "rules", "claim") != seen
