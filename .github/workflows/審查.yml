@@ -5,7 +5,7 @@ name: 審查
 # 誤判：William 貼「審查-已確認」標籤，這個 job 會因為 labeled 事件重跑而放行。
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]  # 拿掉標籤也重跑
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]  # 拿掉標籤也重跑；草稿只跑規則層，ready_for_review 才叫 Claude（D199）
 
 permissions:
   contents: read
@@ -44,6 +44,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           IPLOT_REVIEW_ROOT: ${{ github.workspace }}
           IPLOT_REVIEW_RECORD: ${{ runner.temp }}/review-record
+          # 省錢（D199）：每天花費上限（台灣日期，repo 設定的 Variables 可改），推 commit 後先等 2 分鐘、連推只審最後一次
+          IPLOT_REVIEW_DAILY_USD: ${{ vars.IPLOT_REVIEW_DAILY_USD || '5' }}
+          IPLOT_REVIEW_WAIT: "120"
       # 訓練紀錄（給 A100 學 Claude 怎麼守門）：Actions 的 artifact，不進 repo，留 90 天，Mac 上用 tools/review_records.py 收進 SSD。
       - uses: actions/upload-artifact@v4
         with:
