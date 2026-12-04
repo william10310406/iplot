@@ -351,6 +351,18 @@ def test_state_files_changed_during_a_wave_are_noticed(tmp_path):
     assert daily.stamp(tmp_path) != before
 
 
+def test_mtime_settling_on_a_network_mount_is_not_a_change(tmp_path):
+    """/mnt/project-files 寫完幾秒後修改時間會自己再變一次（12/04 的批次因此第 1 輪就誤停）：只看內容。"""
+    f = tmp_path / "spend.json"
+    f.write_text("{}", encoding="utf-8")
+    before = daily.stamp(tmp_path)
+    st = f.stat()
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 8_000_000_000))
+    assert daily.stamp(tmp_path) == before
+    f.write_text("[]", encoding="utf-8")  # 一樣大小、內容不同：要抓到
+    assert daily.stamp(tmp_path) != before
+
+
 def test_wave_that_touched_the_ledger_still_records_its_spend(tmp_path, monkeypatch):
     meter = {"usd": 0.0}
     monkeypatch.setattr(daily, "client_with_meter", lambda: (None, meter))
