@@ -6,6 +6,7 @@ import importlib.util
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -181,3 +182,41 @@ def test_a_404_we_do_not_recognise_still_opens_the_game(lean, opened, monkeypatc
 def test_asks_the_server_about_this_very_game(lean):
     assert lean.CHECK_URL == "https://adam.math.hhu.de/api/data/william10310406/reals-game/game"
     assert lean.IMPORT_URL == "https://adam.math.hhu.de/import"
+
+
+class _AppWithOs(FakeApp):
+    """有作業系統模組的 app：os.open 交給它，記下交了什麼。"""
+
+    def __init__(self, home):
+        super().__init__(home)
+        self.calls = []
+
+    def providers(self, role):
+        return ("作業系統",) if role == "os.open" else ()
+
+    def call(self, role, *args):
+        self.calls.append((role, *args))
+
+
+def test_with_the_os_module_the_game_is_opened_through_os_open_not_webbrowser(lean, online, opened, tmp_path):
+    """從工作坊裝來的模組自己另開程序（webbrowser 會）會被守門擋（D196）：有 os.open 就交給它。"""
+    app = _AppWithOs(tmp_path)
+    lean.run(app)
+    assert app.calls == [("os.open", GAME)] and opened == []
+    assert app.logs == [lean.INTRO, lean.OPENED]
+
+
+def test_with_the_os_module_the_import_page_goes_through_os_open_too(lean, opened, monkeypatch, tmp_path):
+    monkeypatch.setattr(urllib.request, "urlopen", _not_found(b'{"error":"Game not found"}'))
+    app = _AppWithOs(tmp_path)
+    lean.run(app)
+    assert app.calls == [("os.open", lean.IMPORT_URL)] and opened == []
+    assert app.logs == [lean.INTRO, lean.MISSING]
+
+
+def test_declares_the_one_host_it_talks_to(lean):
+    """守門（D196）只准連申報的主機：問遊戲在不在、打開的網頁都在 adam.math.hhu.de。"""
+    assert set(lean.NET) == {"adam.math.hhu.de"}
+    assert "os.open" in lean.NEEDS
+    for url in (GAME, lean.CHECK_URL, lean.IMPORT_URL):
+        assert urllib.parse.urlsplit(url).hostname == "adam.math.hhu.de"

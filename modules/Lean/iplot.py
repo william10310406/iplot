@@ -8,6 +8,8 @@ import urllib.request
 import webbrowser
 
 ICON = "📐"
+NEEDS = ("os.open",)  # 有作業系統模組就交給它開網頁（從工作坊裝來的不能自己另開程序，D196）；沒有就用標準庫的 webbrowser
+NET = {"adam.math.hhu.de": "只問 reals-game 這個遊戲還在不在、打開遊戲與匯入頁；不送任何你的資料"}
 GAME_URL = "https://adam.math.hhu.de/#/g/william10310406/reals-game"
 CHECK_URL = "https://adam.math.hhu.de/api/data/william10310406/reals-game/game"  # 伺服器上有沒有這個遊戲
 IMPORT_URL = "https://adam.math.hhu.de/import"  # 伺服器把遊戲清掉時，在這裡重新匯入
@@ -21,10 +23,11 @@ INTRO = ("Lean 實數遊戲：只用 Lean，從自然數一路蓋到整數、有
 OFFLINE = "連不上 adam.math.hhu.de（{reason}），遊戲沒有打開。確認網路連得上之後再按一次。"
 OPENED = "已經用瀏覽器打開遊戲。"
 NOT_OPENED = "瀏覽器打不開。把這個網址複製到瀏覽器的網址列：{url}"
-MISSING = ("遊戲伺服器上找不到 reals-game 這個遊戲，所以沒有打開（多半是伺服器改版，把之前匯入的遊戲清掉了）。"
-           "重新匯入一次就好：在打開的匯入頁，Github User 填 william10310406、Repository 填 reals-game，"
-           "按 Start import，等出現 Done!（約半分鐘）再按一次 Lean。")
-MISSING_NO_BROWSER = MISSING.replace("在打開的匯入頁", "到 {url}")
+_MISSING = ("遊戲伺服器上找不到 reals-game 這個遊戲，所以沒有打開（多半是伺服器改版，把之前匯入的遊戲清掉了）。"
+            "重新匯入一次就好：{where}，Github User 填 william10310406、Repository 填 reals-game，"
+            "按 Start import，等出現 Done!（約半分鐘）再按一次 Lean。")
+MISSING = _MISSING.format(where="在打開的匯入頁")
+MISSING_NO_BROWSER = _MISSING.format(where=f"到 {IMPORT_URL}")
 
 
 def _context():
@@ -48,10 +51,11 @@ def plain(exc: BaseException) -> str:
 
 
 MISSING_MARK = b"Game not found"  # 伺服器說「沒有這個遊戲」時，404 的內容裡有這句
+GONE = object()  # check() 的「遊戲被清掉」：跟給人看的原因文字分開，用 is 比
 
 
-def check(url: str = CHECK_URL, timeout: float = TIMEOUT) -> str | None:
-    """問伺服器遊戲在不在：在（或看不出來）回 None；遊戲被清掉回 "missing"；連不上回一句原因（給人看的，不是 traceback）。
+def check(url: str = CHECK_URL, timeout: float = TIMEOUT) -> object:
+    """問伺服器遊戲在不在：在（或看不出來）回 None；遊戲被清掉回 GONE；連不上回一句原因（給人看的，不是 traceback）。
 
     只有 404 而且內容是伺服器的「Game not found」才算被清掉。伺服器哪天又改了網址、回別的東西，
     看不出來就照舊打開遊戲，不要因為這裡猜錯把人擋在門外。"""
@@ -59,42 +63,48 @@ def check(url: str = CHECK_URL, timeout: float = TIMEOUT) -> str | None:
         with urllib.request.urlopen(url, timeout=timeout, context=_context()) as response:
             response.read(1)
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+        with exc:  # 讀完就關掉底下的連線
+            if exc.code != 404:
+                return plain(exc)
             try:
                 body = exc.read(2000)
             except NETWORK:
                 body = b""
-            return "missing" if MISSING_MARK in body else None
-        return plain(exc)
+        return GONE if MISSING_MARK in body else None
     except NETWORK as exc:
         return plain(exc)
     return None
 
 
-def _open(url: str) -> bool:
+def _open(url: str, app=None) -> bool:
+    """有作業系統模組（角色 os.open）就交給它開；從工作坊裝來的模組自己另開程序會被守門擋（D196）。
+    沒有（舊版 iPLoT）才用標準庫的 webbrowser。"""
+    if app is not None and hasattr(app, "providers") and app.providers("os.open"):
+        app.call("os.open", url)
+        return True
     try:
         return bool(webbrowser.open(url))
     except BROWSER_FAILS:
         return False
 
 
-def open_browser() -> str:
+def open_browser(app=None) -> str:
     """用瀏覽器開遊戲，回一句結果。"""
-    return OPENED if _open(GAME_URL) else NOT_OPENED.format(url=GAME_URL)
+    return OPENED if _open(GAME_URL, app) else NOT_OPENED.format(url=GAME_URL)
 
 
-def open_import() -> str:
+def open_import(app=None) -> str:
     """遊戲被清掉：打開匯入頁，說怎麼重新匯入。"""
-    return MISSING if _open(IMPORT_URL) else MISSING_NO_BROWSER.format(url=IMPORT_URL)
+    return MISSING if _open(IMPORT_URL, app) else MISSING_NO_BROWSER
 
 
 def run(app):
     app.log(INTRO)
     result = check()
-    if result == "missing":
-        app.log(open_import())
+    if result is GONE:
+        app.log(open_import(app))
         return
     if result:
         app.log(OFFLINE.format(reason=result))
         return
-    app.log(open_browser())
+    app.log(open_browser(app))
