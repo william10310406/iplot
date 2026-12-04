@@ -220,3 +220,26 @@ def test_declares_the_one_host_it_talks_to(lean):
     assert "os.open" in lean.NEEDS
     for url in (GAME, lean.CHECK_URL, lean.IMPORT_URL):
         assert urllib.parse.urlsplit(url).hostname == "adam.math.hhu.de"
+
+
+def test_os_module_that_fails_gives_the_url_to_copy_not_a_traceback(lean, online, opened, tmp_path):
+    class Broken(_AppWithOs):
+        def call(self, role, *args):
+            raise PermissionError("blocked")
+    app = Broken(tmp_path)
+    lean.run(app)
+    assert opened == []
+    assert app.logs == [lean.INTRO, lean.NOT_OPENED.format(url=GAME)]
+
+
+@pytest.mark.parametrize("code", [403, 405, 410, 429])
+def test_other_4xx_still_opens_the_game(lean, opened, monkeypatch, tmp_path, code):
+    """問的是 API：伺服器改網址或限流回 4xx 時，連得上就不說「連不上」，照舊打開遊戲。"""
+    import io
+
+    def boom(url, **k):
+        raise urllib.error.HTTPError(url, code, "x", {}, io.BytesIO(b""))
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    app = FakeApp(tmp_path)
+    lean.run(app)
+    assert opened == [GAME] and app.logs == [lean.INTRO, lean.OPENED]

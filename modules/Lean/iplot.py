@@ -64,8 +64,10 @@ def check(url: str = CHECK_URL, timeout: float = TIMEOUT) -> object:
             response.read(1)
     except urllib.error.HTTPError as exc:
         with exc:  # 讀完就關掉底下的連線
-            if exc.code != 404:
+            if exc.code >= 500:  # 伺服器自己出問題：說一句原因
                 return plain(exc)
+            if exc.code != 404:  # 其他 4xx（伺服器又改了網址、限流）：看不出遊戲在不在，照舊打開
+                return None
             try:
                 body = exc.read(2000)
             except NETWORK:
@@ -80,7 +82,10 @@ def _open(url: str, app=None) -> bool:
     """有作業系統模組（角色 os.open）就交給它開；從工作坊裝來的模組自己另開程序會被守門擋（D196）。
     沒有（舊版 iPLoT）才用標準庫的 webbrowser。"""
     if app is not None and hasattr(app, "providers") and app.providers("os.open"):
-        app.call("os.open", url)
+        try:
+            app.call("os.open", url)
+        except (OSError, RuntimeError, ValueError, TypeError, LookupError):  # 作業系統模組開不了（守門擋是 PermissionError）：說打不開、給網址，不丟 traceback（規則 10）
+            return False
         return True
     try:
         return bool(webbrowser.open(url))
