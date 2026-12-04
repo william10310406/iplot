@@ -84,7 +84,7 @@ def _open(url: str, app=None) -> bool:
     if app is not None and hasattr(app, "providers") and app.providers("os.open"):
         try:
             app.call("os.open", url)
-        except (OSError, RuntimeError, ValueError, TypeError, LookupError):  # 作業系統模組開不了（守門擋是 PermissionError）：說打不開、給網址，不丟 traceback（規則 10）
+        except (OSError, RuntimeError, ValueError):  # 作業系統模組開不了（守門擋是 PermissionError）：說打不開、給網址，不丟 traceback（規則 10）
             return False
         return True
     try:
