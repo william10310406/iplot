@@ -3,6 +3,7 @@
 
 import http.client
 import importlib.util
+import io
 import re
 import sys
 import urllib.error
@@ -144,11 +145,15 @@ def test_the_reason_is_plain_chinese_never_pythons_english(lean, monkeypatch, tm
     assert plain in reason and not re.search("[A-Za-z]{4,}", reason) and "Error" not in app.logs[1]
 
 
-def _not_found(body: bytes):
-    import io
+def _http_error(code: int, body: bytes = b""):
+    """urlopen 的替身：伺服器回 code。"""
     def boom(url, **k):
-        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(body))
+        raise urllib.error.HTTPError(url, code, "x", {}, io.BytesIO(body))
     return boom
+
+
+def _not_found(body: bytes):
+    return _http_error(404, body)
 
 
 def test_game_wiped_from_the_server_opens_the_import_page_and_says_how(lean, opened, monkeypatch, tmp_path):
@@ -235,11 +240,7 @@ def test_os_module_that_fails_gives_the_url_to_copy_not_a_traceback(lean, online
 @pytest.mark.parametrize("code", [403, 405, 410, 429])
 def test_other_4xx_still_opens_the_game(lean, opened, monkeypatch, tmp_path, code):
     """問的是 API：伺服器改網址或限流回 4xx 時，連得上就不說「連不上」，照舊打開遊戲。"""
-    import io
-
-    def boom(url, **k):
-        raise urllib.error.HTTPError(url, code, "x", {}, io.BytesIO(b""))
-    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", _http_error(code))
     app = FakeApp(tmp_path)
     lean.run(app)
     assert opened == [GAME] and app.logs == [lean.INTRO, lean.OPENED]
