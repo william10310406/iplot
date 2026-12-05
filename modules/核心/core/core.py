@@ -206,7 +206,10 @@ class Core:
             self._lit, self._seq = bool(lit), self._seq + 1  # _lit：失敗的按下只在還亮著時才去熄；_seq：哪一份訊號是最新的
             seq = self._seq
         # 出了鎖才叫面板（面板卡住也不擋下一次按下）；已經有更新的一份就不送（盡量不讓舊的蓋掉新的，同時跑完的極少數時候仍可能，下一次按下就換掉）
-        self._send(info, [{**x, "folder": str(mods[x["name"]].folder), **({"says": T["neuron_dice" if x["dice"] else "neuron_says"].format(title=info.title, other=mods[x["name"]].title)} if x is said else {})} for x in lit], seq)  # 帶上資料夾：面板照它對，不再照名字猜；它提的那一顆帶著那句話（D200）
+        sent = [{**x, "folder": str(mods[x["name"]].folder)} for x in lit]  # 帶上資料夾：面板照它對，不再照名字猜
+        if said:  # 它提的那一顆帶著它說的那句話，面板照這一筆顯示、「試試」也跑這一顆（D200）
+            sent[lit.index(said)]["says"] = T["neuron_dice" if said["dice"] else "neuron_says"].format(title=info.title, other=mods[said["name"]].title)
+        self._send(info, sent, seq)
 
     def dark(self, info: ModuleInfo, before: tuple[ModuleInfo, float] | None, at: float) -> None:
         """失敗的按下不算：之後也沒人按的話，「上一顆」退回 before；畫面上還亮著上一顆的提議就熄掉，不讓人以為是 info 提的。
@@ -241,10 +244,13 @@ class Core:
 
     def _send(self, info: ModuleInfo, lit: list, seq: int) -> None:
         """在鎖外把訊號交給面板，它提的那一顆帶著那句話（says）由面板單獨顯示（D200）；比它新的已經有了就不送。面板沒有 signal 就在訊息區說那句話。"""
-        if (signal := getattr(self.view, "signal", None)) is not None and seq == self._seq:
+        signal = getattr(self.view, "signal", None)
+        if signal is None:
+            for x in lit:
+                if "says" in x:
+                    self.view.log(x["says"])
+        elif seq == self._seq:
             signal(info, lit)
-        for words in [] if signal else [x["says"] for x in lit if "says" in x]:
-            self.view.log(words)
 
     def _neuron_failed(self, folder: Path, exc: Exception) -> None:
         """神經元讀寫出錯：原因記進 logs/iplot.log；同一個資料夾同一種錯只記一次，不每按一次就洗版。"""

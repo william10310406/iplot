@@ -857,3 +857,11 @@ def test_inside_a_module_the_neuron_lights_its_neighbour_tile(panel, bridge, win
     panel.wait()
     assert window.calls("signal")[-1] == [[{"id": str((folder / "丑").resolve()), "strength": 1.0, "dice": False,
                                            "says": "「子」想到：接下來要不要試試「丑」？"}]]
+
+
+def test_every_element_app_js_looks_up_is_on_the_page():
+    """app.js 用 $("…") 找的每一個元素，index.html 都要有（D200 審查：新加的 #idea 漏了，換層和按下都會壞）。"""
+    import re
+    wanted = set(re.findall(r'\$\("([A-Za-z]+)"\)', (PANEL_DIR / "app.js").read_text(encoding="utf-8")))
+    have = set(re.findall(r'id="([A-Za-z]+)"', (PANEL_DIR / "index.html").read_text(encoding="utf-8")))
+    assert "idea" in wanted and wanted <= have, sorted(wanted - have)

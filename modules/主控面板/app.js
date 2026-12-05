@@ -339,6 +339,7 @@ iplot.signal = (lit) => {
 
 function renderIdea() {
   const box = $("idea"), idea = state.idea;
+  if (!box) return;  // 改過的舊 index.html 沒有這一條：照樣亮，只是不顯示那句話（隨附模組只換沒改過的檔）
   box.replaceChildren();
   box.hidden = !idea;
   if (!idea) return;
@@ -351,7 +352,8 @@ function renderIdea() {
   box.append(el("span", "spark", "✦"), el("span", "words", idea.words), go, no);
 }
 
-function closeIdea() { state.idea = null; renderIdea(); }
+// 「不用」：那句話和亮光一起收掉；「試試」跑的那一顆會送來新的訊號，換掉這一次的
+function closeIdea() { state.idea = null; state.glow = {}; render(); renderIdea(); }
 
 // 右鍵選單上模組提供的項目：選單還開著、而且還是同一格才補上；按了送回第幾項
 iplot.menu = (id, labels) => {

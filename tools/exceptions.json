@@ -185,10 +185,10 @@
    "core.py Core._pull"
   ],
   "raises": {
-   "modules/核心/core": 1855,
+   "modules/核心/core": 1861,
    "modules/主控面板/panel_web.py": 322,
-   "modules/主控面板/app.js": 310,
-   "modules/主控面板/style.css": 146,
+   "modules/主控面板/app.js": 311,
+   "modules/主控面板/style.css": 148,
    "modules/主控面板/panel_text.py": 33,
    "modules/主控面板/index.html": 32
   }
