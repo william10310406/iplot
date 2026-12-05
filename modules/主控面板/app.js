@@ -316,12 +316,14 @@ iplot.init = (data) => {
 iplot.show = (scope) => {
   const text = JSON.stringify(scope);
   if (text === state.shown) return;
-  if (JSON.stringify(scope.crumbs) !== JSON.stringify(state.scope.crumbs)) { state.glow = {}; state.idea = null; renderIdea(); }  // 換了一層：上一層的亮光和提議不留
+  if (JSON.stringify(scope.crumbs) !== JSON.stringify(state.scope.crumbs)) { state.glow = {}; state.idea = null; }  // 換了一層：上一層的亮光和提議不留
   state.scope = scope;
   state.shown = text;
   if (!find(state.selected)) state.selected = null;
+  if (state.idea && !find(state.idea.id)) state.idea = null;  // 它提的那一顆被改名、移走了：「試試」不能指向不在的模組
   closeMenu();
   render();
+  renderIdea();
 };
 
 iplot.log = (text) => { entry(text); };

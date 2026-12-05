@@ -10,7 +10,7 @@
  "modules/主控面板/panel_menu.py": 11,
  "modules/主控面板/panel_text.py": 33,
  "modules/主控面板/index.html": 32,
- "modules/主控面板/app.js": 311,
+ "modules/主控面板/app.js": 313,
  "modules/主控面板/style.css": 148,
  "modules/核心/ui/cli.py": 74
 }
