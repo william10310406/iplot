@@ -126,7 +126,7 @@ img.icon { object-fit: cover; background: none; }
 .idea .spark { flex: none; color: var(--neuron); font-size: 16px; }
 .idea .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .idea .btn { flex: none; padding: 4px 12px; }
-.idea .btn.primary { border-color: var(--neuron); background: var(--neuron); color: #fff; }
+.idea .btn.primary { border-color: var(--neuron); background: var(--neuron); color: var(--on-accent); }
 
 /* ── 狀態列與訊息區 ── */
 .drawer { flex: none; border-top: 1px solid var(--line); background: var(--bg); }
