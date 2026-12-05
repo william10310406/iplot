@@ -1,212 +1,47 @@
 [
- {
-  "id": "D71",
-  "where": [
-   "modules/核心/core/types.py Config.update_url、workshop_url",
-   "config.py"
-  ],
+ {"id": "D71", "where": ["modules/核心/core/types.py Config.update_url、workshop_url", "config.py"],
   "why": "更新、工作坊兩個模組要一個放網址的地方",
-  "replace_with": "不回收（D170）：app.config.update_url、workshop_url 是 0.5 就有的接口，只加不減；工作坊在每一版核心上都要打得開（規則 18），它讀的就是這一個",
-  "remove_by": "不回收"
- },
- {
-  "id": "D156",
-  "where": [
-   "modules/核心/core/bundled.py（104 行）",
-   "modules/核心/ui/start.py bundle_news"
-  ],
+  "replace_with": "不回收（D170）：app.config.update_url、workshop_url 是 0.5 就有的接口，只加不減；工作坊在每一版核心上都要打得開（規則 18），它讀的就是這一個", "remove_by": "不回收"},
+ {"id": "D156", "where": ["modules/核心/core/bundled.py（104 行）", "modules/核心/ui/start.py bundle_news"],
   "why": "隨附模組跟著核心一起更新，核心第一次啟動時換",
-  "replace_with": "不回收（D169）：0.8 升 1.0 第一次啟動時跑的是新核心、旁邊的「更新」還是舊的，同步只能在核心裡；改成照雜湊表的鍵，核心不知道任何模組的名字",
-  "remove_by": "不回收"
- },
- {
-  "id": "D119",
-  "where": [
-   "modules/核心/core/create.py",
-   "modules/核心/ui/tk.py",
-   "modules/主控面板/app.js"
-  ],
+  "replace_with": "不回收（D169）：0.8 升 1.0 第一次啟動時跑的是新核心、旁邊的「更新」還是舊的，同步只能在核心裡；改成照雜湊表的鍵，核心不知道任何模組的名字", "remove_by": "不回收"},
+ {"id": "D119", "where": ["modules/核心/core/create.py", "modules/核心/ui/tk.py", "modules/主控面板/app.js"],
   "why": "修種子從零啟動的缺陷（父資料夾不存在時一併建立），不是為某個功能",
-  "replace_with": "不需要回收；列在這裡是為了讓所有核心改動都在同一張表上",
-  "remove_by": "不回收"
- },
- {
-  "id": "D174-os",
-  "roles": [
-   "os."
-  ],
-  "where": [
-   "modules/核心/core/core.py Core.action",
-   "modules/核心/core/app.py app.open、edit、reveal、terminal、trash"
-  ],
-  "why": "app.open 等五個是 0.5 就有的接口（只加不減）；核心替它們把相對路徑換成絕對路徑，交給提供 os.<名字> 的模組",
-  "replace_with": "作業系統模組直接提供 app.open 等，路徑換成絕對路徑由 app 的轉接統一做（不看名字）；app 少了固定方法要升 api_version，所以放到 2.0",
-  "remove_by": "2.0.0"
- },
- {
-  "id": "D174-page",
-  "roles": [
-   "app.page"
-  ],
-  "where": [
-   "modules/核心/core/app.py App.page"
-  ],
-  "why": "工作程序裡開頁面要交給提供 app.page 的模組，同時讓面板的狀態列說「頁面開著」（D166）",
-  "replace_with": "頁面模組自己告訴面板頁面開著；App.page 拿掉，走 app. 的轉接（要升 api_version，所以放到 2.0）",
-  "remove_by": "2.0.0"
- },
- {
-  "id": "D174-cli",
-  "roles": [
-   "run.outside"
-  ],
-  "where": [
-   "modules/核心/ui/cli.py"
-  ],
-  "why": "python3 main.py --run 有互通時用它的小視窗跑（D163）",
-  "replace_with": "--run 的小視窗改由互通在呼叫 --run 那一頭決定，核心的 --run 只在終端機跑",
-  "remove_by": "1.2.0"
- },
- {
-  "id": "D177",
-  "where": [
-   "modules/主控面板/panel_web.py WebPanel.show、state、enter、back（288 → 306）",
-   "modules/主控面板/iplot.py start 的 panel_api 檢查（127 → 129）",
-   "modules/核心/ui/start.py run_web 不開 MIN_API 不到 8 的舊面板（153 → 156）"
-  ],
-  "why": "「進到了哪一層、麵包屑」從核心搬進面板：核心少 16 行（919 → 903）；停在哪一層是畫面的事，核心不該記；舊面板（讀 core.scope）配新核心會開出一片空白，開機那一層要先擋下來",
-  "replace_with": "不回收：這是搬家不是長胖，面板自己記在哪一層就是要的分工；上限照搬完量到的數字重訂",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/主控面板/panel_web.py": 306,
-   "modules/主控面板/iplot.py": 129,
-   "modules/核心/ui/start.py": 156
-  }
- },
- {
-  "id": "D178",
-  "where": [
-   "modules/核心/core/scan.py 登記表 METAS、meta_of、一次讀目錄的 _entries／_marked／_subdirs／_module_dirs",
-   "modules/核心/core/worker.py Memories（用到才拿 memory、只交回變了的）、工作程序帶著登記表"
-  ],
+  "replace_with": "不需要回收；列在這裡是為了讓所有核心改動都在同一張表上", "remove_by": "不回收"},
+ {"id": "D174-os", "roles": ["os."], "where": ["modules/核心/core/core.py Core.action", "modules/核心/core/app.py app.open、edit、reveal、terminal、trash"], "why": "app.open 等五個是 0.5 就有的接口（只加不減）；核心替它們把相對路徑換成絕對路徑，交給提供 os.<名字> 的模組", "replace_with": "作業系統模組直接提供 app.open 等，路徑換成絕對路徑由 app 的轉接統一做（不看名字）；app 少了固定方法要升 api_version，所以放到 2.0", "remove_by": "2.0.0"},
+ {"id": "D174-page", "roles": ["app.page"], "where": ["modules/核心/core/app.py App.page"], "why": "工作程序裡開頁面要交給提供 app.page 的模組，同時讓面板的狀態列說「頁面開著」（D166）", "replace_with": "頁面模組自己告訴面板頁面開著；App.page 拿掉，走 app. 的轉接（要升 api_version，所以放到 2.0）", "remove_by": "2.0.0"},
+ {"id": "D174-cli", "roles": ["run.outside"], "where": ["modules/核心/ui/cli.py"], "why": "python3 main.py --run 有互通時用它的小視窗跑（D163）", "replace_with": "--run 的小視窗改由互通在呼叫 --run 那一頭決定，核心的 --run 只在終端機跑", "remove_by": "1.2.0"},
+ {"id": "D177", "where": ["modules/主控面板/panel_web.py WebPanel.show、state、enter、back（288 → 306）", "modules/主控面板/iplot.py start 的 panel_api 檢查（127 → 129）", "modules/核心/ui/start.py run_web 不開 MIN_API 不到 8 的舊面板（153 → 156）"], "why": "「進到了哪一層、麵包屑」從核心搬進面板：核心少 16 行（919 → 903）；停在哪一層是畫面的事，核心不該記；舊面板（讀 core.scope）配新核心會開出一片空白，開機那一層要先擋下來", "replace_with": "不回收：這是搬家不是長胖，面板自己記在哪一層就是要的分工；上限照搬完量到的數字重訂", "remove_by": "不回收", "raises": {"modules/主控面板/panel_web.py": 306, "modules/主控面板/iplot.py": 129, "modules/核心/ui/start.py": 156}},
+ {"id": "D178", "where": ["modules/核心/core/scan.py 登記表 METAS、meta_of、一次讀目錄的 _entries／_marked／_subdirs／_module_dirs", "modules/核心/core/worker.py Memories（用到才拿 memory、只交回變了的）、工作程序帶著登記表"],
   "why": "模組會越來越多：找一次角色要重新 ast 解析全部 iplot.py（1000 個約 0.6 秒），每按一次又把所有模組的 memory 來回搬、還會讓舊的蓋掉新的；加速只准放在一處，所以放在掃描這一層，其他模組不用動",
-  "replace_with": "不回收：這是分散式第 1 階段的登記表（plans/2026-11-30-分散式-設計），之後的契約配對、匯流排都建在它上面",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/核心/core": 948
-  }
- },
- {
-  "id": "D181",
-  "where": [
-   "modules/核心/core/memory.py（新檔：app.memory 讀寫 .local/memory.json、只收 JSON、Memories 從 worker.py 搬來）",
-   "modules/核心/core/core.py Core.keep 與 press 裡的存檔",
-   "modules/核心/core/worker.py 管道上的 memory 改成 JSON 文字"
-  ],
+  "replace_with": "不回收：這是分散式第 1 階段的登記表（plans/2026-11-30-分散式-設計），之後的契約配對、匯流排都建在它上面", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 948}},
+ {"id": "D181", "where": ["modules/核心/core/memory.py（新檔：app.memory 讀寫 .local/memory.json、只收 JSON、Memories 從 worker.py 搬來）", "modules/核心/core/core.py Core.keep 與 press 裡的存檔", "modules/核心/core/worker.py 管道上的 memory 改成 JSON 文字"],
   "why": "app.memory 原本關掉就沒了、程序之間是 pickle：撐不住「每個模組是一個會成長的神經元」，也違反已同意的「跨程序只准 JSON」；記憶本來就是核心交給模組的（app.memory 是 1.0 就有的接口），存檔只能放在同一處",
-  "replace_with": "不回收：之後的事件紀錄、版本族譜都建在這上面（plans 記憶檢查設計稿）",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/核心/core": 984
-  }
- },
- {
-  "id": "D182",
-  "where": [
-   "modules/核心/core/events.py（新檔：每按一次、每次角色被叫記一筆事件到 .local/events/，只記形狀）",
-   "modules/核心/core/core.py Core.note 與 press 的 caller、role",
-   "modules/核心/core/worker.py 工作程序把事件交回主程序寫"
-  ],
+  "replace_with": "不回收：之後的事件紀錄、版本族譜都建在這上面（plans 記憶檢查設計稿）", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 984}},
+ {"id": "D182", "where": ["modules/核心/core/events.py（新檔：每按一次、每次角色被叫記一筆事件到 .local/events/，只記形狀）", "modules/核心/core/core.py Core.note 與 press 的 caller、role", "modules/核心/core/worker.py 工作程序把事件交回主程序寫"],
   "why": "William 要「每個模組是一個神經元、邊用邊訓練、大家一起讓模型變聰明」：誰叫了誰、成不成功是訓練的原料，只有核心看得到每一次呼叫；只記不判斷，怎麼用是模組的事",
-  "replace_with": "不回收：上傳、訓練、版本族譜都讀這份紀錄（記憶檢查設計稿）",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/核心/core": 1039
-  }
- },
- {
-  "id": "D184",
-  "where": [
-   "modules/主控面板/iplot.py start 開面板前問一次 worker.spawn，把預熱池給的函式交給核心（129 → 131）"
-  ],
+  "replace_with": "不回收：上傳、訓練、版本族譜都讀這份紀錄（記憶檢查設計稿）", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1039}},
+ {"id": "D184", "where": ["modules/主控面板/iplot.py start 開面板前問一次 worker.spawn，把預熱池給的函式交給核心（129 → 131）"],
   "why": "預熱池（先開好等著的工作程序）做成獨立的模組，核心一行不加、一般模組一行不動；它要活在主程序裡，主程序裡由模組接手的只有提供 main 的面板，接上它的兩行只能放這裡",
-  "replace_with": "不回收：這兩行就是預熱池唯一的接點；不要預熱池就刪掉那個模組，這兩行什麼都不做",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/主控面板/iplot.py": 131
-  }
- },
- {
-  "id": "D185",
-  "where": [
-   "modules/核心/core/core.py Core._first（call、call_here 用）、_told"
-  ],
+  "replace_with": "不回收：這兩行就是預熱池唯一的接點；不要預熱池就刪掉那個模組，這兩行什麼都不做", "remove_by": "不回收",
+  "raises": {"modules/主控面板/iplot.py": 131}},
+ {"id": "D185", "where": ["modules/核心/core/core.py Core._first（call、call_here 用）、_told"],
   "why": "同一個角色有兩個以上的模組提供時，核心靜默用掃描順序第一個，另一個無聲失效（2026-12-01 命名空間盤點）；誰被用是執行的事，只有核心看得到全部，說一句要放在核心",
-  "replace_with": "不回收：之後若改成讓使用者選用哪一個，選擇也放在這裡",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/核心/core": 1047
-  }
- },
- {
-  "id": "D186",
-  "where": [
-   "modules/核心/core/core.py Core.prefer、_chosen，providers 把使用者選的排第一",
-   "modules/主控面板/panel_web.py 右鍵選單的「讓『…』負責「角色」」（WebPanel.contested、menu、Bridge.menu_pick）",
-   "modules/主控面板/panel_text.py menu_prefer"
-  ],
+  "replace_with": "不回收：之後若改成讓使用者選用哪一個，選擇也放在這裡", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1047}},
+ {"id": "D186", "where": ["modules/核心/core/core.py Core.prefer、_chosen，providers 把使用者選的排第一", "modules/主控面板/panel_web.py 右鍵選單的「讓『…』負責「角色」」（WebPanel.contested、menu、Bridge.menu_pick）", "modules/主控面板/panel_text.py menu_prefer"],
   "why": "同一個角色有兩個以上的模組提供時，D185 只說用哪一個；使用者要能自己換、換了要記住（.local/roles.json），只用滑鼠就能選。誰被用是執行的事，記住的選擇要放在排順序的那一處（providers），面板只畫選項",
-  "replace_with": "不回收：這是 D185 預留的位置",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/核心/core": 1059,
-   "modules/主控面板/panel_web.py": 317,
-   "modules/主控面板/panel_text.py": 31
-  }
- },
- {
-  "id": "D194",
-  "where": [
-   "modules/核心/core/neuron.py 每顆神經元的規則（記在模組自己的 .local/neuron.json、learn、fire）",
-   "modules/核心/core/core.py Core.fire、Core.last，press 成功之後交接；load_config 的 NEURONS",
-   "modules/核心/core/types.py Config.neurons",
-   "modules/主控面板/panel_web.py WebPanel.signal",
-   "modules/主控面板/app.js iplot.signal、tileEl 的亮與 🎲",
-   "modules/主控面板/style.css .tile.glow、.badge.dice",
-   "modules/核心/core/neuron.py mark、pull、halve：每顆自己的傾向（上次被按的時間、常被按的鐘點）與舊連結減半（D198，神經元的一部分，併在這一筆）",
-   "modules/核心/core/core.py Core.fire 問同一層每一顆多想回應、記下自己被按的時間；Core._pull 讀鄰居自己的傾向；_mind 的 make（D198；用到 neuron 的核心函式只准這幾個，tests/test_budget.py 擋）",
-   "modules/主控面板/panel_web.py WebPanel.signal 照它提的那一顆帶的 says 顯示那句話、app.js renderIdea 與脈動接著跳的 --since、index.html #idea、style.css .idea 與加強的 .tile.glow、panel_text.py idea_try／idea_close：亮光加實框與脈動、提議單獨一條加「試試」（D200，神經元看得見的那一半，併在這一筆）"
-  ],
+  "replace_with": "不回收：這是 D185 預留的位置", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1059, "modules/主控面板/panel_web.py": 317, "modules/主控面板/panel_text.py": 31}},
+ {"id": "D194", "where": ["modules/核心/core/neuron.py 每顆神經元的規則（記在模組自己的 .local/neuron.json、learn、fire）", "modules/核心/core/core.py Core.fire、Core.last，press 成功之後交接；load_config 的 NEURONS", "modules/核心/core/types.py Config.neurons", "modules/主控面板/panel_web.py WebPanel.signal", "modules/主控面板/app.js iplot.signal、tileEl 的亮與 🎲", "modules/主控面板/style.css .tile.glow、.badge.dice", "modules/核心/core/neuron.py mark、pull、halve：每顆自己的傾向（上次被按的時間、常被按的鐘點）與舊連結減半（D198，神經元的一部分，併在這一筆）", "modules/核心/core/core.py Core.fire 問同一層每一顆多想回應、記下自己被按的時間；Core._pull 讀鄰居自己的傾向；_mind 的 make（D198；用到 neuron 的核心函式只准這幾個，tests/test_budget.py 擋）", "modules/主控面板/panel_web.py WebPanel.signal 照它提的那一顆帶的 says 顯示那句話、app.js renderIdea 與脈動接著跳的 --since、index.html #idea、style.css .idea 與加強的 .tile.glow、panel_text.py idea_try／idea_close：亮光加實框與脈動、提議單獨一條加「試試」（D200，神經元看得見的那一半，併在這一筆）"],
   "why": "William 2026-12-03：「每個模組本身就是神經元，不會有一個模組專門在猜」。所以不能做成一個看全部紀錄替大家挑的模組（#49 不合）。每顆的記憶放在它自己的資料夾，規則每顆都一樣（像每個細胞帶同一份 DNA），只能放在每次按下都會經過的地方，也就是核心的 press；核心只照規則交接、不看內容。面板只把每顆自己算出來的亮度畫在原位",
-  "replace_with": "不回收：這就是神經元本身；不要的人在 config.py 寫 NEURONS = False",
-  "remove_by": "不回收",
-  "functions": [
-   "core.py Core.fire",
-   "core.py Core._pull"
-  ],
-  "raises": {
-   "modules/核心/core": 1861,
-   "modules/主控面板/panel_web.py": 322,
-   "modules/主控面板/app.js": 311,
-   "modules/主控面板/style.css": 148,
-   "modules/主控面板/panel_text.py": 33,
-   "modules/主控面板/index.html": 32
-  }
- },
- {
-  "id": "D196",
-  "where": [
-   "modules/核心/core/guard.py 守門：工作程序裡的 audit hook、NET 申報、誘餌、案例",
-   "modules/核心/core/worker.py serve 在跑從工作坊裝來的模組之前裝上守門",
-   "modules/核心/core/text.py guard_*",
-   "modules/核心/core/app.py call／each 與 core.py action 發 iplot.call 這個 audit 事件（守門看交出去的網址與路徑）",
-   "modules/核心/core/guard.py fd_path 用 /proc、/dev/fd、fcntl 問 fd 在哪，held／stale 用 fcntl 鎖、清守門自己的暫存資料夾（規則 16 的例外，只在這三個函式）"
-  ],
+  "replace_with": "不回收：這就是神經元本身；不要的人在 config.py 寫 NEURONS = False", "remove_by": "不回收",
+  "functions": ["core.py Core.fire", "core.py Core._pull"], "raises": {"modules/核心/core": 1861, "modules/主控面板/panel_web.py": 322, "modules/主控面板/app.js": 311, "modules/主控面板/style.css": 148, "modules/主控面板/panel_text.py": 33, "modules/主控面板/index.html": 32}},
+ {"id": "D196", "where": ["modules/核心/core/guard.py 守門：工作程序裡的 audit hook、NET 申報、誘餌、案例", "modules/核心/core/worker.py serve 在跑從工作坊裝來的模組之前裝上守門", "modules/核心/core/text.py guard_*", "modules/核心/core/app.py call／each 與 core.py action 發 iplot.call 這個 audit 事件（守門看交出去的網址與路徑）", "modules/核心/core/guard.py fd_path 用 /proc、/dev/fd、fcntl 問 fd 在哪，held／stale 用 fcntl 鎖、清守門自己的暫存資料夾（規則 16 的例外，只在這三個函式）"],
   "why": "William 2026-12-03：模組自己長出來的東西不經他批准就能散給別人，只留兩條硬底線：不能動自己以外的東西、不能偷連外網（公開申報，重點是抓表面一套背地一套）。底線要在模組自己的程式跑的同一個程序裡、跑之前裝上，別的模組裝不進去（模組先跑就能拆掉），所以只能在開工作程序、交給 runner 的地方，也就是核心的執行本身",
-  "replace_with": "不回收：這是執行的一部分（怎麼跑別人的程式才不會傷到人）；之後換成作業系統的沙盒時，這裡縮成只叫那個沙盒",
-  "remove_by": "不回收",
-  "raises": {
-   "modules/核心/core": 1812
-  }
- }
+  "replace_with": "不回收：這是執行的一部分（怎麼跑別人的程式才不會傷到人）；之後換成作業系統的沙盒時，這裡縮成只叫那個沙盒", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1812}}
 ]
