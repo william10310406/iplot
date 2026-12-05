@@ -388,10 +388,12 @@ class WebPanel:
 
     def signal(self, info: ModuleInfo, lit: list) -> None:
         """剛按完的 info 這顆神經元發出訊號（核心照每顆自己的記憶算的，D194）：這一層上被傳到的模組在原位亮起來，
-        亮度照連結強弱，好奇心提的那一顆帶 🎲。面板不猜任何東西，只照核心給的資料夾對這一層的格子，對不到的略過；空的就把上一次亮的熄掉。"""
+        亮度照連結強弱，好奇心提的那一顆帶 🎲；它提的那一顆帶著那句話（says），放在圖示區下面單獨一條，「試試」執行的就是那一顆（D200）。
+        面板不猜任何東西，只照核心給的資料夾對這一層的格子，對不到的略過（連那句話一起）；空的就把上一次亮的和那句話都收掉。"""
         here = {str(m.folder) for g in self.groups for m in g.modules}
-        self._js("signal", [{"id": x["folder"], "strength": float(x["strength"]), "dice": x.get("dice") is True}
-                            for x in lit if isinstance(x, dict) and isinstance(x.get("folder"), str) and x["folder"] in here and isinstance(x.get("strength"), (int, float))])
+        shown = [{"id": x["folder"], "strength": float(x["strength"]), "dice": x.get("dice") is True, "says": x.get("says") if isinstance(x.get("says"), str) else ""}
+                 for x in lit if isinstance(x, dict) and isinstance(x.get("folder"), str) and x["folder"] in here and isinstance(x.get("strength"), (int, float))]
+        self._js("signal", shown)
 
     def log(self, text: str) -> None:
         """訊息區末尾加一行。"""

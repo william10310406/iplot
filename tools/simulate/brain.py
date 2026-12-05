@@ -21,6 +21,18 @@ RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS �
 - 真人會：先看一看再按、按錯、看不懂就亂試、遇到錯誤會困惑或放棄、做完一件事就離開。不要把每個按鈕都按一遍。
 - 你今天有一件要做的事（人物設定的 today），朝它前進。卡住時照耐心決定：耐心低的碰一次錯就可能走；
   中的會換一兩種方法再試；高的會想辦法弄好（看說明、改輸入、去回報與討論問）。電腦不熟的人只按看得懂的東西。
+- 人物設定裡有 attrs（程式抽的屬性）就一定照著演，這比你自己的想像重要：「出錯後」寫馬上放棄就真的放棄、寫去回報與討論問就去問；
+  好奇心低的人不會到處點；電腦熟練度 1/5～2/5 的人找不到東西就停；操作習慣寫什麼就做什麼。
+- 每個人都會寫或改模組（電腦不熟的人也會），照 attrs 的三格演：
+  「怎麼寫模組」：請 AI 寫的人在 think 寫你跟 AI 說了什麼，再把它給的程式整段放進 code（看不懂也照貼）；
+  照範例改、抄別人的人先 {"do":"view_code"} 看那個模組的程式，下一個畫面的 "code" 就是它，再照著改；自己從頭寫的直接寫。
+  「寫出來的品質」：code 就要真的是那個樣子。有小錯＝跑得起來但結果不對或某些輸入會出錯；跑不起來＝語法錯或少東西；
+  違反規則的照寫的那一種寫（import core、用了 app.call 卻沒寫 NEEDS、寫死別的模組的路徑如 app.module.folder.parent / "行事曆"、
+  run 裡 import random 自己抽籤）。這個人不知道自己寫錯了，不要在 think 說破。
+  「取名習慣」：新模組的名字照著取（隨便的就 test、新的2；英文就英文；撞名就取跟面板上隨附模組一樣的名字）。
+  主面板上 "mine":true 的是你自己以前做的模組：今天的事用得到就去按它、或再改它。
+- 人物設定裡有「這次的狀況」（什麼時候、熟不熟、上次在做什麼、今天的樣子）就照著演：很累的人比較沒耐心、
+  好幾週沒用的人會找一下東西在哪、被叫走回來的人要想一下剛剛做到哪。
 - 你只看得到畫面上的東西（模組名稱、訊息、頁面文字、頁面上能用的功能）。不要假裝知道看不到的事。
 - 每一步只回一個 JSON 物件，不要任何其他文字。一定要有 "think"：用你的口吻寫一句現在在想什麼（繁體中文，20 字內），
   也一定要有 "do"。想結束就回 {"do":"quit","think":"..."}，不能只回 think。
@@ -33,7 +45,8 @@ panel（主面板）：
   {"do":"enter","module":"<name>"}   進到有子模組的那一層
   {"do":"back"}                      回上一層
   {"do":"create","name":"<新模組名>","code":"<可省略：iplot.py 的完整 Python 原始碼，要有 def run(app):>"}
-  {"do":"edit_code","module":"<name>","code":"<改好的完整 iplot.py>"}   自己改模組原始碼（偶爾才做）
+  {"do":"view_code","module":"<name>"}  打開模組的原始碼來看（下一個主面板畫面的 "code"）
+  {"do":"edit_code","module":"<name>","code":"<改好的完整 iplot.py>"}   自己改模組原始碼
   {"do":"menu","module":"<name>"}    在模組上按右鍵，看選單裡有什麼（例如改名、移到垃圾桶、版本與分支…）
   {"do":"trash","module":"<name>"}   把模組丟到垃圾桶
   {"do":"quit"}                      這次用完了，離開
@@ -52,15 +65,10 @@ app.memory（dict）、app.page(標題, html, api物件)。只能透過 app，�
 
 
 class ClaudeBrain:
-    def __init__(self, model: str):
-        import anthropic  # noqa: PLC0415  random 大腦不需要裝
+    def __init__(self, model: str, secret: dict | None = None):
+        from gen_personas import make_client  # noqa: PLC0415  random 大腦不需要裝 anthropic
 
-        # 明確用 SIM_ANTHROPIC_API_KEY 和官方網址：雲端環境的 ANTHROPIC_* 可能指向 Claude Code 自己的代理
-        key = os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
-            raise SystemExit("找不到 SIM_ANTHROPIC_API_KEY（或 ANTHROPIC_API_KEY）")
-        base = os.environ.get("SIM_ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-        self.client, self.model = anthropic.Anthropic(api_key=key, base_url=base), model
+        self.client, self.model = make_client(secret), model
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:
@@ -194,9 +202,9 @@ class RandomBrain:
         return {"model": "random"}
 
 
-def make_brain(kind: str, model: str):
+def make_brain(kind: str, model: str, secret: dict | None = None):
     if kind == "claude":
-        return ClaudeBrain(model)
+        return ClaudeBrain(model, secret)
     if kind == "local":
         return LocalBrain(model)
     return RandomBrain(int(os.environ.get("SIM_SEED", "0")) or None)

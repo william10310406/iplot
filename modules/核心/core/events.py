@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 RUN = secrets.token_hex(6)  # 這次開 iPLoT 的編號：同一次的事件連得起來
+SHORT = 80  # 事件裡一個值最長幾個字
+FIELDS = ["v", "t", "id", "run", "module", "ver", "kind", "handler", "role", "caller", "args", "result", "ms", "ok", "error", "source", "privacy", "tags"]
 VERSION = re.compile(r"^## \[(\d[^\]]*)\]", re.M)
 
 
@@ -48,6 +50,15 @@ def record(info: Any, handler: str, role: str | None, caller: Any, args: tuple, 
             "args": [shape(a)["type"] for a in args], "result": shape(result.value), "ms": round(result.duration * 1000),
             "ok": result.ok, "error": result.error.kind if result.error else None,
             "source": os.environ.get("IPLOT_EVENT_SOURCE", "user"), "privacy": "shared", "tags": tags()}
+
+
+def plain(event: Any) -> bool:
+    """長得跟 record 做出來的一樣：鍵一樣、值是短的文字數字（工作坊裝來的模組交回來的只收這種，不能拿事件夾帶東西出去，D196）。"""
+    short = lambda v: v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= SHORT)  # noqa: E731
+    return (isinstance(event, dict) and list(event) == FIELDS and all(short(v) for k, v in event.items() if k not in ("args", "result", "tags"))
+            and isinstance(event["args"], list) and len(event["args"]) <= SHORT and all(isinstance(a, str) and len(a) <= SHORT for a in event["args"])
+            and isinstance(event["result"], dict) and set(event["result"]) <= {"type", "size"} and all(map(short, event["result"].values()))
+            and event["tags"] == tags())
 
 
 def write(home: Path, found: list) -> None:

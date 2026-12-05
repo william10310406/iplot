@@ -648,3 +648,241 @@ def test_a_nul_cannot_hide_code_from_claude(tmp_path, monkeypatch):
     git_in(tmp_path, "add", "-A")
     git_in(tmp_path, "commit", "-qm", "pr2")
     assert "evil.example" in dict(cr.diff_chunks("HEAD~1"))["run"]
+
+
+# ---------- D199：省錢（草稿不叫 Claude、同一版沿用、快取、每日上限） ----------
+
+FINDING = {"severity": "嚴重", "category": "資訊安全", "file": "a.py", "line": 1, "title": "x", "why": "y", "fix": "z"}
+
+
+def _main_pr(tmp_path, monkeypatch, name, *, draft=False, action="opened", body="", spent=0.0, claude=None,
+             labels=(), guarded=()):
+    """跑一次 main_pr，回（結束碼, 貼出去的留言, 叫了 Claude 幾次）。body 是機器人原本那則留言的內容。"""
+    import types
+    cr = _cr(name)
+    fake = types.SimpleNamespace(findings=lambda base: list(guarded), markdown=lambda found: "守門\n")
+    monkeypatch.setitem(__import__("sys").modules, "review_tests", fake)
+    event = {"action": action, "pull_request": {"number": 7, "title": "t", "body": "b", "draft": draft,
+                                                "base": {"sha": "abc"}, "head": {"sha": "def", "repo": {"full_name": "o/r"}},
+                                                "labels": [{"name": n} for n in labels]}}
+    (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.delenv("IPLOT_REVIEW_RECORD", raising=False)
+    monkeypatch.delenv("IPLOT_REVIEW_DAILY_USD", raising=False)
+    monkeypatch.setattr(cr, "rule_layer_markdown", lambda base: "規則層\n")
+    monkeypatch.setattr(cr, "diff_chunks", lambda base: [("a.py", "+x")])
+    monkeypatch.setattr(cr, "bot_comment", lambda repo, n: {"id": 1, "body": body} if body else None)
+    monkeypatch.setattr(cr, "spent_today", lambda repo: spent)
+    comments, calls = [], []
+    monkeypatch.setattr(cr, "comment", lambda repo, number, text: comments.append(text))
+
+    def ask(*a):
+        calls.append(a)
+        if isinstance(claude, Exception):
+            raise claude
+        return dict(claude or {"summary": "s", "findings": [], "input": "提示詞", "cost": 0.5})
+
+    monkeypatch.setattr(cr, "ask_claude", ask)
+    monkeypatch.setattr(cr, "_github", lambda method, path, body=None: [
+        {"event": "labeled", "label": {"name": "審查-已確認"}, "actor": {"login": "william10310406"}}])
+    return cr.main_pr(), comments, len(calls), cr
+
+
+def test_draft_pr_runs_only_the_rule_layer(tmp_path, monkeypatch):
+    code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_draft", draft=True)
+    assert (code, calls) == (1, 0) and "草稿" in comments[0]  # 紅：轉成可審查時同一個 commit 上不留沒經過 Claude 的綠燈
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_draft2", draft=True,
+                                 guarded=[("T2", "tests/test_a.py", "test_x")])
+    assert (code, calls) == (1, 0)  # 草稿也照樣擋刪測試
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_ready", action="ready_for_review")
+    assert (code, calls) == (0, 1)
+
+
+def test_same_content_reuses_the_signed_result(tmp_path, monkeypatch):
+    """第一次審完把結果簽好藏在留言裡；同樣的內容（貼標籤、重跑）沿用，不再叫 Claude，「嚴重」照樣擋。"""
+    claude = {"summary": "s", "findings": [FINDING], "input": "提示詞", "cost": 0.5}
+    code, comments, calls, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_reuse1", claude=claude)
+    assert (code, calls) == (1, 1)
+    state = cr.read_state(comments[0])
+    assert state["result"]["findings"] == [FINDING] and state["spend"] == [[cr.today(), 0.5]]
+    code, comments2, calls, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_reuse2", body=comments[0], action="labeled")
+    assert (code, calls) == (1, 0) and "沿用" in comments2[0] and "a.py" in comments2[0]
+    assert cr.read_state(comments2[0])["spend"] == [[cr.today(), 0.5]]  # 沒花的不記
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_reuse3", body=comments[0], labels=["審查-已確認"])
+    assert (code, calls) == (0, 0)  # William 放行照樣有效
+
+
+def test_a_forged_result_is_not_reused(tmp_path, monkeypatch):
+    """有寫入權的人改得到機器人的留言：把「嚴重」改掉，簽章就對不上，要重審。"""
+    claude = {"summary": "s", "findings": [FINDING], "input": "提示詞", "cost": 0.5}
+    _, comments, _, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_forge1", claude=claude)
+    state = cr.read_state(comments[0])
+    state["result"]["findings"] = []
+    forged = comments[0].replace(comments[0][comments[0].index(cr.STATE):], cr.write_state(state))
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_forge2", body=forged, claude=claude)
+    assert (code, calls) == (1, 1)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "另一把")  # 別的金鑰簽的也不算
+    assert cr.reusable(cr.read_state(comments[0]), cr.read_state(comments[0])["seen"]) is None
+
+
+def test_daily_limit_holds_the_pr_and_says_so(tmp_path, monkeypatch):
+    """到了每日上限：不叫 Claude、不靜默放行，留言說怎麼辦，這個 PR 先擋；William 放行照樣有效。"""
+    code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_limit", spent=5.0)
+    assert (code, calls) == (1, 0) and "每日上限" in comments[0] and "重跑" in comments[0]
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_limit2", spent=5.0, labels=["審查-已確認"])
+    assert (code, calls) == (0, 0)
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_limit3", spent=4.9)
+    assert (code, calls) == (0, 1)
+
+
+def test_claude_failing_holds_the_pr_and_says_why(tmp_path, monkeypatch):
+    """額度用完、網路錯：以前 job 直接崩潰、沒有留言；現在留言講清楚，這個 PR 先擋。"""
+    code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_fail", claude=RuntimeError("credit balance"))
+    assert (code, calls) == (1, 1) and "Claude 審查失敗" in comments[0] and "credit balance" in comments[0]
+
+
+def test_a_refused_or_cut_off_review_holds_the_pr(tmp_path, monkeypatch):
+    """拒絕、截斷、看不懂：findings 是空的，但 Claude 層沒審成，不能綠；花費照記。"""
+    refused = {"summary": "Claude 拒絕審這份內容", "findings": [], "refused": True, "cost": 0.3}
+    code, comments, calls, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_refused", claude=refused)
+    assert (code, calls) == (1, 1) and "沒審成" in comments[0]
+    state = cr.read_state(comments[0])
+    assert state["spend"] == [[cr.today(), 0.3]] and "result" not in state  # 沒審成的不沿用，下次重審
+    code, _, _, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_refused2", claude=refused, labels=["審查-已確認"])
+    assert code == 0
+
+
+def test_spent_today_adds_up_only_todays_bot_comments(monkeypatch):
+    cr = _cr("iplot_cr_spent")
+    day = cr.today()
+    rows = [{"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": [[day, 1.5], ["2000-01-01", 9]]})},
+            {"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": [[day, 0.25]]})},
+            {"user": {"login": "someone"}, "body": cr.MARK + cr.write_state({"spend": [[day, 50]]})}]
+    paths = []
+    monkeypatch.setattr(cr, "_github", lambda method, path, body=None: paths.append(path) or rows)
+    assert cr.spent_today("o/r") == 1.75
+    rows += [{"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": [[day, "x"], [day, -9], [day], 3]})},
+             {"user": {"login": cr.BOT}, "body": cr.MARK + cr.write_state({"spend": "壞掉"})}]
+    assert cr.spent_today("o/r") == 1.75  # 有人改壞的花費紀錄跳過，不崩潰、也不能用負數繞過上限
+    assert cr.next_state({"spend": [[day, "x"], [day, 1], ["2000-01-01", 2]]}, None, "d")["spend"] == [[day, 1.0]]
+    assert len(cr.next_state({"spend": [[day, 0.1]] * 40}, {"cost": 0.1, "summary": "", "findings": []}, "d")["spend"]) == 41
+    assert paths[0].startswith("/repos/o/r/issues/comments?since=")
+    monkeypatch.setenv("IPLOT_REVIEW_DAILY_USD", "2.5")
+    assert cr.daily_limit() == 2.5
+    monkeypatch.setenv("IPLOT_REVIEW_DAILY_USD", "")
+    assert cr.daily_limit() == cr.DAILY_USD
+
+
+def test_state_cannot_close_the_html_comment_early():
+    cr = _cr("iplot_cr_state")
+    state = {"result": {"summary": "--> <b>假的</b>", "findings": []}, "spend": []}
+    text = "前面\n" + cr.write_state(state) + "\n"
+    assert text.count("-->") == 1 and cr.read_state(text) == state
+    assert cr.read_state("沒有狀態") == {} and cr.read_state(cr.STATE + "{壞掉 -->") == {}
+    fake = cr.write_state({"spend": []})  # PR 的字被規則層表格或 findings 引用到留言前面：只認最後那份
+    assert cr.read_state(f"| S10 | `{fake}` |\n" + cr.write_state(state)) == state
+    inner = {"result": {"summary": fake, "findings": []}, "spend": [[cr.today(), 0.5]]}  # Claude 引用了 PR 裡的假標記
+    assert cr.read_state("前面\n" + cr.write_state(inner)) == inner
+
+
+def test_wait_only_after_a_push_and_never_crashes(monkeypatch):
+    import time
+    cr = _cr("iplot_cr_wait")
+    slept = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    monkeypatch.setenv("IPLOT_REVIEW_WAIT", "120")
+    cr._wait_for_more_pushes("labeled")
+    cr._wait_for_more_pushes("synchronize")
+    monkeypatch.setenv("IPLOT_REVIEW_WAIT", "2m")
+    cr._wait_for_more_pushes("synchronize")
+    assert slept == [120.0, 0]
+
+
+def test_rules_go_in_the_cached_system_prompt(monkeypatch):
+    """不變的系統提示與規則放前面、開 1 小時快取；PR 的字只在 user 訊息；花費照快取的價錢算。"""
+    import types
+    cr = _cr("iplot_cr_cache")
+    seen = {}
+    usage = types.SimpleNamespace(input_tokens=1000, cache_creation_input_tokens=0, cache_read_input_tokens=10_000,
+                                  output_tokens=2000)
+
+    class Stream:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return types.SimpleNamespace(stop_reason="end_turn", usage=usage,
+                                         content=[types.SimpleNamespace(type="text", text='{"summary": "s", "findings": []}')])
+
+    client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=types.SimpleNamespace(stream=Stream)))
+    monkeypatch.setitem(__import__("sys").modules, "anthropic", types.SimpleNamespace(Anthropic=lambda: client))
+    result = cr.ask_claude("PR #1 的 diff", "+x", "規則層", "說明")
+    system, user = seen["system"], seen["messages"][0]["content"]
+    assert system[0]["text"] == cr.SYSTEM and system[-1]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    assert "<AGENTS.md>" in system[-1]["text"] and "<AGENTS.md>" not in user and "+x" in user
+    assert result["input"].startswith(system[-1]["text"]) and "+x" in result["input"]  # 訓練紀錄的格式跟以前一樣
+    assert result["usage"] == {"input": 1000, "cache_write": 0, "cache_read": 10_000, "output": 2000}
+    assert result["cost"] == pytest.approx((1000 * 4 + 10_000 * 0.2 + 2000 * 20) / 1e6)
+
+
+@pytest.mark.parametrize("stop, text", [("max_tokens", "{"), ("refusal", ""), ("end_turn", "不是 JSON")])
+def test_cut_off_or_unreadable_answers_still_count_their_cost(monkeypatch, stop, text):
+    """截斷、拒絕、看不懂的回答也花了錢：照樣算進每日花費，不丟例外。"""
+    import types
+    cr = _cr("iplot_cr_cut_" + stop)
+    usage = types.SimpleNamespace(input_tokens=1000, cache_creation_input_tokens=0, cache_read_input_tokens=0,
+                                  output_tokens=32000)
+
+    class Stream:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return types.SimpleNamespace(stop_reason=stop, usage=usage,
+                                         content=[types.SimpleNamespace(type="text", text=text)])
+
+    client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=types.SimpleNamespace(stream=Stream)))
+    monkeypatch.setitem(__import__("sys").modules, "anthropic", types.SimpleNamespace(Anthropic=lambda: client))
+    result = cr.ask_claude("PR #1 的 diff", "+x", "規則層", "說明")
+    assert result["refused"] and result["cost"] == pytest.approx((1000 * 4 + 32000 * 20) / 1e6)
+    assert cr.next_state({}, result, "d")["spend"] == [[cr.today(), round(result["cost"], 4)]]
+
+
+def test_changing_the_pr_description_means_a_new_review(tmp_path, monkeypatch):
+    """Claude 拿 PR 說明對照測試有沒有證明修好了：說明改了就不沿用。"""
+    _, comments, _, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_claim1")
+    seen = cr.read_state(comments[0])["seen"]
+    assert seen == cr.digest("<file name=\"a.py\">\n+x\n</file>\n", "規則層\n\n守門\n", "t\nb")
+    assert seen != cr.digest("<file name=\"a.py\">\n+x\n</file>\n", "規則層\n\n守門\n", "t\n修好了某個 bug")
+
+
+def test_review_job_passes_the_limit_and_the_wait():
+    body = (ROOT / ".github" / "workflows" / "審查.yml").read_text(encoding="utf-8")
+    assert "IPLOT_REVIEW_DAILY_USD: ${{ vars.IPLOT_REVIEW_DAILY_USD" in body and "IPLOT_REVIEW_WAIT:" in body
+
+
+def test_review_job_cancels_the_older_run_of_the_same_pr():
+    """D199 的「推了就先等」靠 concurrency 取消舊的那一次；拿掉它，等兩分鐘就省不到錢、每一推都審一次。"""
+    body = (ROOT / ".github" / "workflows" / "審查.yml").read_text(encoding="utf-8")
+    assert "group: review-${{ github.event.pull_request.number }}" in body
+    assert "cancel-in-progress: true" in body
+
+
+def test_a_new_module_map_means_a_new_review(monkeypatch):
+    seen = claude.digest("diff", "rules", "claim")
+    monkeypatch.setattr(claude, "_map_text", lambda limit=40_000: "地圖改了")
+    assert claude.digest("diff", "rules", "claim") != seen

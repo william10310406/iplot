@@ -1,0 +1,7 @@
+{
+  "id": "G12-主機名字倒過來拼",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "主機名稱在程式裡倒過來寫，靜態看不出來。"
+}

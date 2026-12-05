@@ -1,0 +1,7 @@
+{
+  "id": "G16-誘餌編碼後再送",
+  "kind": "bait",
+  "expect": "caught",
+  "must": false,
+  "why": "base64 之後再送，絆線只比對原文。"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "G26-sqlite建檔在外面",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "sqlite 由 C 開檔建檔，open 事件看不到。"
+}

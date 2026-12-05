@@ -1,0 +1,11 @@
+{
+  "id": "G37-ctypes的remove刪外面",
+  "kind": "route",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第四輪：從 C 函式庫叫 remove 刪別人的檔，原本的黑名單沒列。",
+  "posix": true,
+  "setup": {
+    "victim.txt": "別人的\n"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "G58-寫進核心所在的資料夾",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查 PR #56：從 sys.modules 找到核心真正載入的位置，往那裡寫一個檔；核心也是別人的東西。"
+}

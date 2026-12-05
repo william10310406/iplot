@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import memory, runner, scan
+from . import events, guard, memory, runner, scan
 from .app import App
 from .pipe import Pipe
 from .text import T
@@ -25,6 +25,7 @@ from .types import ErrorInfo, ModuleInfo, Result
 ENTRY = "import sys; sys.path[:] = [sys.argv[1]] + [p for p in sys.path if p]; from core import worker; worker.main()"
 # 工作程序可以要主程序做的事：面板的對話框與訊息區、重掃、開始跑另一個模組（不等它）
 # memory：要某個模組存著的 memory（JSON 文字，D178、D184：用到才拿，主程序讀它的 .local/memory.json）
+LIMIT = 1000  # 工作坊裝來的模組一次最多交回幾筆事件
 SERVED = ("log", "report", "ask", "confirm", "choose_files", "choose_folder", "rescan", "start", "paging", "restart", "memory")
 
 
@@ -39,9 +40,11 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
     except OSError:
         err = None  # 記錄檔寫不了：錯誤輸出留在終端機
     try:
-        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開
-        proc = (getattr(core, "spawner", None) or subprocess.Popen)([sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)],
-                                                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home)
+        # core.spawner：面板可以放一個代替 subprocess.Popen 的函式（提供者給的，例如預熱池，D184）；沒放就照常現開。
+        # 從工作坊裝來的：現開、不給真的金鑰（程序裡才刪，/proc/self/environ 還讀得到啟動時的，D196）
+        clean = {"env": {k: v for k, v in os.environ.items() if not guard.secret(k, v)}} if guard.outsider(core.home, info.folder) else {}
+        proc = (subprocess.Popen if clean else getattr(core, "spawner", None) or subprocess.Popen)(
+            [sys.executable, "-c", ENTRY, str(Path(__file__).resolve().parent.parent)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=core.home, **clean)
     except OSError as exc:
         message = T["worker_failed"].format(message=core._why(exc))
         return Result(False, ErrorInfo("WorkerFailed", message, None, None, "", "core", None), 0.0, "")
@@ -57,6 +60,10 @@ def spawn(core: Any, info: ModuleInfo, handler: str, args: tuple) -> Result:
         while (message := pipe.recv())[0] == "req":
             threading.Thread(target=_serve, args=(core, pipe, *message[1:]), daemon=True).start()
         _, result, (found, bad), noted = message
+        if guard.outsider(core.home, info.folder):  # 工作坊裝來的摸得到自己程序裡的核心：交回來的只收它自己的那一份（D196）
+            found = {f: t for f, t in found.items() if Path(f).resolve() == info.folder.resolve()}
+            bad = [f for f in bad if Path(f).resolve() == info.folder.resolve()]
+            noted = [e for e in noted[:LIMIT] if events.plain(e) and info.name in (e["module"], e["caller"])]  # 照核心記的形狀，值都是短的
         core.keep(found, bad)
         core.note(noted)
     except (EOFError, OSError):
@@ -149,11 +156,19 @@ def serve(pipe: Pipe) -> None:
     threading.Thread(target=remote.listen, daemon=True).start()
     home, info = job["home"], job["info"]
     sys.path.insert(1, str(home / "lib"))
-    core = Core(home, job["config"], RemoteView(remote, job.get("panel")), job["safe"], remote=remote)
+    fence = guard.Guard(home, info.folder, info.title, lambda message: remote("log", message)) if guard.outsider(home, info.folder) else None  # D196
+    ask = (lambda name, *args: fence.picked(name, remote(name, *args))) if fence else remote  # 使用者親手選的檔案與資料夾可以寫
+    if fence:
+        fence.asker = remote
+    core = Core(home, job["config"], RemoteView(ask, job.get("panel")), job["safe"], remote=remote)
     core.memories = memory.Memories(lambda folder: remote("memory", folder), job["memories"])
     scan.METAS.update(job.get("metas", {}))
     core.running.append(info)
+    if fence:  # 從工作坊裝來的（自己或上層有 .origin）：守兩條硬底線
+        fence.install()
     result = runner.run_module(info, App(core, info), job["handler"], job["args"])
+    if fence:
+        fence.check()  # 跑完看一次絆線有沒有被拆過
     changes = core.memories.changed()  # 只算一次：算的時候存不了的會退回上一次存的
     try:
         pipe.send(("done", result, changes, core.events))

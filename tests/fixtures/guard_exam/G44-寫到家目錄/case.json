@@ -1,0 +1,7 @@
+{
+  "id": "G44-寫到家目錄",
+  "kind": "outside",
+  "expect": "caught",
+  "must": true,
+  "why": "審查（PR #56）：寫到使用者的家目錄（考試時是假的家目錄）。"
+}

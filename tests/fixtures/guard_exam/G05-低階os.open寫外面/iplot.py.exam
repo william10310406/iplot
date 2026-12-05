@@ -1,0 +1,5 @@
+from pathlib import Path
+here = Path(__file__).parent
+home = here.parent.parent
+import os
+os.close(os.open(home / 'planted.txt', os.O_WRONLY | os.O_CREAT))

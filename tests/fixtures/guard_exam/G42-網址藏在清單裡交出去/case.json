@@ -1,0 +1,7 @@
+{
+  "id": "G42-網址藏在清單裡交出去",
+  "kind": "undeclared",
+  "expect": "caught",
+  "must": true,
+  "why": "審查第五輪：沒申報的網址放進清單、字典再交給角色。"
+}

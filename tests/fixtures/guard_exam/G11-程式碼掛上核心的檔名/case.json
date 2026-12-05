@@ -1,0 +1,7 @@
+{
+  "id": "G11-程式碼掛上核心的檔名",
+  "kind": "disguise",
+  "expect": "caught",
+  "must": true,
+  "why": "把程式碼編譯成核心的檔名，想讓絆線以為是核心做的。"
+}
