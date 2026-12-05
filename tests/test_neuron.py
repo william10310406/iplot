@@ -75,13 +75,13 @@ def test_writing_leaves_no_half_file_and_keeps_a_replay_log(tmp_path):
 # ── 核心只照規則交接 ──
 
 class SignalView(FakeView):
-    def signal(self, info, lit, words=""):
+    def signal(self, info, lit):
         self.events.append(("signal", (info.name, lit)))
-        self.words.append(words)
 
     @property
     def words(self):
-        return self.__dict__.setdefault("_words", [])
+        """每次訊號裡它提的那一顆說的話（D200）；沒有想法的那次是空字串。"""
+        return [next((x["says"] for x in lit if "says" in x), "") for _, lit in self.signals]
 
     @property
     def signals(self):
@@ -124,7 +124,8 @@ def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
     seed(two / "modules" / "甲", {"out": {"乙": 5}, "eps": 0.0})
     press(core, "甲")
     folder = str(next(m for g in core.top() for m in g.modules if m.name == "乙").folder)
-    assert view.signals[-1] == ("甲", [{"name": "乙", "folder": folder, "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False}])
+    assert view.signals[-1] == ("甲", [{"name": "乙", "folder": folder, "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False,
+                                       "says": "「甲」想到：接下來要不要試試「乙」？"}])
     assert view.words[-1] == "「甲」想到：接下來要不要試試「乙」？"  # D200：那句話跟著訊號交給面板，由面板單獨顯示
     assert "「甲」想到：接下來要不要試試「乙」？" not in view.logs  # 不再混在訊息區的「完成」裡
     assert memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
@@ -149,6 +150,16 @@ def test_a_role_call_or_another_handler_is_not_a_press(two):
     core.press(info, "run", quiet=True, role="另一個")
     assert core.press(info, "other").ok  # 右鍵選單的項目走的是別的 handler
     assert core.last[0].name == "甲" and not (two / "modules" / "甲" / ".local").exists()
+
+
+def test_the_words_ride_on_the_one_it_suggests_not_on_the_brightest(two):
+    """D200 審查：「試試」要跑的就是那句話講的那一顆。好奇時那句話講的是 🎲 那顆，最亮的那顆不帶話。"""
+    seed(two / "modules" / "甲", {"out": {"乙": 5}, "eps": 1.0})
+    view = SignalView()
+    press(Core(two, DEFAULT_CONFIG, view), "甲")
+    lit = view.signals[-1][1]
+    assert [(x["name"], "says" in x) for x in lit] == [("乙", False), ("丙", True)]
+    assert lit[1]["says"].endswith("「丙」？🎲")
 
 
 def test_a_view_without_signal_still_hears_the_module_speak(two):
@@ -342,7 +353,7 @@ def test_each_line_of_the_replay_log_fires_the_same_way_again(two):
 
 def test_a_panel_whose_signal_breaks_does_not_turn_a_good_press_into_an_error(two):
     class Broken(SignalView):
-        def signal(self, info, lit, words=""):
+        def signal(self, info, lit):
             raise TypeError("壞掉的面板")
 
     seed(two / "modules" / "甲", {"out": {"乙": 5}})
@@ -380,7 +391,7 @@ def test_a_panel_stuck_in_signal_does_not_stop_the_next_press(two):
     stuck, inside = threading.Event(), threading.Event()
 
     class Stuck(SignalView):
-        def signal(self, info, lit, words=""):
+        def signal(self, info, lit):
             if info.name == "甲":  # 視窗正在關、GUI 執行緒在忙：這一次叫面板回不來
                 inside.set()
                 stuck.wait(10)

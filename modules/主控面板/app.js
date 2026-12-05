@@ -66,6 +66,7 @@ function tileEl(m) {
   if (glow) {
     tile.classList.add("glow");
     tile.style.setProperty("--glow", glow.strength);
+    tile.style.setProperty("--since", `${glow.at - Date.now()}ms`);
     if (glow.dice) wrap.append(el("span", "badge dice", "🎲"));
   }
   if (m.has_children) {
@@ -325,11 +326,13 @@ iplot.show = (scope) => {
 
 iplot.log = (text) => { entry(text); };
 
-// 剛按完的那顆神經元亮起了誰（D194）：[{id, strength, dice}]，空的就全部熄掉；
-// words 是它說的那句話，單獨放在圖示區下面，「試試」直接執行它提的那一顆（有 🎲 的那顆，沒有就是最亮的，D200）
-iplot.signal = (lit, words) => {
-  state.glow = Object.fromEntries(lit.map((x) => [x.id, x]));
-  state.idea = words && lit.length ? { words, id: (lit.find((x) => x.dice) || lit[0]).id } : null;
+// 剛按完的那顆神經元亮起了誰（D194）：[{id, strength, dice, says}]，空的就全部熄掉；
+// 它提的那一顆帶著那句話（says），單獨放在圖示區下面，「試試」執行的就是那一顆（D200）。at：亮起的時間，重畫時脈動接著跳、不從頭來
+iplot.signal = (lit) => {
+  const at = Date.now();
+  state.glow = Object.fromEntries(lit.map((x) => [x.id, { ...x, at }]));
+  const said = lit.find((x) => x.says);
+  state.idea = said ? { words: said.says, id: said.id } : null;
   render();
   renderIdea();
 };

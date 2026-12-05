@@ -15,6 +15,8 @@
   --line: #dfe2e9;           /* 分隔線、邊框 */
   --accent: #3d6ee0;         /* 選取、主要按鈕 */
   --accent-soft: rgba(61, 110, 224, .14);
+  --neuron: #e08a1e;         /* 神經元亮起、它想到的下一步：跟「選取」的藍分開，一眼看得出是它提的（D200） */
+  --neuron-soft: rgba(224, 138, 30, .16);
   --on-accent: #ffffff;      /* 壓在 accent 與圖示底色上面的字 */
   --danger: #d9463e;         /* 錯誤：紅點、錯誤訊息 */
   --hover: rgba(28, 29, 33, .06);
@@ -47,6 +49,7 @@
   :root {
     --bg: #17181c; --surface: #242529; --fg: #ebecf0; --muted: #9a9fae; --line: #34363f;
     --accent: #7398f4; --accent-soft: rgba(115, 152, 244, .2); --danger: #f0736b;
+    --neuron: #f5a742; --neuron-soft: rgba(245, 167, 66, .2);
     --hover: rgba(235, 236, 240, .07); --menu: rgba(40, 41, 47, .9); --scrim: rgba(0, 0, 0, .45);
     --shadow: 0 18px 50px rgba(0, 0, 0, .5); --menu-shadow: 0 10px 30px rgba(0, 0, 0, .5);
     --icon-top: 58%; --icon-bottom: 42%;
@@ -103,11 +106,11 @@ img.icon { object-fit: cover; background: none; }
   border-radius: 50%; font-size: 11px; line-height: 1; }
 .badge.warn { right: -7px; top: -5px; background: var(--danger); color: var(--on-accent); font-weight: 700; }
 /* 被神經元傳到的格子（D194、D200）：一圈實的邊框一定看得到，外面的光照連結強弱，剛亮起時脈動三下 */
-.tile.glow { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent), 0 0 calc(10px + 22px * var(--glow)) var(--accent);
-  animation: glow-pulse 1s ease-in-out 3; }  /* 舊的 WebKit 沒有 color-mix：照樣亮，只是不分深淺 */
+.tile.glow { background: var(--neuron-soft); box-shadow: inset 0 0 0 2px var(--neuron), 0 0 calc(10px + 22px * var(--glow)) var(--neuron);
+  animation: glow-pulse 1s ease-in-out var(--since, 0ms) 3; }  /* --since：亮了多久（負的），選別格重畫時接著跳，不重來 */  /* 舊的 WebKit 沒有 color-mix：照樣亮，只是不分深淺 */
 @supports (color: color-mix(in srgb, red 50%, transparent)) {
-  .tile.glow { box-shadow: inset 0 0 0 2px var(--accent),
-    0 0 calc(10px + 22px * var(--glow)) color-mix(in srgb, var(--accent) calc(55% + 45% * var(--glow)), transparent); }
+  .tile.glow { box-shadow: inset 0 0 0 2px var(--neuron),
+    0 0 calc(10px + 22px * var(--glow)) color-mix(in srgb, var(--neuron) calc(55% + 45% * var(--glow)), transparent); }
 }
 @keyframes glow-pulse { 50% { transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .tile.glow { animation: none; } }
@@ -119,10 +122,11 @@ img.icon { object-fit: cover; background: none; }
 
 /* ── 神經元想到的下一步（D200）：圖示區與狀態列之間單獨一條，不混在訊息區 ── */
 .idea { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px;
-  border-top: 2px solid var(--accent); background: var(--accent-soft); font-size: 14px; }
-.idea .spark { flex: none; color: var(--accent); font-size: 16px; }
+  border-top: 2px solid var(--neuron); background: var(--neuron-soft); font-size: 14px; }
+.idea .spark { flex: none; color: var(--neuron); font-size: 16px; }
 .idea .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .idea .btn { flex: none; padding: 4px 12px; }
+.idea .btn.primary { border-color: var(--neuron); background: var(--neuron); color: #fff; }
 
 /* ── 狀態列與訊息區 ── */
 .drawer { flex: none; border-top: 1px solid var(--line); background: var(--bg); }
