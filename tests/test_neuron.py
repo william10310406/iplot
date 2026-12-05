@@ -15,7 +15,12 @@ NAMES = ["A", "B", "C", "D", "E", "F"]
 # ── 一顆神經元自己的規則 ──
 
 def test_too_little_history_lights_nothing():
-    assert neuron.fire({"out": {"B": 4}}, NAMES, seed=1) == []
+    assert neuron.fire({"out": {"B": 1}}, NAMES, seed=1) == []
+
+
+def test_two_follow_ups_are_enough_to_have_an_idea():
+    """D200：門檻原本是 5，要來回按五輪才亮，用的人等不到；接著用過兩次就有想法。"""
+    assert [x["name"] for x in neuron.fire({"out": {"B": 2}, "eps": 0.0}, NAMES, seed=1)] == ["B"]
 
 
 def test_the_strongest_links_light_up_with_their_share():
@@ -70,8 +75,13 @@ def test_writing_leaves_no_half_file_and_keeps_a_replay_log(tmp_path):
 # ── 核心只照規則交接 ──
 
 class SignalView(FakeView):
-    def signal(self, info, lit):
+    def signal(self, info, lit, words=""):
         self.events.append(("signal", (info.name, lit)))
+        self.words.append(words)
+
+    @property
+    def words(self):
+        return self.__dict__.setdefault("_words", [])
 
     @property
     def signals(self):
@@ -115,7 +125,8 @@ def test_once_a_module_has_enough_links_it_lights_others_and_says_so(two):
     press(core, "甲")
     folder = str(next(m for g in core.top() for m in g.modules if m.name == "乙").folder)
     assert view.signals[-1] == ("甲", [{"name": "乙", "folder": folder, "strength": pytest.approx(5.5 / 6, abs=1e-4), "dice": False}])
-    assert view.logs[-1] == "「甲」想到：接下來要不要試試「乙」？"
+    assert view.words[-1] == "「甲」想到：接下來要不要試試「乙」？"  # D200：那句話跟著訊號交給面板，由面板單獨顯示
+    assert "「甲」想到：接下來要不要試試「乙」？" not in view.logs  # 不再混在訊息區的「完成」裡
     assert memory_of(two, "甲")["said"] == {"to": "乙", "dice": False}
     assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["lit"][0]["name"] == "乙"
     assert json.loads((two / "modules" / "甲" / ".local" / "neuron.jsonl").read_text(encoding="utf-8"))["rule"] == 2  # D198 起的規則：重播照版本走
@@ -125,7 +136,7 @@ def test_a_curious_module_says_it_with_a_dice(two):
     view = SignalView()
     seed(two / "modules" / "甲", {"out": {"乙": 5}, "eps": 1.0})
     press(Core(two, DEFAULT_CONFIG, view), "甲")
-    assert view.logs[-1] == "「甲」突然想到一個平常很少接著用的：要不要試試「丙」？🎲"
+    assert view.words[-1] == "「甲」突然想到一個平常很少接著用的：要不要試試「丙」？🎲"
     assert [x["name"] for x in view.signals[-1][1] if x["dice"]] == ["丙"]
 
 
@@ -224,7 +235,7 @@ def test_a_module_that_is_gone_is_never_suggested(two):
     seed(two / "modules" / "甲", {"out": {"舊的": 50, "乙": 5}, "eps": 0.0})
     press(Core(two, DEFAULT_CONFIG, view), "甲")
     assert [x["name"] for x in view.signals[-1][1]] == ["乙"]
-    assert "舊的" not in view.logs[-1]
+    assert "舊的" not in view.words[-1]
     assert memory_of(two, "甲")["out"]["舊的"] == 50  # 只是不提，記憶不丟（暫時沒掃到的根目錄回來還在）
 
 
@@ -235,7 +246,7 @@ def test_inside_a_module_it_lights_its_neighbours_on_that_level(two):
     view = SignalView()
     core = Core(two, DEFAULT_CONFIG, view)
     core.press(next(m for m in core.children_of(next(m for g in core.top() for m in g.modules if m.name == "甲")) if m.name == "子"))
-    assert [x["name"] for x in view.signals[-1][1]] == ["丑"] and view.logs[-1] == "「子」想到：接下來要不要試試「丑」？"
+    assert [x["name"] for x in view.signals[-1][1]] == ["丑"] and view.words[-1] == "「子」想到：接下來要不要試試「丑」？"
 
 
 def test_a_dice_nobody_followed_still_cools_when_the_same_module_is_pressed_again(two):
@@ -331,7 +342,7 @@ def test_each_line_of_the_replay_log_fires_the_same_way_again(two):
 
 def test_a_panel_whose_signal_breaks_does_not_turn_a_good_press_into_an_error(two):
     class Broken(SignalView):
-        def signal(self, info, lit):
+        def signal(self, info, lit, words=""):
             raise TypeError("壞掉的面板")
 
     seed(two / "modules" / "甲", {"out": {"乙": 5}})
@@ -369,7 +380,7 @@ def test_a_panel_stuck_in_signal_does_not_stop_the_next_press(two):
     stuck, inside = threading.Event(), threading.Event()
 
     class Stuck(SignalView):
-        def signal(self, info, lit):
+        def signal(self, info, lit, words=""):
             if info.name == "甲":  # 視窗正在關、GUI 執行緒在忙：這一次叫面板回不來
                 inside.set()
                 stuck.wait(10)
@@ -618,8 +629,8 @@ def test_a_seen_stuck_in_the_future_does_not_freeze_the_tendency():
 
 
 def test_ready_is_the_one_place_that_says_a_neuron_has_ideas():
-    assert not neuron.ready({"out": {"B": 4, "Z": 9}}, NAMES) and neuron.ready({"out": {"B": 5}}, NAMES)
-    assert neuron.fire({"out": {"B": 4, "Z": 9}}, NAMES, seed=1) == []
+    assert not neuron.ready({"out": {"B": 1, "Z": 9}}, NAMES) and neuron.ready({"out": {"B": 2}}, NAMES)
+    assert neuron.fire({"out": {"B": 1, "Z": 9}}, NAMES, seed=1) == []
 
 
 def test_a_keen_stranger_never_lights_twice_or_pushes_out_a_known_one():

@@ -6,7 +6,7 @@
 
 let T = {};                                                       // 畫面文字（core/text.py 的 T）
 // 範圍、它的 JSON、選到的模組 id、正在執行的模組的名稱
-const state = { scope: { crumbs: [], groups: [] }, shown: "", selected: null, busy: null, glow: {} };  // glow：剛按完的那顆神經元亮起了誰（D194）
+const state = { scope: { crumbs: [], groups: [] }, shown: "", selected: null, busy: null, glow: {}, idea: null };  // glow：剛按完的那顆神經元亮起了誰（D194）；idea：它說的那句話與它提的那一顆（D200）
 let armed = null;            // 雙擊的第一下按在哪個模組上；第二下還在同一個模組上才算雙擊
 const badIcons = new Set();  // 讀不出來的圖示檔（它的 data URI）：改用預設圖示，訊息區只說一次
 const iplot = window.iplot = {};
@@ -315,7 +315,7 @@ iplot.init = (data) => {
 iplot.show = (scope) => {
   const text = JSON.stringify(scope);
   if (text === state.shown) return;
-  if (JSON.stringify(scope.crumbs) !== JSON.stringify(state.scope.crumbs)) state.glow = {};  // 換了一層：上一層的亮光不留
+  if (JSON.stringify(scope.crumbs) !== JSON.stringify(state.scope.crumbs)) { state.glow = {}; state.idea = null; renderIdea(); }  // 換了一層：上一層的亮光和提議不留
   state.scope = scope;
   state.shown = text;
   if (!find(state.selected)) state.selected = null;
@@ -325,11 +325,30 @@ iplot.show = (scope) => {
 
 iplot.log = (text) => { entry(text); };
 
-// 剛按完的那顆神經元亮起了誰（D194）：[{id, strength, dice}]，空的就全部熄掉
-iplot.signal = (lit) => {
+// 剛按完的那顆神經元亮起了誰（D194）：[{id, strength, dice}]，空的就全部熄掉；
+// words 是它說的那句話，單獨放在圖示區下面，「試試」直接執行它提的那一顆（有 🎲 的那顆，沒有就是最亮的，D200）
+iplot.signal = (lit, words) => {
   state.glow = Object.fromEntries(lit.map((x) => [x.id, x]));
+  state.idea = words && lit.length ? { words, id: (lit.find((x) => x.dice) || lit[0]).id } : null;
   render();
+  renderIdea();
 };
+
+function renderIdea() {
+  const box = $("idea"), idea = state.idea;
+  box.replaceChildren();
+  box.hidden = !idea;
+  if (!idea) return;
+  const go = el("button", "btn primary", T.idea_try);
+  go.type = "button";
+  go.onclick = () => { closeIdea(); api().press(idea.id); };
+  const no = el("button", "btn", T.idea_close);
+  no.type = "button";
+  no.onclick = closeIdea;
+  box.append(el("span", "spark", "✦"), el("span", "words", idea.words), go, no);
+}
+
+function closeIdea() { state.idea = null; renderIdea(); }
 
 // 右鍵選單上模組提供的項目：選單還開著、而且還是同一格才補上；按了送回第幾項
 iplot.menu = (id, labels) => {

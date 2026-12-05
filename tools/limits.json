@@ -6,11 +6,11 @@
  "modules/核心/ui/install.py": 61,
  "modules/核心/ui/errlog.py": 25,
  "modules/主控面板/iplot.py": 131,
- "modules/主控面板/panel_web.py": 321,
+ "modules/主控面板/panel_web.py": 324,
  "modules/主控面板/panel_menu.py": 11,
- "modules/主控面板/panel_text.py": 31,
- "modules/主控面板/index.html": 31,
- "modules/主控面板/app.js": 291,
- "modules/主控面板/style.css": 133,
+ "modules/主控面板/panel_text.py": 33,
+ "modules/主控面板/index.html": 32,
+ "modules/主控面板/app.js": 307,
+ "modules/主控面板/style.css": 142,
  "modules/核心/ui/cli.py": 74
 }

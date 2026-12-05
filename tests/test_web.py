@@ -814,10 +814,11 @@ def test_the_neuron_that_just_fired_lights_tiles_on_this_level(panel, bridge, wi
     rescan(panel)
     bridge.press(str((home / "modules" / "甲").resolve()))
     panel.wait()
-    [lit] = window.calls("signal")[-1]
+    [lit, words] = window.calls("signal")[-1]
     assert [(x["id"], x["dice"]) for x in lit] == [(str((home / "modules" / "乙").resolve()), False),
                                                    (str((home / "modules" / "丙").resolve()), True)]
-    assert any("要不要試試" in line for (line,) in window.calls("log"))
+    assert words == "「甲」突然想到一個平常很少接著用的：要不要試試「丙」？🎲"  # D200：單獨一條，不進訊息區
+    assert not any("要不要試試" in line for (line,) in window.calls("log"))
 
 
 def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window, home):
@@ -826,9 +827,9 @@ def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window
     panel.signal(None, [{"name": "甲", "folder": str(a), "strength": 0.5, "dice": False},
                         {"name": "不在這層", "folder": str(home / "別處" / "甲"), "strength": 0.3, "dice": True},
                         {"name": "甲", "folder": ["甲"]}, {"name": "甲", "folder": str(a)}, "亂"])
-    assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}]]
-    panel.signal(None, [])
-    assert window.calls("signal")[-1] == [[]]
+    assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}], ""]
+    panel.signal(None, [], "「甲」想到：接下來要不要試試「乙」？")
+    assert window.calls("signal")[-1] == [[], ""]  # 這一層沒有可以亮的，那句話也不顯示：「試試」沒有東西可按
 
 
 def test_a_signal_lights_the_tile_by_folder_not_by_name(panel, window, home):
@@ -837,7 +838,7 @@ def test_a_signal_lights_the_tile_by_folder_not_by_name(panel, window, home):
     panel.attach(Core(home, dataclasses.replace(DEFAULT_CONFIG, roots=("modules", "另一處")), panel))
     rescan(panel)
     panel.signal(None, [{"name": "甲", "folder": str(other), "strength": 0.5, "dice": False}])
-    assert window.calls("signal")[-1] == [[{"id": str(other), "strength": 0.5, "dice": False}]]
+    assert window.calls("signal")[-1] == [[{"id": str(other), "strength": 0.5, "dice": False}], ""]
     assert str(first) != str(other)
 
 
@@ -852,4 +853,5 @@ def test_inside_a_module_the_neuron_lights_its_neighbour_tile(panel, bridge, win
     panel.wait()
     bridge.press(str((folder / "子").resolve()))
     panel.wait()
-    assert window.calls("signal")[-1] == [[{"id": str((folder / "丑").resolve()), "strength": 1.0, "dice": False}]]
+    assert window.calls("signal")[-1] == [[{"id": str((folder / "丑").resolve()), "strength": 1.0, "dice": False}],
+                                          "「子」想到：接下來要不要試試「丑」？"]

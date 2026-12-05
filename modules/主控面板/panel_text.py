@@ -30,4 +30,6 @@ T = {
     "menu_terminal": "在終端機打開",
     "menu_prefer": "讓『{title}』負責「{role}」",
     "menu_add_child": "在這裡新增下一層模組…",
+    "idea_try": "試試",
+    "idea_close": "不用",
 }
