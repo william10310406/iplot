@@ -817,7 +817,8 @@ def test_the_neuron_that_just_fired_lights_tiles_on_this_level(panel, bridge, wi
     [lit] = window.calls("signal")[-1]
     assert [(x["id"], x["dice"]) for x in lit] == [(str((home / "modules" / "乙").resolve()), False),
                                                    (str((home / "modules" / "丙").resolve()), True)]
-    assert any("要不要試試" in line for (line,) in window.calls("log"))
+    assert [x["says"] for x in lit] == ["", "「甲」突然想到一個平常很少接著用的：要不要試試「丙」？🎲"]  # D200：跟著它提的那一顆，不進訊息區
+    assert not any("要不要試試" in line for (line,) in window.calls("log"))
 
 
 def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window, home):
@@ -826,7 +827,9 @@ def test_a_signal_only_lights_modules_on_this_level_and_skips_junk(panel, window
     panel.signal(None, [{"name": "甲", "folder": str(a), "strength": 0.5, "dice": False},
                         {"name": "不在這層", "folder": str(home / "別處" / "甲"), "strength": 0.3, "dice": True},
                         {"name": "甲", "folder": ["甲"]}, {"name": "甲", "folder": str(a)}, "亂"])
-    assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False}]]
+    assert window.calls("signal")[-1] == [[{"id": str(a), "strength": 0.5, "dice": False, "says": ""}]]
+    panel.signal(None, [{"name": "乙", "folder": str(home / "別處" / "乙"), "strength": 0.9, "dice": False, "says": "「甲」想到：要不要試試「乙」？"}])
+    assert window.calls("signal")[-1] == [[]]  # 它提的那一顆不在這一層：連那句話一起略過，「試試」不會跑到別顆
     panel.signal(None, [])
     assert window.calls("signal")[-1] == [[]]
 
@@ -837,7 +840,7 @@ def test_a_signal_lights_the_tile_by_folder_not_by_name(panel, window, home):
     panel.attach(Core(home, dataclasses.replace(DEFAULT_CONFIG, roots=("modules", "另一處")), panel))
     rescan(panel)
     panel.signal(None, [{"name": "甲", "folder": str(other), "strength": 0.5, "dice": False}])
-    assert window.calls("signal")[-1] == [[{"id": str(other), "strength": 0.5, "dice": False}]]
+    assert window.calls("signal")[-1] == [[{"id": str(other), "strength": 0.5, "dice": False, "says": ""}]]
     assert str(first) != str(other)
 
 
@@ -852,4 +855,13 @@ def test_inside_a_module_the_neuron_lights_its_neighbour_tile(panel, bridge, win
     panel.wait()
     bridge.press(str((folder / "子").resolve()))
     panel.wait()
-    assert window.calls("signal")[-1] == [[{"id": str((folder / "丑").resolve()), "strength": 1.0, "dice": False}]]
+    assert window.calls("signal")[-1] == [[{"id": str((folder / "丑").resolve()), "strength": 1.0, "dice": False,
+                                           "says": "「子」想到：接下來要不要試試「丑」？"}]]
+
+
+def test_every_element_app_js_looks_up_is_on_the_page():
+    """app.js 用 $("…") 找的每一個元素，index.html 都要有（D200 審查：新加的 #idea 漏了，換層和按下都會壞）。"""
+    import re
+    wanted = set(re.findall(r'\$\("([A-Za-z]+)"\)', (PANEL_DIR / "app.js").read_text(encoding="utf-8")))
+    have = set(re.findall(r'id="([A-Za-z]+)"', (PANEL_DIR / "index.html").read_text(encoding="utf-8")))
+    assert "idea" in wanted and wanted <= have, sorted(wanted - have)
