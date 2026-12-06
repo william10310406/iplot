@@ -687,7 +687,7 @@ def _child(cmd: list[str], input: str | None = None) -> _Done:
                 timed_out = False
             except subprocess.TimeoutExpired:
                 timed_out = True
-            # 逾時要殺它；正常結束也要收掉它留下的程序（例如按重新啟動另開的 iPLoT），不在背後累積
+            # 逾時要殺它；正常結束也收掉它留在同一群組的後代。自己另開 session 的後代收不到（Windows 正常結束時都不收）
             if group:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(proc.pid, signal.SIGKILL)
