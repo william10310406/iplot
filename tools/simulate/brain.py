@@ -1,6 +1,6 @@
 """模擬使用者的「大腦」：看畫面，決定下一步。
 
-- ClaudeBrain：用 Claude 扮演人物（預設 claude-haiku-5-5，便宜、夠用）。人物設定放在 system 並快取，
+- ClaudeBrain：用 Claude 扮演人物（預設 claude-haiku-5-5，便宜、夠用）。規則與人物設定放在 system 並快取（規則跨人物共用），
   每一步只送「現在的畫面＋最近幾步」。回一個 JSON 動作，附一句人物心裡的話（think，之後可當訓練用的意圖文字）。
 - LocalBrain：同一套規則，改問本機的開源模型（API 額度快用完時用，見 loop.py）。
 - RandomBrain：不花錢的亂按，只用來測模擬器本身會不會壞；它產生的資料不拿去訓練。
@@ -73,7 +73,9 @@ class ClaudeBrain:
 
     def start(self, persona: dict) -> None:
         self.persona, self.history = persona, []
-        self.system = [{"type": "text", "text": RULES},
+        # 兩個快取點（只改計價、不改模型看到的字）：RULES 每個人都一樣，單獨快取就能跨人物共用（約 2,200 token，
+        # 每段第一步從「寫入」變「讀取」）；人物設定那塊照舊，同一段後面的步數讀它。
+        self.system = [{"type": "text", "text": RULES, "cache_control": {"type": "ephemeral"}},
                        {"type": "text", "cache_control": {"type": "ephemeral"},
                         "text": "你的人物設定：\n" + json.dumps({k: v for k, v in persona.items() if k != "files"},
                                                                 ensure_ascii=False, indent=1)}]

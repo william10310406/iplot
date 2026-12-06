@@ -54,3 +54,12 @@ def test_local_brain_retries_once_then_quits_with_the_thought(monkeypatch):
     assert a["do"] == "quit" and a["fallback"] and a["think"] == "算了"
     assert b.usage()["bad_json"] == 2
     srv.shutdown()
+
+
+def test_claude_brain_caches_rules_separately_without_changing_the_text():
+    """RULES 自己一個快取點（跨人物共用），人物設定一個；送出去的字跟以前一樣是 RULES＋人物設定。"""
+    b = brain.ClaudeBrain.__new__(brain.ClaudeBrain)
+    b.start({"name": "小明", "today": "按按看", "files": ["不送"]})
+    assert [blk.get("cache_control") for blk in b.system] == [{"type": "ephemeral"}] * 2
+    assert b.system[0]["text"] == brain.RULES
+    assert b.system[1]["text"].startswith("你的人物設定：\n") and "不送" not in b.system[1]["text"]
