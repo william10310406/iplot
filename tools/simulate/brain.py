@@ -65,6 +65,8 @@ app.memory（dict）、app.page(標題, html, api物件)。只能透過 app，�
 
 
 class ClaudeBrain:
+    screen_first = False  # 畫面在前（內容區塊 list）；__init__ 照 SIM_SCREEN_FIRST 打開
+
     def __init__(self, model: str, secret: dict | None = None):
         from gen_personas import make_client  # noqa: PLC0415  random 大腦不需要裝 anthropic
 
@@ -86,7 +88,7 @@ class ClaudeBrain:
     def decide(self, screen: dict) -> dict:
         recent = "\n".join(self.history[-10:]) or "（剛打開 iPLoT）"
         shown = json.dumps(screen, ensure_ascii=False, default=str)
-        if getattr(self, "screen_first", False):
+        if self.screen_first:
             prompt = _screen_first(shown, recent)
         else:
             prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{shown}"
@@ -131,6 +133,8 @@ class LocalBrain(ClaudeBrain):
     """API 額度用完時的替身：同一套規則與人物，改問本機（A100 上）的開源模型。
     對方要提供 OpenAI 相容的 /v1/chat/completions（例如 vLLM：vllm serve Qwen/Qwen2.5-7B-Instruct-AWQ），
     網址放 SIM_LOCAL_URL，預設 http://127.0.0.1:8000/v1。不花錢，產生的資料 manifest 上看得出模型名。"""
+
+    screen_first = False  # 本機模型的 _ask 只吃字串，不用內容區塊
 
     def __init__(self, model: str):
         self.model = model

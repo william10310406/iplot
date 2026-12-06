@@ -78,18 +78,39 @@ def test_screen_first_caches_the_panel_up_to_logs_and_keeps_the_text():
     assert retry[-1]["text"].endswith("（再一次）") and blocks[-1]["text"].endswith("按了車車")
 
 
+class _FakeClient:
+    """記下 messages.create 收到的參數，回一個帶 usage 的假回覆（走真的 _ask）。"""
+
+    def __init__(self):
+        self.calls = []
+        self.messages = self
+
+    def create(self, **kw):
+        from types import SimpleNamespace as NS
+        self.calls.append(kw)
+        return NS(content=[NS(type="text", text='{"do": "quit", "think": "走了"}')], stop_reason="end_turn",
+                  usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+
 def test_claude_brain_puts_the_screen_first_by_default(monkeypatch):
     import gen_personas
 
-    monkeypatch.setattr(gen_personas, "make_client", lambda secret=None: object())
-    monkeypatch.delenv("SIM_SCREEN_FIRST", raising=False)
-    assert brain.ClaudeBrain("m").screen_first
+    fake = _FakeClient()
+    monkeypatch.setattr(gen_personas, "make_client", lambda secret=None: fake)
     monkeypatch.setenv("SIM_SCREEN_FIRST", "0")
     assert not brain.ClaudeBrain("m").screen_first
     monkeypatch.delenv("SIM_SCREEN_FIRST")
-    seen = []
     b = brain.ClaudeBrain("m")
     b.start({"name": "小明"})
-    monkeypatch.setattr(b, "_ask", lambda p: (seen.append(p), ('{"do": "quit", "think": "走了"}', False))[1])
-    b.decide({"kind": "panel", "where": [], "modules": [], "logs": []})
-    assert isinstance(seen[0], list) and seen[0][0]["text"].startswith("現在的畫面：")
+    b.decide({"kind": "panel", "where": [], "modules": [{"name": "車車"}], "logs": []})
+    kw = fake.calls[0]
+    content = kw["messages"][0]["content"]
+    assert len(content) == 2 and content[0]["text"].startswith("現在的畫面：")
+    assert content[0]["cache_control"] == {"type": "ephemeral"}
+    marks = [x for x in [*kw["system"], *content] if "cache_control" in x]
+    assert len(marks) == 3  # system 兩個（RULES、人物）＋模組清單一個，不超過 API 的 4 個
+    assert b.usage()["calls"] == 1
+
+
+def test_local_brain_keeps_string_prompts():
+    assert brain.LocalBrain("qwen-test").screen_first is False
