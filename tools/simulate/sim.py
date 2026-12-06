@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -656,6 +657,33 @@ def _emit(row: dict) -> None:
         sys.stdout.flush()
 
 
+CHILD_TIMEOUT = 1800  # 一個人一段最多幾秒
+
+
+class _Done:
+    def __init__(self, stdout: str, stderr: str, timed_out: bool):
+        self.stdout, self.stderr, self.timed_out = stdout, stderr, timed_out
+
+
+def _child(cmd: list[str], input: str | None = None) -> _Done:
+    """跑一個人物的子程序。逾時就連它開的程序整組殺掉、回 timed_out，不丟例外：
+    12/06 有人按「重新啟動」後子程序卡到逾時，例外把整輪 sim.py 帶走，其他人的軌跡都沒併。"""
+    group = hasattr(os, "killpg")
+    proc = subprocess.Popen(cmd, cwd=HERE, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=group)
+    try:
+        out, err = proc.communicate(input, timeout=CHILD_TIMEOUT)
+        return _Done(out, err, False)
+    except subprocess.TimeoutExpired:
+        if group:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        else:  # Windows 沒有程序群組：只殺得到這一層
+            proc.kill()
+        out, err = proc.communicate()
+        return _Done(out or "", (err or "") + f"\n（超過 {CHILD_TIMEOUT} 秒，整組殺掉）", True)
+
+
 def _merge(out: Path, parts: list[Path]) -> None:
     """每個子程序寫自己的資料夾（平行時才不會互相插行），最後併成一份。"""
     for name in ("events.jsonl", "trace.jsonl", "surprise.jsonl"):
@@ -771,14 +799,15 @@ def main(argv=None):
             cmd += ["--home-dir", str(_home_root(parts_root) / f"{p['id']}-home")]
         if secret:
             cmd.append("--secret-stdin")
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, cwd=HERE,
-                             input=json.dumps(secret) if secret else None)
+        res = _child(cmd, input=json.dumps(secret) if secret else None)
         line = (res.stdout.strip().splitlines() or ["{}"])[-1]
         try:
             out = json.loads(line)
         except json.JSONDecodeError:
             out = {}
-        if "persona" not in out:  # 子程序沒印出結果（當掉或被砍）：記成 failed，附上錯誤輸出
+        if res.timed_out:  # 卡住（例如按了重新啟動，換成整個 iPLoT 在等）：記成 timeout，不拖垮整輪
+            out = {"persona": p["id"], "task": r, "status": "timeout", "stderr": res.stderr[-1500:]}
+        elif "persona" not in out:  # 子程序沒印出結果（當掉或被砍）：記成 failed，附上錯誤輸出
             out = {"persona": p["id"], "task": r, "status": "failed", "stderr": res.stderr[-1500:]}
         _emit(out)
         return out, part
