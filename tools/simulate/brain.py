@@ -69,6 +69,8 @@ class ClaudeBrain:
         from gen_personas import make_client  # noqa: PLC0415  random 大腦不需要裝 anthropic
 
         self.client, self.model = make_client(secret), model
+        # 試驗（2026-12-06）：SIM_SCREEN_FIRST=1 時畫面放在「最近做過的事」前面，主面板的模組清單才能吃到快取
+        self.screen_first = os.environ.get("SIM_SCREEN_FIRST") == "1"
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:
@@ -82,7 +84,11 @@ class ClaudeBrain:
 
     def decide(self, screen: dict) -> dict:
         recent = "\n".join(self.history[-10:]) or "（剛打開 iPLoT）"
-        prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{json.dumps(screen, ensure_ascii=False, default=str)}"
+        shown = json.dumps(screen, ensure_ascii=False, default=str)
+        if getattr(self, "screen_first", False):
+            prompt = _screen_first(shown, recent)
+        else:
+            prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{shown}"
         action = None
         refused = False
         for _ in range(2):
@@ -94,7 +100,7 @@ class ClaudeBrain:
                 break
             self.tokens["bad_json"] += 1
             self.bad_samples = (getattr(self, "bad_samples", []) + [text[:300]])[-5:]
-            prompt += "\n\n（上一次回的不是帶 \"do\" 的 JSON。只回一個 JSON 物件，一定要有 \"do\"；想離開就 {\"do\":\"quit\"}。）"
+            prompt = _more(prompt, "\n\n（上一次回的不是帶 \"do\" 的 JSON。只回一個 JSON 物件，一定要有 \"do\"；想離開就 {\"do\":\"quit\"}。）")
         if action is None:  # 兩次都只回 think 沒 do：多半是想走了，保留那句 think
             thought = _think_only(text) if not refused else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
@@ -144,6 +150,23 @@ class LocalBrain(ClaudeBrain):
         self.tokens["input"] += u.get("prompt_tokens", 0)
         self.tokens["output"] += u.get("completion_tokens", 0)
         return out["choices"][0]["message"].get("content") or "", False
+
+
+def _screen_first(shown: str, recent: str) -> list[dict]:
+    """畫面在前、最近做過的事在後。主面板的 JSON 在 "logs" 前切開：前半（kind、where、modules）連續幾步常常一樣，
+    在那裡放快取點；後半（訊息）和最近做過的事每步都變。兩塊接起來跟一整段的字一樣。"""
+    cut = shown.find(', "logs":')
+    head, tail = ("現在的畫面：\n" + shown, "") if cut < 0 else ("現在的畫面：\n" + shown[:cut], shown[cut:])
+    rest = f"{tail}\n\n你最近做過的事：\n{recent}"
+    if cut < 0:
+        return [{"type": "text", "text": head + rest}]
+    return [{"type": "text", "text": head, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": rest}]
+
+
+def _more(prompt, extra: str):
+    if isinstance(prompt, str):
+        return prompt + extra
+    return prompt[:-1] + [dict(prompt[-1], text=prompt[-1]["text"] + extra)]
 
 
 def _parse(text: str):
