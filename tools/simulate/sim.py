@@ -674,7 +674,8 @@ def _child(cmd: list[str], input: str | None = None) -> _Done:
     group = hasattr(os, "killpg")
     box = Path(tempfile.mkdtemp(prefix="sim-child-"))
     try:
-        with (box / "out").open("w+", encoding="utf-8") as fo, (box / "err").open("w+", encoding="utf-8") as fe:
+        with (box / "out").open("w+", encoding="utf-8", errors="replace") as fo, \
+                (box / "err").open("w+", encoding="utf-8", errors="replace") as fe:  # 解不開的字換掉，不丟例外
             proc = subprocess.Popen(cmd, cwd=HERE, text=True, stdin=subprocess.PIPE, stdout=fo, stderr=fe,
                                     start_new_session=group)
             with contextlib.suppress(OSError):  # 子程序一開始就死掉時寫不進去，照樣往下收
@@ -687,12 +688,15 @@ def _child(cmd: list[str], input: str | None = None) -> _Done:
             except subprocess.TimeoutExpired:
                 timed_out = True
                 if group:
-                    with contextlib.suppress(ProcessLookupError):
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
                         os.killpg(proc.pid, signal.SIGKILL)
                 else:  # Windows 沒有程序群組：只殺得到這一層
                     proc.kill()
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=REAP_TIMEOUT)
+            if group:  # 正常結束也收掉它留下的程序（例如按重新啟動另開的 iPLoT），不在背後累積
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
             fo.seek(0)
             fe.seek(0)
             out, err = fo.read(), fe.read()

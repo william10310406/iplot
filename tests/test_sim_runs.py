@@ -311,3 +311,34 @@ print(json.dumps({{"persona": pid, "status": "done"}}))
     assert summary["ok"]["status"] == "done"
     assert summary["escaped"]["status"] == "timeout"
     assert [json.loads(x)["persona"] for x in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()] == ["ok"]
+
+
+def test_what_a_finished_person_left_running_is_cleaned_up(tmp_path, monkeypatch):
+    """子程序正常結束，它開的程序（例如按重新啟動另開的 iPLoT）也要收掉，一輪輪下來才不會累積。"""
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "left", "today": "t"}]), encoding="utf-8")
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    pidfile = tmp_path / "left.pid"
+    (fake / "sim.py").write_text(f"""
+import json, subprocess, sys
+from pathlib import Path
+a = sys.argv
+g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path({str(pidfile)!r}).write_text(str(g.pid))
+print(json.dumps({{"persona": "left", "status": "done", "note": "中文"}}))
+""", encoding="utf-8")
+    monkeypatch.setattr(sim, "HERE", fake)
+    out = tmp_path / "out"
+    sim.main(["--personas", str(personas), "--out", str(out), "--brain", "random", "--jobs", "1"])
+    leftover = int(pidfile.read_text())
+    try:
+        assert json.loads((out / "summary.json").read_text(encoding="utf-8"))[0]["status"] == "done"
+        if hasattr(os, "killpg"):  # Windows 沒有程序群組，收不到
+            deadline = time.time() + 5
+            while not _gone(leftover) and time.time() < deadline:
+                time.sleep(0.1)
+            assert _gone(leftover)
+    finally:
+        with contextlib.suppress(Exception):
+            os.kill(leftover, 9)
