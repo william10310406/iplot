@@ -1,7 +1,7 @@
 """模擬使用者的「大腦」：看畫面，決定下一步。
 
 - ClaudeBrain：用 Claude 扮演人物（預設 claude-haiku-5-5，便宜、夠用）。規則與人物設定放在 system 並快取（規則跨人物共用），
-  每一步只送「現在的畫面＋最近幾步」。回一個 JSON 動作，附一句人物心裡的話（think，之後可當訓練用的意圖文字）。
+  每一步只送「現在的畫面＋最近幾步」（畫面在前，模組清單也快取）。回一個 JSON 動作，附一句人物心裡的話（think，之後可當訓練用的意圖文字）。
 - LocalBrain：同一套規則，改問本機的開源模型（API 額度快用完時用，見 loop.py）。
 - RandomBrain：不花錢的亂按，只用來測模擬器本身會不會壞；它產生的資料不拿去訓練。
 """
@@ -69,8 +69,9 @@ class ClaudeBrain:
         from gen_personas import make_client  # noqa: PLC0415  random 大腦不需要裝 anthropic
 
         self.client, self.model = make_client(secret), model
-        # 試驗（2026-12-06）：SIM_SCREEN_FIRST=1 時畫面放在「最近做過的事」前面，主面板的模組清單才能吃到快取
-        self.screen_first = os.environ.get("SIM_SCREEN_FIRST") == "1"
+        # 畫面放在「最近做過的事」前面，主面板的模組清單才能吃到快取（2026-12-06 A/B 看不出品質差別、每步省 28%，
+        # William 選改成預設）。要比回舊的順序就設 SIM_SCREEN_FIRST=0。
+        self.screen_first = os.environ.get("SIM_SCREEN_FIRST", "1") != "0"
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:

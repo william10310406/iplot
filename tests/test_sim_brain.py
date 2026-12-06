@@ -63,3 +63,33 @@ def test_claude_brain_caches_rules_separately_without_changing_the_text():
     assert [blk.get("cache_control") for blk in b.system] == [{"type": "ephemeral"}] * 2
     assert b.system[0]["text"] == brain.RULES
     assert b.system[1]["text"].startswith("你的人物設定：\n") and "不送" not in b.system[1]["text"]
+
+
+def test_screen_first_caches_the_panel_up_to_logs_and_keeps_the_text():
+    """畫面在前：主面板 JSON 在 "logs" 前切開放快取點，兩塊接起來就是畫面＋最近做過的事，一個字不少。"""
+    shown = json.dumps({"kind": "panel", "where": [], "modules": [{"name": "車車"}], "logs": ["好"]}, ensure_ascii=False)
+    blocks = brain._screen_first(shown, "按了車車")
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"} and "cache_control" not in blocks[1]
+    assert blocks[0]["text"].endswith('"name": "車車"}]')
+    assert "".join(b["text"] for b in blocks) == f"現在的畫面：\n{shown}\n\n你最近做過的事：\n按了車車"
+    page = brain._screen_first('{"kind": "page"}', "x")
+    assert len(page) == 1 and "cache_control" not in page[0]
+    retry = brain._more(blocks, "（再一次）")
+    assert retry[-1]["text"].endswith("（再一次）") and blocks[-1]["text"].endswith("按了車車")
+
+
+def test_claude_brain_puts_the_screen_first_by_default(monkeypatch):
+    import gen_personas
+
+    monkeypatch.setattr(gen_personas, "make_client", lambda secret=None: object())
+    monkeypatch.delenv("SIM_SCREEN_FIRST", raising=False)
+    assert brain.ClaudeBrain("m").screen_first
+    monkeypatch.setenv("SIM_SCREEN_FIRST", "0")
+    assert not brain.ClaudeBrain("m").screen_first
+    monkeypatch.delenv("SIM_SCREEN_FIRST")
+    seen = []
+    b = brain.ClaudeBrain("m")
+    b.start({"name": "小明"})
+    monkeypatch.setattr(b, "_ask", lambda p: (seen.append(p), ('{"do": "quit", "think": "走了"}', False))[1])
+    b.decide({"kind": "panel", "where": [], "modules": [], "logs": []})
+    assert isinstance(seen[0], list) and seen[0][0]["text"].startswith("現在的畫面：")
