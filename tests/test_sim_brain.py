@@ -63,3 +63,54 @@ def test_claude_brain_caches_rules_separately_without_changing_the_text():
     assert [blk.get("cache_control") for blk in b.system] == [{"type": "ephemeral"}] * 2
     assert b.system[0]["text"] == brain.RULES
     assert b.system[1]["text"].startswith("你的人物設定：\n") and "不送" not in b.system[1]["text"]
+
+
+def test_screen_first_caches_the_panel_up_to_logs_and_keeps_the_text():
+    """畫面在前：主面板 JSON 在 "logs" 前切開放快取點，兩塊接起來就是畫面＋最近做過的事，一個字不少。"""
+    shown = json.dumps({"kind": "panel", "where": [], "modules": [{"name": "車車"}], "logs": ["好"]}, ensure_ascii=False)
+    blocks = brain._screen_first(shown, "按了車車")
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"} and "cache_control" not in blocks[1]
+    assert blocks[0]["text"].endswith('"name": "車車"}]')
+    assert "".join(b["text"] for b in blocks) == f"現在的畫面：\n{shown}\n\n你最近做過的事：\n按了車車"
+    page = brain._screen_first('{"kind": "page"}', "x")
+    assert len(page) == 1 and "cache_control" not in page[0]
+    retry = brain._more(blocks, "（再一次）")
+    assert retry[-1]["text"].endswith("（再一次）") and blocks[-1]["text"].endswith("按了車車")
+
+
+class _FakeClient:
+    """記下 messages.create 收到的參數，回一個帶 usage 的假回覆（走真的 _ask）。"""
+
+    def __init__(self):
+        self.calls = []
+        self.messages = self
+
+    def create(self, **kw):
+        from types import SimpleNamespace as NS
+        self.calls.append(kw)
+        return NS(content=[NS(type="text", text='{"do": "quit", "think": "走了"}')], stop_reason="end_turn",
+                  usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+
+def test_claude_brain_puts_the_screen_first_by_default(monkeypatch):
+    import gen_personas
+
+    fake = _FakeClient()
+    monkeypatch.setattr(gen_personas, "make_client", lambda secret=None: fake)
+    monkeypatch.setenv("SIM_SCREEN_FIRST", "0")
+    assert not brain.ClaudeBrain("m").screen_first
+    monkeypatch.delenv("SIM_SCREEN_FIRST")
+    b = brain.ClaudeBrain("m")
+    b.start({"name": "小明"})
+    b.decide({"kind": "panel", "where": [], "modules": [{"name": "車車"}], "logs": []})
+    kw = fake.calls[0]
+    content = kw["messages"][0]["content"]
+    assert len(content) == 2 and content[0]["text"].startswith("現在的畫面：")
+    assert content[0]["cache_control"] == {"type": "ephemeral"}
+    marks = [x for x in [*kw["system"], *content] if "cache_control" in x]
+    assert len(marks) == 3  # system 兩個（RULES、人物）＋模組清單一個，不超過 API 的 4 個
+    assert b.usage()["calls"] == 1
+
+
+def test_local_brain_keeps_string_prompts():
+    assert brain.LocalBrain("qwen-test").screen_first is False
