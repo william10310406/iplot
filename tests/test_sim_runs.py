@@ -1,5 +1,6 @@
 """sim.py 給每天一批用的部分：run 編號避開考卷來源、trace 每步帶 sim_run、seed 與 --task-start 傳到子程序。"""
 
+import contextlib
 import json
 import os
 import sys
@@ -273,3 +274,40 @@ def _gone(pid: int) -> bool:
         return True
     stat = Path(f"/proc/{pid}/stat")
     return stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def test_a_descendant_that_left_the_group_cannot_hang_the_wave(tmp_path, monkeypatch):
+    """審查機器人指出：殺掉之後收輸出那次也要有期限。後代自己開新 session（例如重新啟動另開一個 iPLoT）
+    又拿著輸出管線時，整輪不能從「當掉」變成「永遠卡住」。"""
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "ok", "today": "t"}, {"id": "escaped", "today": "t"}]), encoding="utf-8")
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    pidfile = tmp_path / "escaped.pid"
+    (fake / "sim.py").write_text(f"""
+import json, subprocess, sys, time
+from pathlib import Path
+a = sys.argv
+pid, out = a[a.index("--one") + 1], Path(a[a.index("--out") + 1])
+if pid == "escaped":
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    Path({str(pidfile)!r}).write_text(str(g.pid))
+    time.sleep(60)
+(out / "trace.jsonl").write_text(json.dumps({{"persona": pid}}) + "\\n")
+print(json.dumps({{"persona": pid, "status": "done"}}))
+""", encoding="utf-8")
+    monkeypatch.setattr(sim, "HERE", fake)
+    monkeypatch.setattr(sim, "CHILD_TIMEOUT", 3)
+    monkeypatch.setattr(sim, "REAP_TIMEOUT", 1)
+    out = tmp_path / "out"
+    t0 = time.time()
+    try:
+        sim.main(["--personas", str(personas), "--out", str(out), "--brain", "random", "--jobs", "2"])
+    finally:
+        with contextlib.suppress(Exception):
+            os.kill(int(pidfile.read_text()), 9)
+    assert time.time() - t0 < 30
+    summary = {x["persona"]: x for x in json.loads((out / "summary.json").read_text(encoding="utf-8"))}
+    assert summary["ok"]["status"] == "done"
+    assert summary["escaped"]["status"] == "timeout"
+    assert [json.loads(x)["persona"] for x in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()] == ["ok"]

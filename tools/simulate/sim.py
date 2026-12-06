@@ -658,6 +658,7 @@ def _emit(row: dict) -> None:
 
 
 CHILD_TIMEOUT = 1800  # 一個人一段最多幾秒
+REAP_TIMEOUT = 10  # 殺掉之後最多再等幾秒收它的輸出
 
 
 class _Done:
@@ -680,7 +681,14 @@ def _child(cmd: list[str], input: str | None = None) -> _Done:
                 os.killpg(proc.pid, signal.SIGKILL)
         else:  # Windows 沒有程序群組：只殺得到這一層
             proc.kill()
-        out, err = proc.communicate()
+        try:  # 跑出群組的後代（自己開新 session、Windows 的孫程序）還拿著管線時，不能無限等它
+            out, err = proc.communicate(timeout=REAP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                with contextlib.suppress(OSError):
+                    pipe and pipe.close()
+            proc.wait(timeout=REAP_TIMEOUT)
+            out, err = "", "（有後代程序跑出群組、還拿著輸出，沒收到它的輸出）"
         return _Done(out or "", (err or "") + f"\n（超過 {CHILD_TIMEOUT} 秒，整組殺掉）", True)
 
 
