@@ -342,3 +342,13 @@ print(json.dumps({{"persona": "left", "status": "done", "note": "中文"}}))
     finally:
         with contextlib.suppress(Exception):
             os.kill(leftover, 9)
+
+
+def test_child_gets_the_secret_on_stdin_intact(tmp_path):
+    """金鑰從 stdin 交給人物子程序：要原樣送到（含中文），沒逾時。"""
+    echo = tmp_path / "echo.py"
+    echo.write_text("import sys\nsys.stdout.buffer.write(sys.stdin.buffer.read())\n", encoding="utf-8")
+    sent = json.dumps({"key": "秘密-123"}, ensure_ascii=False)
+    res = sim._child([sys.executable, str(echo)], input=sent)
+    assert res.timed_out is False
+    assert res.stdout == sent

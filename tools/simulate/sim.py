@@ -676,27 +676,25 @@ def _child(cmd: list[str], input: str | None = None) -> _Done:
     try:
         with (box / "out").open("w+", encoding="utf-8", errors="replace") as fo, \
                 (box / "err").open("w+", encoding="utf-8", errors="replace") as fe:  # 解不開的字換掉，不丟例外
-            proc = subprocess.Popen(cmd, cwd=HERE, text=True, stdin=subprocess.PIPE, stdout=fo, stderr=fe,
+            proc = subprocess.Popen(cmd, cwd=HERE, encoding="utf-8", stdin=subprocess.PIPE, stdout=fo, stderr=fe,
                                     start_new_session=group)
             with contextlib.suppress(OSError):  # 子程序一開始就死掉時寫不進去，照樣往下收
                 proc.stdin.write(input or "")
             with contextlib.suppress(OSError):
                 proc.stdin.close()
-            timed_out = False
             try:
                 proc.wait(timeout=CHILD_TIMEOUT)
+                timed_out = False
             except subprocess.TimeoutExpired:
                 timed_out = True
-                if group:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                else:  # Windows 沒有程序群組：只殺得到這一層
-                    proc.kill()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=REAP_TIMEOUT)
-            if group:  # 正常結束也收掉它留下的程序（例如按重新啟動另開的 iPLoT），不在背後累積
+            # 逾時要殺它；正常結束也要收掉它留下的程序（例如按重新啟動另開的 iPLoT），不在背後累積
+            if group:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(proc.pid, signal.SIGKILL)
+            elif timed_out:  # Windows 沒有程序群組：只殺得到這一層
+                proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=REAP_TIMEOUT)
             fo.seek(0)
             fe.seek(0)
             out, err = fo.read(), fe.read()
