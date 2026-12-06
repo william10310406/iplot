@@ -26,6 +26,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -658,7 +659,7 @@ def _emit(row: dict) -> None:
 
 
 CHILD_TIMEOUT = 1800  # 一個人一段最多幾秒
-REAP_TIMEOUT = 10  # 殺掉之後最多再等幾秒收它的輸出
+REAP_TIMEOUT = 10  # 殺掉之後最多再等它幾秒
 
 
 class _Done:
@@ -667,29 +668,39 @@ class _Done:
 
 
 def _child(cmd: list[str], input: str | None = None) -> _Done:
-    """跑一個人物的子程序。逾時就連它開的程序整組殺掉、回 timed_out，不丟例外：
-    12/06 有人按「重新啟動」後子程序卡到逾時，例外把整輪 sim.py 帶走，其他人的軌跡都沒併。"""
+    """跑一個人物的子程序。逾時就殺掉（POSIX 連它開的程序整組）、回 timed_out，不丟例外：
+    12/06 有人按「重新啟動」後子程序卡到逾時，例外把整輪 sim.py 帶走，其他人的軌跡都沒併。
+    輸出寫進暫存檔、不用管線：跑出群組的後代（自己開新 session、Windows 的孫程序）拿著也不會讓這裡等不完。"""
     group = hasattr(os, "killpg")
-    proc = subprocess.Popen(cmd, cwd=HERE, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=group)
+    box = Path(tempfile.mkdtemp(prefix="sim-child-"))
     try:
-        out, err = proc.communicate(input, timeout=CHILD_TIMEOUT)
-        return _Done(out, err, False)
-    except subprocess.TimeoutExpired:
-        if group:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-        else:  # Windows 沒有程序群組：只殺得到這一層
-            proc.kill()
-        try:  # 跑出群組的後代（自己開新 session、Windows 的孫程序）還拿著管線時，不能無限等它
-            out, err = proc.communicate(timeout=REAP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                with contextlib.suppress(OSError):
-                    pipe and pipe.close()
-            proc.wait(timeout=REAP_TIMEOUT)
-            out, err = "", "（有後代程序跑出群組、還拿著輸出，沒收到它的輸出）"
-        return _Done(out or "", (err or "") + f"\n（超過 {CHILD_TIMEOUT} 秒，整組殺掉）", True)
+        with (box / "out").open("w+", encoding="utf-8") as fo, (box / "err").open("w+", encoding="utf-8") as fe:
+            proc = subprocess.Popen(cmd, cwd=HERE, text=True, stdin=subprocess.PIPE, stdout=fo, stderr=fe,
+                                    start_new_session=group)
+            with contextlib.suppress(OSError):  # 子程序一開始就死掉時寫不進去，照樣往下收
+                proc.stdin.write(input or "")
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+            timed_out = False
+            try:
+                proc.wait(timeout=CHILD_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                if group:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                else:  # Windows 沒有程序群組：只殺得到這一層
+                    proc.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=REAP_TIMEOUT)
+            fo.seek(0)
+            fe.seek(0)
+            out, err = fo.read(), fe.read()
+    finally:
+        shutil.rmtree(box, ignore_errors=True)  # Windows 上還被後代開著的檔刪不掉，留在暫存區
+    if timed_out:
+        err += f"\n（超過 {CHILD_TIMEOUT} 秒，{'整組' if group else '子程序'}殺掉）"
+    return _Done(out, err, timed_out)
 
 
 def _merge(out: Path, parts: list[Path]) -> None:
