@@ -61,7 +61,7 @@ def test_init_adapter_continues_from_old_lora(monkeypatch):
     fake = _FakePeft()
     monkeypatch.setitem(__import__("sys").modules, "peft", fake)
     train_torch.lora(object(), train_torch.args(["data", "--out", "o", "--init-adapter", "old/best"]))
-    assert fake.calls == [("load", "old/best", True)]
+    assert fake.calls == [("load", str(Path("old/best")), True)]
 
 
 def test_without_init_adapter_starts_a_new_lora(monkeypatch):
