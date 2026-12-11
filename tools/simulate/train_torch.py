@@ -83,7 +83,10 @@ def args(argv=None):
     if a.init_adapter:
         if a.rank is not None:
             ap.error("接著練時 rank 照舊的 LoRA，不能另給 --rank")
-        if a.out.resolve() in a.init_adapter.resolve().parents:
+        if not (a.init_adapter / "adapter_config.json").is_file():
+            ap.error(f"找不到舊的 LoRA：{a.init_adapter} 裡沒有 adapter_config.json，請確認路徑")
+        out, old = a.out.resolve(), a.init_adapter.resolve()
+        if out == old or out in old.parents:
             ap.error("--init-adapter 在 --out 底下，練的時候會把舊的蓋掉；請換一個 --out")
     elif a.rank is None:
         a.rank = 16
@@ -118,7 +121,8 @@ def lora(model, a):
     import peft  # noqa: PLC0415
 
     if a.init_adapter:
-        return peft.PeftModel.from_pretrained(model, str(a.init_adapter), is_trainable=True)
+        return peft.PeftModel.from_pretrained(model, str(a.init_adapter), is_trainable=True,
+                                             local_files_only=True)
     return peft.get_peft_model(model, peft.LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05,
                                                       task_type="CAUSAL_LM",
                                                       target_modules=["q_proj", "k_proj", "v_proj", "o_proj",

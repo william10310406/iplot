@@ -45,8 +45,8 @@ class _FakePeft:
 
         class PeftModel:
             @staticmethod
-            def from_pretrained(model, path, is_trainable=False):
-                fake.calls.append(("load", path, is_trainable))
+            def from_pretrained(model, path, is_trainable=False, local_files_only=False):
+                fake.calls.append(("load", path, is_trainable, local_files_only))
                 return model
 
         self.PeftModel = PeftModel
@@ -59,11 +59,20 @@ class _FakePeft:
         return model
 
 
-def test_init_adapter_continues_from_old_lora(monkeypatch):
+def _old_lora(tmp_path):
+    """放一份看起來像練好的 LoRA 的資料夾。"""
+    best = tmp_path / "old" / "best"
+    best.mkdir(parents=True)
+    (best / "adapter_config.json").write_text("{}")
+    return best
+
+
+def test_init_adapter_continues_from_old_lora(monkeypatch, tmp_path):
     fake = _FakePeft()
     monkeypatch.setitem(__import__("sys").modules, "peft", fake)
-    train_torch.lora(object(), train_torch.args(["data", "--out", "o", "--init-adapter", "old/best"]))
-    assert fake.calls == [("load", str(Path("old/best")), True)]
+    best = _old_lora(tmp_path)
+    train_torch.lora(object(), train_torch.args(["data", "--out", str(tmp_path / "new"), "--init-adapter", str(best)]))
+    assert fake.calls == [("load", str(best), True, True)]
 
 
 def test_without_init_adapter_starts_a_new_lora(monkeypatch):
@@ -73,16 +82,25 @@ def test_without_init_adapter_starts_a_new_lora(monkeypatch):
     assert fake.calls == [("new", 8)]
 
 
-def test_init_adapter_inside_out_is_refused(tmp_path):
-    """接著練時 --out 跟舊的同一個資料夾，第一次 eval 就會把舊的 best 蓋掉，要先擋下來。"""
+@pytest.mark.parametrize("out", ["old", "old/best"])
+def test_init_adapter_inside_out_is_refused(tmp_path, out):
+    """接著練時 --out 跟舊的同一個資料夾（或在它上面），第一次 eval 就會把舊的 best 蓋掉，要先擋下來。"""
+    best = _old_lora(tmp_path)
     with pytest.raises(SystemExit):
-        train_torch.args(["data", "--out", str(tmp_path), "--init-adapter", str(tmp_path / "best")])
+        train_torch.args(["data", "--out", str(tmp_path / out), "--init-adapter", str(best)])
 
 
-def test_rank_with_init_adapter_is_refused():
+def test_missing_init_adapter_is_refused(tmp_path):
+    """路徑打錯時 peft 會把它當成 Hub 上的 repo 去下載，要在載入底模前就擋下來。"""
+    with pytest.raises(SystemExit):
+        train_torch.args(["data", "--out", str(tmp_path / "new"), "--init-adapter", str(tmp_path / "old/best")])
+
+
+def test_rank_with_init_adapter_is_refused(tmp_path):
     """接著練時 rank 照舊的 LoRA，另外給 --rank 不會生效，不要讓人以為換了。"""
+    best = _old_lora(tmp_path)
     with pytest.raises(SystemExit):
-        train_torch.args(["data", "--out", "o", "--init-adapter", "old/best", "--rank", "8"])
+        train_torch.args(["data", "--out", str(tmp_path / "new"), "--init-adapter", str(best), "--rank", "8"])
 
 
 def test_rank_defaults_to_16():
