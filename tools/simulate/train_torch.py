@@ -8,6 +8,7 @@
 - 每 --eval-every 步用整份 valid 算一次 val loss（MLX 版只抽 25 批，雜訊大），最好的那份存在 <out>/best。
 - 連續 --patience 次 val 沒進步就停。
 - 7B 在 20GB 切片上用 --4bit（QLoRA）：python3 train_torch.py <資料> --model Qwen/Qwen2.5-7B-Instruct --4bit --out ...
+- 接著練：--init-adapter <舊輸出>/best，從舊的 LoRA 繼續，不從頭開。
 - 學校給的是 A100 的 MIG 切片（約 20GB）：預設一次 1 題、累積 8 題才更新一次（等效 batch 8）。步數算的是更新次數。
 """
 
@@ -58,6 +59,9 @@ def batches(data, bs, pad_id, shuffle, rng):
         yield ids, lab, att
 
 
+DEFAULT_RANK = 16
+
+
 def args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("data", type=Path)
@@ -67,7 +71,7 @@ def args(argv=None):
     ap.add_argument("--bs", type=int, default=1, help="一次放進 GPU 的題數；MIG 20GB 切片上 1.5B 用 1")
     ap.add_argument("--accum", type=int, default=8, help="累積幾批才更新一次；等效 batch = bs × accum")
     ap.add_argument("--lr", type=float, default=2e-4)
-    ap.add_argument("--rank", type=int, default=16)
+    ap.add_argument("--rank", type=int, help=f"LoRA 的 rank，預設 {DEFAULT_RANK}；接著練時照舊的，不能另給")
     ap.add_argument("--max-len", type=int, default=3072)
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--patience", type=int, default=4)
@@ -76,7 +80,32 @@ def args(argv=None):
                     help="QLoRA：底模用 4-bit 載入（要 bitsandbytes），7B 在 20GB 的切片上也放得下")
     ap.add_argument("--no-grad-ckpt", dest="grad_ckpt", action="store_false",
                     help="不開 gradient checkpointing：省掉每步多算的一次前向，小模型（135M、0.5B）放得下時快約 3 倍")
-    return ap.parse_args(argv)
+    ap.add_argument("--init-adapter", type=Path,
+                    help="從之前練好的 LoRA（例如 <舊輸出>/best）接著練，不重新開一份；--out 要換新的資料夾")
+    a = ap.parse_args(argv)
+    if a.init_adapter:
+        problem = init_adapter_problem(a)
+        if problem:
+            ap.error(problem)
+    elif a.rank is None:
+        a.rank = DEFAULT_RANK
+    return a
+
+
+def init_adapter_problem(a) -> str | None:
+    """接著練之前先檢查，免得把底模載上 GPU 之後才失敗，或把舊的 LoRA 蓋掉。"""
+    if a.rank is not None:
+        return "接著練時 rank 照舊的 LoRA，不能另給 --rank"
+    cfg = a.init_adapter / "adapter_config.json"
+    if not cfg.is_file():
+        return f"找不到舊的 LoRA：{a.init_adapter} 裡沒有 adapter_config.json，請確認路徑"
+    base = json.loads(cfg.read_text(encoding="utf-8")).get("base_model_name_or_path") or ""
+    if base and Path(base).name != Path(a.model).name:
+        return f"舊的 LoRA 是在 {base} 上練的，--model 卻是 {a.model}；請改用 --model {base}"
+    out, old = a.out.resolve(), a.init_adapter.resolve()
+    if out == old or out in old.parents:
+        return "--init-adapter 在 --out 底下，練的時候會把舊的蓋掉；請換一個 --out"
+    return None
 
 
 def quant(q4: bool):
@@ -102,20 +131,29 @@ def checkpointing(model, a):
     return model
 
 
+def lora(model, a):
+    """套上 LoRA：有 --init-adapter 就載入舊的接著練，否則開一份新的。"""
+    import peft  # noqa: PLC0415
+
+    if a.init_adapter:
+        return peft.PeftModel.from_pretrained(model, str(a.init_adapter), is_trainable=True,
+                                             local_files_only=True)
+    return peft.get_peft_model(model, peft.LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05,
+                                                      task_type="CAUSAL_LM",
+                                                      target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                                                                      "gate_proj", "up_proj", "down_proj"]))
+
+
 def setup(a):
     """載入模型、套上 LoRA。"""
     import torch  # noqa: PLC0415
-    from peft import LoraConfig, get_peft_model  # noqa: PLC0415
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
 
     torch.manual_seed(a.seed)
     tok = AutoTokenizer.from_pretrained(a.model)
     model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="cuda",
                                                  quantization_config=quant(a.q4))
-    model = checkpointing(model, a)
-    model = get_peft_model(model, LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
-                                             target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
-                                                             "gate_proj", "up_proj", "down_proj"]))
+    model = lora(checkpointing(model, a), a)
     model.print_trainable_parameters()
     return tok, model
 
