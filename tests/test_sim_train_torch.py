@@ -1,6 +1,7 @@
 """tools/simulate/train_torch.py 的參數：gradient checkpointing 預設開，小模型可以關掉。"""
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -59,11 +60,11 @@ class _FakePeft:
         return model
 
 
-def _old_lora(tmp_path):
+def _old_lora(tmp_path, base="Qwen/Qwen2.5-1.5B-Instruct"):
     """放一份看起來像練好的 LoRA 的資料夾。"""
     best = tmp_path / "old" / "best"
     best.mkdir(parents=True)
-    (best / "adapter_config.json").write_text("{}")
+    (best / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": base}))
     return best
 
 
@@ -105,3 +106,18 @@ def test_rank_with_init_adapter_is_refused(tmp_path):
 
 def test_rank_defaults_to_16():
     assert train_torch.args(["data", "--out", "o"]).rank == 16
+
+
+def test_init_adapter_on_another_base_model_is_refused(tmp_path):
+    """舊的 LoRA 是在 0.5B 上練的，卻忘了給 --model：要在把底模載上 GPU 之前就擋下來。"""
+    best = _old_lora(tmp_path, base="Qwen/Qwen2.5-0.5B-Instruct")
+    with pytest.raises(SystemExit):
+        train_torch.args(["data", "--out", str(tmp_path / "new"), "--init-adapter", str(best)])
+
+
+def test_init_adapter_base_model_from_a_local_folder_matches_by_name(tmp_path):
+    """舊的 LoRA 若是從本機資料夾的底模練的，名字一樣就算同一個。"""
+    best = _old_lora(tmp_path, base="/root/models/Qwen2.5-0.5B-Instruct")
+    a = train_torch.args(["data", "--out", str(tmp_path / "new"), "--init-adapter", str(best),
+                          "--model", "Qwen/Qwen2.5-0.5B-Instruct"])
+    assert a.init_adapter == best

@@ -59,6 +59,9 @@ def batches(data, bs, pad_id, shuffle, rng):
         yield ids, lab, att
 
 
+DEFAULT_RANK = 16
+
+
 def args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("data", type=Path)
@@ -68,7 +71,7 @@ def args(argv=None):
     ap.add_argument("--bs", type=int, default=1, help="一次放進 GPU 的題數；MIG 20GB 切片上 1.5B 用 1")
     ap.add_argument("--accum", type=int, default=8, help="累積幾批才更新一次；等效 batch = bs × accum")
     ap.add_argument("--lr", type=float, default=2e-4)
-    ap.add_argument("--rank", type=int, help="LoRA 的 rank，預設 16；接著練時照舊的，不能另給")
+    ap.add_argument("--rank", type=int, help=f"LoRA 的 rank，預設 {DEFAULT_RANK}；接著練時照舊的，不能另給")
     ap.add_argument("--max-len", type=int, default=3072)
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--patience", type=int, default=4)
@@ -81,16 +84,28 @@ def args(argv=None):
                     help="從之前練好的 LoRA（例如 <舊輸出>/best）接著練，不重新開一份；--out 要換新的資料夾")
     a = ap.parse_args(argv)
     if a.init_adapter:
-        if a.rank is not None:
-            ap.error("接著練時 rank 照舊的 LoRA，不能另給 --rank")
-        if not (a.init_adapter / "adapter_config.json").is_file():
-            ap.error(f"找不到舊的 LoRA：{a.init_adapter} 裡沒有 adapter_config.json，請確認路徑")
-        out, old = a.out.resolve(), a.init_adapter.resolve()
-        if out == old or out in old.parents:
-            ap.error("--init-adapter 在 --out 底下，練的時候會把舊的蓋掉；請換一個 --out")
+        problem = init_adapter_problem(a)
+        if problem:
+            ap.error(problem)
     elif a.rank is None:
-        a.rank = 16
+        a.rank = DEFAULT_RANK
     return a
+
+
+def init_adapter_problem(a) -> str | None:
+    """接著練之前先檢查，免得把底模載上 GPU 之後才失敗，或把舊的 LoRA 蓋掉。"""
+    if a.rank is not None:
+        return "接著練時 rank 照舊的 LoRA，不能另給 --rank"
+    cfg = a.init_adapter / "adapter_config.json"
+    if not cfg.is_file():
+        return f"找不到舊的 LoRA：{a.init_adapter} 裡沒有 adapter_config.json，請確認路徑"
+    base = json.loads(cfg.read_text(encoding="utf-8")).get("base_model_name_or_path") or ""
+    if base and Path(base).name != Path(a.model).name:
+        return f"舊的 LoRA 是在 {base} 上練的，--model 卻是 {a.model}；請改用 --model {base}"
+    out, old = a.out.resolve(), a.init_adapter.resolve()
+    if out == old or out in old.parents:
+        return "--init-adapter 在 --out 底下，練的時候會把舊的蓋掉；請換一個 --out"
+    return None
 
 
 def quant(q4: bool):
