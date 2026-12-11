@@ -8,6 +8,7 @@
 - 每 --eval-every 步用整份 valid 算一次 val loss（MLX 版只抽 25 批，雜訊大），最好的那份存在 <out>/best。
 - 連續 --patience 次 val 沒進步就停。
 - 7B 在 20GB 切片上用 --4bit（QLoRA）：python3 train_torch.py <資料> --model Qwen/Qwen2.5-7B-Instruct --4bit --out ...
+- 接著練：--init-adapter <舊輸出>/best，從舊的 LoRA 繼續，不從頭開。
 - 學校給的是 A100 的 MIG 切片（約 20GB）：預設一次 1 題、累積 8 題才更新一次（等效 batch 8）。步數算的是更新次數。
 """
 
@@ -76,6 +77,8 @@ def args(argv=None):
                     help="QLoRA：底模用 4-bit 載入（要 bitsandbytes），7B 在 20GB 的切片上也放得下")
     ap.add_argument("--no-grad-ckpt", dest="grad_ckpt", action="store_false",
                     help="不開 gradient checkpointing：省掉每步多算的一次前向，小模型（135M、0.5B）放得下時快約 3 倍")
+    ap.add_argument("--init-adapter", type=Path,
+                    help="從之前練好的 LoRA（例如 <舊輸出>/best）接著練，不重新開一份；--rank 這時不用")
     return ap.parse_args(argv)
 
 
@@ -102,20 +105,28 @@ def checkpointing(model, a):
     return model
 
 
+def lora(model, a):
+    """套上 LoRA：有 --init-adapter 就載入舊的接著練，否則開一份新的。"""
+    import peft  # noqa: PLC0415
+
+    if a.init_adapter:
+        return peft.PeftModel.from_pretrained(model, str(a.init_adapter), is_trainable=True)
+    return peft.get_peft_model(model, peft.LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05,
+                                                      task_type="CAUSAL_LM",
+                                                      target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                                                                      "gate_proj", "up_proj", "down_proj"]))
+
+
 def setup(a):
     """載入模型、套上 LoRA。"""
     import torch  # noqa: PLC0415
-    from peft import LoraConfig, get_peft_model  # noqa: PLC0415
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
 
     torch.manual_seed(a.seed)
     tok = AutoTokenizer.from_pretrained(a.model)
     model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16, device_map="cuda",
                                                  quantization_config=quant(a.q4))
-    model = checkpointing(model, a)
-    model = get_peft_model(model, LoraConfig(r=a.rank, lora_alpha=2 * a.rank, lora_dropout=0.05, task_type="CAUSAL_LM",
-                                             target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
-                                                             "gate_proj", "up_proj", "down_proj"]))
+    model = lora(checkpointing(model, a), a)
     model.print_trainable_parameters()
     return tok, model
 

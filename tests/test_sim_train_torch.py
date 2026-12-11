@@ -32,3 +32,40 @@ def test_setup_turns_checkpointing_on_only_when_asked():
     train_torch.checkpointing(on, train_torch.args(["data", "--out", "o"]))
     train_torch.checkpointing(off, train_torch.args(["data", "--out", "o", "--no-grad-ckpt"]))
     assert on.calls == ["ckpt", "grads"] and off.calls == []
+
+
+class _FakePeft:
+    """假的 peft：只記下被叫了哪一個，不載入真的模型。"""
+
+    def __init__(self):
+        self.calls = []
+        fake = self
+
+        class PeftModel:
+            @staticmethod
+            def from_pretrained(model, path, is_trainable=False):
+                fake.calls.append(("load", path, is_trainable))
+                return model
+
+        self.PeftModel = PeftModel
+
+    def LoraConfig(self, **kw):
+        return kw
+
+    def get_peft_model(self, model, cfg):
+        self.calls.append(("new", cfg["r"]))
+        return model
+
+
+def test_init_adapter_continues_from_old_lora(monkeypatch):
+    fake = _FakePeft()
+    monkeypatch.setitem(__import__("sys").modules, "peft", fake)
+    train_torch.lora(object(), train_torch.args(["data", "--out", "o", "--init-adapter", "old/best"]))
+    assert fake.calls == [("load", "old/best", True)]
+
+
+def test_without_init_adapter_starts_a_new_lora(monkeypatch):
+    fake = _FakePeft()
+    monkeypatch.setitem(__import__("sys").modules, "peft", fake)
+    train_torch.lora(object(), train_torch.args(["data", "--out", "o", "--rank", "8"]))
+    assert fake.calls == [("new", 8)]
