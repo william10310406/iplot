@@ -3,6 +3,8 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location("train_torch", Path(__file__).parents[1] / "tools/simulate/train_torch.py")
 train_torch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(train_torch)
@@ -69,3 +71,19 @@ def test_without_init_adapter_starts_a_new_lora(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "peft", fake)
     train_torch.lora(object(), train_torch.args(["data", "--out", "o", "--rank", "8"]))
     assert fake.calls == [("new", 8)]
+
+
+def test_init_adapter_inside_out_is_refused(tmp_path):
+    """接著練時 --out 跟舊的同一個資料夾，第一次 eval 就會把舊的 best 蓋掉，要先擋下來。"""
+    with pytest.raises(SystemExit):
+        train_torch.args(["data", "--out", str(tmp_path), "--init-adapter", str(tmp_path / "best")])
+
+
+def test_rank_with_init_adapter_is_refused():
+    """接著練時 rank 照舊的 LoRA，另外給 --rank 不會生效，不要讓人以為換了。"""
+    with pytest.raises(SystemExit):
+        train_torch.args(["data", "--out", "o", "--init-adapter", "old/best", "--rank", "8"])
+
+
+def test_rank_defaults_to_16():
+    assert train_torch.args(["data", "--out", "o"]).rank == 16

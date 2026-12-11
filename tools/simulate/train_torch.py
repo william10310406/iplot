@@ -68,7 +68,7 @@ def args(argv=None):
     ap.add_argument("--bs", type=int, default=1, help="一次放進 GPU 的題數；MIG 20GB 切片上 1.5B 用 1")
     ap.add_argument("--accum", type=int, default=8, help="累積幾批才更新一次；等效 batch = bs × accum")
     ap.add_argument("--lr", type=float, default=2e-4)
-    ap.add_argument("--rank", type=int, default=16)
+    ap.add_argument("--rank", type=int, help="LoRA 的 rank，預設 16；接著練時照舊的，不能另給")
     ap.add_argument("--max-len", type=int, default=3072)
     ap.add_argument("--eval-every", type=int, default=200)
     ap.add_argument("--patience", type=int, default=4)
@@ -78,8 +78,16 @@ def args(argv=None):
     ap.add_argument("--no-grad-ckpt", dest="grad_ckpt", action="store_false",
                     help="不開 gradient checkpointing：省掉每步多算的一次前向，小模型（135M、0.5B）放得下時快約 3 倍")
     ap.add_argument("--init-adapter", type=Path,
-                    help="從之前練好的 LoRA（例如 <舊輸出>/best）接著練，不重新開一份；--rank 這時不用")
-    return ap.parse_args(argv)
+                    help="從之前練好的 LoRA（例如 <舊輸出>/best）接著練，不重新開一份；--out 要換新的資料夾")
+    a = ap.parse_args(argv)
+    if a.init_adapter:
+        if a.rank is not None:
+            ap.error("接著練時 rank 照舊的 LoRA，不能另給 --rank")
+        if a.out.resolve() in a.init_adapter.resolve().parents:
+            ap.error("--init-adapter 在 --out 底下，練的時候會把舊的蓋掉；請換一個 --out")
+    elif a.rank is None:
+        a.rank = 16
+    return a
 
 
 def quant(q4: bool):
