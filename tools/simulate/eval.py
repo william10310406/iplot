@@ -26,6 +26,15 @@ def target(a: dict):
     return a.get("module") or a.get("method") or a.get("name") or a.get("text") or a.get("folder")
 
 
+def _saved_line(line: str) -> str:
+    """--save-pred 一行存一個 JSON 字串；舊的或手寫的檔一行直接是答案。兩種都認。"""
+    try:
+        v = json.loads(line)
+    except json.JSONDecodeError:
+        return line
+    return v if isinstance(v, str) else line
+
+
 def _parse_any(text: str):
     """下一步題的答案帶 do；建議題的答案帶 need。"""
     v = _parse(text)
@@ -161,7 +170,7 @@ def main(argv=None):
     if not gold:
         raise SystemExit(f"{f} 沒有題目。test 只收真人題與人工審過的題：先審題（review_pick.py＋審題頁）。")
     if a.pred:
-        raw = [x for x in a.pred.read_text(encoding="utf-8").splitlines() if x.strip()]
+        raw = [_saved_line(x) for x in a.pred.read_text(encoding="utf-8").splitlines() if x.strip()]
     elif a.mlx_model:
         raw = run_mlx(a.mlx_model, a.adapter, prompts(f))
     elif a.hf_model:
@@ -172,8 +181,11 @@ def main(argv=None):
         a.save_pred.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in raw), encoding="utf-8")
     is_sug = ["need" in g for g in gold]
     nxt = [g for g, s in zip(gold, is_sug, strict=True) if not s]
-    train_next = [x for x in answers(a.data / "train.jsonl") if "need" not in x]
-    report = {"split": a.split, "next": {"baseline": score(nxt, baseline(train_next, len(nxt)))}}
+    report = {"split": a.split, "next": {}}
+    train = a.data / "train.jsonl"
+    if train.exists():  # 陌生人考卷的資料夾可以只有 test；沒有就不算基準，不要等模型跑完才失敗
+        train_next = [x for x in answers(train) if "need" not in x]
+        report["next"]["baseline"] = score(nxt, baseline(train_next, len(nxt)))
     if any(is_sug):
         report["suggest"] = {"n": sum(is_sug)}
     if raw is not None:
@@ -182,8 +194,9 @@ def main(argv=None):
         pred = [_parse_any(r) if isinstance(r, str) else None for r in raw]
         pn = [p for p, s in zip(pred, is_sug, strict=True) if not s]
         report["next"]["model"] = score(nxt, pn)
-        report["next"]["beats_baseline"] = (report["next"]["model"]["do_and_target_acc"]
-                                            > report["next"]["baseline"]["do_and_target_acc"])
+        if "baseline" in report["next"]:
+            report["next"]["beats_baseline"] = (report["next"]["model"]["do_and_target_acc"]
+                                                > report["next"]["baseline"]["do_and_target_acc"])
         if any(is_sug):
             report["suggest"] = score_suggest([g for g, s in zip(gold, is_sug, strict=True) if s],
                                               [p for p, s in zip(pred, is_sug, strict=True) if s])
