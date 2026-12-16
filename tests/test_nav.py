@@ -178,6 +178,42 @@ def test_choosing_closes_the_page_and_starts_that_module_keeping_the_first_choic
     assert window.destroyed and [i.name for i in app.started] == ["HK2"]  # 另開程序跑，不等它（D161）
 
 
+def test_two_quick_clicks_on_separate_threads_start_the_module_only_once(home, monkeypatch):
+    """pywebview 每一次 JS 呼叫都另開一條執行緒：連按兩下的兩條可能同時過了「還沒選」的檢查。
+    選的模組在按下當下就開（不等舊視窗關），所以檢查和記下要一起做，不然會開兩個程序跑同一個模組。"""
+    tree(home)
+
+    class SlowTargets(list):  # 檢查編號時慢一點，兩條執行緒一定都走到檢查和記下之間
+        def __len__(self):
+            time.sleep(0.05)
+            return super().__len__()
+
+    class SlowBarApp(StubApp):
+        def call(self, role, *args):
+            got = super().call(role, *args)
+            if role == "page.top":
+                got = {**got, "targets": SlowTargets(got["targets"])}
+            return got
+
+    def choose(window):
+        clicks = [threading.Thread(target=window.exposed["_iplot_nav"], args=(1,)) for _ in range(2)]
+        for t in clicks:
+            t.start()
+        for t in clicks:
+            t.join(5)
+
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0)
+    app = SlowBarApp(home)
+    PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    for t in threading.enumerate():
+        if isinstance(t, threading.Timer):
+            t.join(2)
+    assert [m.name for m in app.started] == ["HK1"]
+
+
 def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_page(home, monkeypatch):
     """pywebview 在 _iplot_nav 回傳之後還要 evaluate_js 把回傳值送回頁面；在裡面直接 destroy()，那條執行緒等不到結果、
     不是 daemon，舊頁面的程序就不會結束（Discussion #71）。所以回傳的當下視窗還開著，稍後才關。"""

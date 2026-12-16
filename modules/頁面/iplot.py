@@ -33,7 +33,7 @@ def page(app, title, html, api=None, owner=None):
     app.call("os.app_name", owner.title if owner is not None else title)  # Dock 上寫模組的名字，不是「Python」（D166）
     window = webview.create_window(title, html=html, js_api=api, width=640, height=520)
     top = app.call("page.top", owner) if owner is not None else None
-    chosen, closed = [], []
+    chosen, closed, choosing = [], [], threading.Lock()
     window.events.closed += lambda: closed.append(True)
 
     def _close():  # 計時器那條執行緒叫：使用者已經自己關了就不再關；關不了說一句，不吞掉
@@ -48,8 +48,11 @@ def page(app, title, html, api=None, owner=None):
         targets = top["targets"]
 
         def _iplot_nav(i):  # 頁面只送一個編號；只認整數，連按兩下第一次算數
-            if not chosen and type(i) is int and 0 <= i < len(targets):
-                chosen.append(targets[i])
+            with choosing:  # pywebview 每次呼叫都另開執行緒：檢查和記下一起做，連按兩下不會把模組開兩次
+                first = not chosen and type(i) is int and 0 <= i < len(targets)
+                if first:
+                    chosen.append(targets[i])
+            if first:
                 # 不能在這裡直接 destroy()：回傳之後 pywebview 還要 evaluate_js 回頁面，視窗關了它就一直等，
                 # 那條執行緒不是 daemon，這個程序就結束不了（Discussion #71）。讓回傳值先送完再關。
                 closer = threading.Timer(CLOSE_AFTER, _close)
