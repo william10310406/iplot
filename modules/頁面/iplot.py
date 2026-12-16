@@ -10,8 +10,10 @@ ROLE_NAMES = {"app.page": "模組打開的頁面視窗", "page.top": "頁面最�
 NEEDS = ("page.top", "os.app_name")
 MIN_API = 6
 HELLO = "頁面：其他模組打開頁面（例如行事曆、工作坊）時，視窗是這裡開的。頁面開著的時候，面板上照樣可以按別的模組。"
-# 按了導覽列一格之後過多久才關視窗（秒）：pywebview 要先把 _iplot_nav 的回傳值送回頁面（Discussion #71）
-CLOSE_AFTER = 0.3
+# 按了導覽列一格之後過多久才關視窗（秒）：pywebview 要先把 _iplot_nav 的回傳值送回頁面（Discussion #71）。
+# 放寬到 1 秒：機器忙的時候也送得完；新模組在另一個程序開，舊視窗晚一點關沒人會注意到
+CLOSE_AFTER = 1.0
+CLOSE_FAILED = "關不了舊的頁面視窗：{why}。直接按視窗的關閉鈕就好"
 NO_WINDOW = "開不了頁面視窗：{why}。到工作坊重新安裝 iPLoT 的介面（重新啟動 iPLoT 會自動補裝）後再試"
 
 
@@ -30,7 +32,17 @@ def page(app, title, html, api=None, owner=None):
     app.call("os.app_name", owner.title if owner is not None else title)  # Dock 上寫模組的名字，不是「Python」（D166）
     window = webview.create_window(title, html=html, js_api=api, width=640, height=520)
     top = app.call("page.top", owner) if owner is not None else None
-    chosen = []
+    chosen, closed = [], []
+    window.events.closed += lambda: closed.append(True)
+
+    def _close():  # 計時器那條執行緒叫：使用者已經自己關了就不再關；關不了說一句，不吞掉
+        if closed:
+            return
+        try:
+            window.destroy()
+        except Exception as exc:  # noqa: BLE001  後端在視窗正在關時丟什麼都有可能
+            app.log(CLOSE_FAILED.format(why=exc))
+
     if _valid(top):
         targets = top["targets"]
 
@@ -39,7 +51,7 @@ def page(app, title, html, api=None, owner=None):
                 chosen.append(targets[i])
                 # 不能在這裡直接 destroy()：回傳之後 pywebview 還要 evaluate_js 回頁面，視窗關了它就一直等，
                 # 那條執行緒不是 daemon，這個程序就結束不了（Discussion #71）。讓回傳值先送完再關。
-                closer = threading.Timer(CLOSE_AFTER, window.destroy)
+                closer = threading.Timer(CLOSE_AFTER, _close)
                 closer.daemon = True
                 closer.start()
 

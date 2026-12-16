@@ -186,6 +186,7 @@ def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_p
 
     def choose(window):
         window.exposed["_iplot_nav"](1)
+        window.evaluate_js("pywebview 把回傳值送回頁面")  # pywebview 在 _iplot_nav 回傳之後做的那一步
         seen.append(window.destroyed)
 
     fake = FakeWebview()
@@ -198,6 +199,34 @@ def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_p
     while not window.destroyed and time.monotonic() < deadline:
         time.sleep(0.02)
     assert window.destroyed
+
+
+def test_a_page_the_user_already_closed_is_not_closed_again(home, monkeypatch):
+    """跳轉之後、計時器到之前，使用者自己按了關閉：計時器不再叫 destroy()（有些後端會在那條執行緒丟例外）。"""
+    tree(home)
+    calls = []
+
+    def choose(window):
+        window.destroy = lambda: calls.append("destroy")
+        for handler in window.events.closed.handlers:  # 計時器到之前使用者自己按了關閉（open_page 把等待設成 0，所以先關）
+            handler()
+        window.exposed["_iplot_nav"](1)
+
+    window, app = open_page(monkeypatch, home, info_of(home, "課程"), choose)
+    assert calls == [] and app.logs == []
+
+
+def test_a_window_that_cannot_be_closed_says_so(home, monkeypatch):
+    tree(home)
+
+    def choose(window):
+        def broken():
+            raise RuntimeError("後端壞了")
+        window.destroy = broken
+        window.exposed["_iplot_nav"](1)
+
+    _, app = open_page(monkeypatch, home, info_of(home, "課程"), choose)
+    assert app.logs == ["關不了舊的頁面視窗：後端壞了。直接按視窗的關閉鈕就好"]
 
 
 def test_choosing_the_panel_only_closes_the_page(home, monkeypatch):
