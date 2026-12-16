@@ -181,6 +181,7 @@ def test_choosing_closes_the_page_and_starts_that_module_keeping_the_first_choic
 def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_page(home, monkeypatch):
     """pywebview 在 _iplot_nav 回傳之後還要 evaluate_js 把回傳值送回頁面；在裡面直接 destroy()，那條執行緒等不到結果、
     不是 daemon，舊頁面的程序就不會結束（Discussion #71）。所以回傳的當下視窗還開著，稍後才關。"""
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0.05)
     tree(home)
     seen = []
 
@@ -203,6 +204,7 @@ def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_p
 
 def test_the_chosen_module_starts_right_away_not_after_the_old_window_closes(home, monkeypatch):
     """舊視窗晚一點關（Discussion #71），但選的模組在按下的當下就開始跑：使用者不必多等那一段。"""
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0.05)
     tree(home)
     seen = []
 
@@ -216,6 +218,31 @@ def test_the_chosen_module_starts_right_away_not_after_the_old_window_closes(hom
     monkeypatch.setitem(sys.modules, "webview", fake)
     PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
     assert seen == [(False, ["HK1"])]
+    deadline = time.monotonic() + 3
+    while not fake.windows[0].destroyed and time.monotonic() < deadline:  # 不留計時器給下一個測試
+        time.sleep(0.02)
+    assert fake.windows[0].destroyed
+
+
+def test_a_module_that_cannot_start_says_so_and_the_old_window_still_closes(home, monkeypatch):
+    tree(home)
+
+    def choose(window):
+        def broken(info):
+            raise OSError("開不了程序")
+        app.start = broken
+        window.exposed["_iplot_nav"](1)
+
+    app = StubApp(home)
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0.05)
+    PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    deadline = time.monotonic() + 3
+    while not fake.windows[0].destroyed and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert fake.windows[0].destroyed and app.logs == ["開不了『第一份』：開不了程序。回主控面板再按一次"]
 
 
 def test_a_page_the_user_already_closed_is_not_closed_again(home, monkeypatch):
