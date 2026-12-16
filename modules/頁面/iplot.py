@@ -10,8 +10,8 @@ ROLE_NAMES = {"app.page": "模組打開的頁面視窗", "page.top": "頁面最�
 NEEDS = ("page.top", "os.app_name")
 MIN_API = 6
 HELLO = "頁面：其他模組打開頁面（例如行事曆、工作坊）時，視窗是這裡開的。頁面開著的時候，面板上照樣可以按別的模組。"
-# 按了導覽列一格之後過多久才關視窗（秒）：pywebview 要先把 _iplot_nav 的回傳值送回頁面（Discussion #71）。
-# 放寬到 1 秒：機器忙的時候也送得完；新模組在另一個程序開，舊視窗晚一點關沒人會注意到
+# 按了導覽列一格之後過多久才關舊視窗（秒）：pywebview 要先把 _iplot_nav 的回傳值送回頁面（Discussion #71）。
+# 放寬到 1 秒，機器忙的時候也送得完；選的模組在按下的當下就開始跑（另一個程序），不等舊視窗關
 CLOSE_AFTER = 1.0
 CLOSE_FAILED = "關不了舊的頁面視窗：{why}。直接按視窗的關閉鈕就好"
 NO_WINDOW = "開不了頁面視窗：{why}。到工作坊重新安裝 iPLoT 的介面（重新啟動 iPLoT 會自動補裝）後再試"
@@ -23,7 +23,7 @@ def run(app):
 
 def page(app, title, html, api=None, owner=None):
     """開一個視窗顯示 html，關掉才回傳；api 的公開方法給那一頁的 JS 用。owner 是開頁面的模組：
-    提供 page.top 的模組回了一排格子，就注入頁面最上面；按了一格就關掉這一頁、開始跑那個模組（不等它）。"""
+    提供 page.top 的模組回了一排格子，就注入頁面最上面；按了一格就開始跑那個模組（不等它），稍後關掉這一頁。"""
     try:
         import webview  # iPLoT 的 lib/ 裡的 pywebview；工作程序的 sys.path 有 lib/
     except ImportError as exc:
@@ -49,6 +49,8 @@ def page(app, title, html, api=None, owner=None):
         def _iplot_nav(i):  # 頁面只送一個編號；只認整數，連按兩下第一次算數
             if not chosen and type(i) is int and 0 <= i < len(targets):
                 chosen.append(targets[i])
+                if targets[i] is not None:  # None 是「只關掉這一頁」（回主控面板）
+                    app.start(targets[i])  # 另開程序跑，不等它，也不等舊視窗關
                 # 不能在這裡直接 destroy()：回傳之後 pywebview 還要 evaluate_js 回頁面，視窗關了它就一直等，
                 # 那條執行緒不是 daemon，這個程序就結束不了（Discussion #71）。讓回傳值先送完再關。
                 closer = threading.Timer(CLOSE_AFTER, _close)
@@ -58,8 +60,6 @@ def page(app, title, html, api=None, owner=None):
         window.expose(_iplot_nav)
         window.events.loaded += lambda: window.evaluate_js(f"({top['js']})({json.dumps(top['cells'])})")
     webview.start()
-    if chosen and chosen[0] is not None:  # None 是「只關掉這一頁」（回主控面板）
-        app.start(chosen[0])
 
 
 def _valid(top):

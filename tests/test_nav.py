@@ -201,6 +201,23 @@ def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_p
     assert window.destroyed
 
 
+def test_the_chosen_module_starts_right_away_not_after_the_old_window_closes(home, monkeypatch):
+    """舊視窗晚一點關（Discussion #71），但選的模組在按下的當下就開始跑：使用者不必多等那一段。"""
+    tree(home)
+    seen = []
+
+    def choose(window):
+        window.exposed["_iplot_nav"](1)
+        seen.append((window.destroyed, [m.name for m in app.started]))
+
+    app = StubApp(home)
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    assert seen == [(False, ["HK1"])]
+
+
 def test_a_page_the_user_already_closed_is_not_closed_again(home, monkeypatch):
     """跳轉之後、計時器到之前，使用者自己按了關閉：計時器不再叫 destroy()（有些後端會在那條執行緒丟例外）。"""
     tree(home)
