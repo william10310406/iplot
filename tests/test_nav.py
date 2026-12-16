@@ -8,6 +8,8 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -82,8 +84,12 @@ def open_page(monkeypatch, home, owner, during=lambda window: None, api=None):
     fake = FakeWebview()
     fake.start = lambda: during(fake.windows[0])
     monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0)
     app = StubApp(home)
     PAGE.page(app, "頁", "<p>hi</p>", api, owner)
+    for t in threading.enumerate():  # 關視窗是延後在另一條執行緒做的（Discussion #71）：等它做完再看
+        if isinstance(t, threading.Timer):
+            t.join(2)
     return fake.windows[0], app
 
 
@@ -170,6 +176,28 @@ def test_choosing_closes_the_page_and_starts_that_module_keeping_the_first_choic
 
     window, app = open_page(monkeypatch, home, info_of(home, "課程"), choose)
     assert window.destroyed and [i.name for i in app.started] == ["HK2"]  # 另開程序跑，不等它（D161）
+
+
+def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_page(home, monkeypatch):
+    """pywebview 在 _iplot_nav 回傳之後還要 evaluate_js 把回傳值送回頁面；在裡面直接 destroy()，那條執行緒等不到結果、
+    不是 daemon，舊頁面的程序就不會結束（Discussion #71）。所以回傳的當下視窗還開著，稍後才關。"""
+    tree(home)
+    seen = []
+
+    def choose(window):
+        window.exposed["_iplot_nav"](1)
+        seen.append(window.destroyed)
+
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    PAGE.page(StubApp(home), "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    window = fake.windows[0]
+    assert seen == [False]
+    deadline = time.monotonic() + 3
+    while not window.destroyed and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert window.destroyed
 
 
 def test_choosing_the_panel_only_closes_the_page(home, monkeypatch):
