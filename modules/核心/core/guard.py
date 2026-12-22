@@ -395,7 +395,7 @@ class Guard:
         """問主程序的那條路（worker 的 Remote 與它的 pipe）：類別上的函式、實例上掛的東西都不能被換。"""
         asker, pipe = self.asker, getattr(self.asker, "pipe", None)
         return (id(asker), tuple(vars(type(asker)).values()), tuple(map(id, vars(asker).values())) if hasattr(asker, "__dict__") else (),
-                id(pipe), tuple(vars(type(pipe)).values()), tuple(map(id, vars(pipe).values())) if hasattr(pipe, "__dict__") else ())
+                id(pipe), tuple(v for c in type(pipe).__mro__ for v in vars(c).values()), tuple(map(id, vars(pipe).values())) if hasattr(pipe, "__dict__") else ())
 
     @staticmethod
     def ledger() -> tuple[Callable, Callable]:
