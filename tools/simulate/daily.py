@@ -414,7 +414,7 @@ class Day:
         self.save()
         known = {r["pattern"] for r in self.traj.rows if r["date"] != self.a.date}
         day = {"date": self.a.date, "usd": round(self.spent(), 3), "persona_gen_usd": round(self.meter["usd"] - self.audit_usd, 3),
-               "audit_usd": round(self.audit_usd, 3), "waves": self.waves, "stop": self.stop, "bad_lines": self.bad_lines,
+               "audit_usd": round(self.audit_usd, 3), "auditor": AUDITOR, "waves": self.waves, "stop": self.stop, "bad_lines": self.bad_lines,
                "train": part("train"), "heldout": part("held"), "dropped": part("dropped"),
                "heldout_total": len(self.holdout), "dedup": {"personas_dropped": self.dropped["personas"],
                                                              "runs_dropped": self.dropped["runs"],

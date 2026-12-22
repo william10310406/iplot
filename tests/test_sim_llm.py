@@ -17,14 +17,15 @@ import llm_compat  # noqa: E402
 @pytest.fixture
 def server():
     """假的 chat completions：先回 status 清單裡的錯，之後回 reply；記下收到的每個請求。"""
-    state = {"status": [], "reply": "好", "seen": []}
+    state = {"status": [], "reply": "好", "replies": [], "seen": []}
 
     class H(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             state["seen"].append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
             code = state["status"].pop(0) if state["status"] else 200
-            out = {"choices": [{"message": {"content": state["reply"]}, "finish_reason": "stop"}],
+            text = state["replies"].pop(0) if state["replies"] else state["reply"]
+            out = {"choices": [{"message": {"content": text}, "finish_reason": "stop"}],
                    "usage": {"prompt_tokens": 11, "completion_tokens": 7}} if code == 200 else {"error": "忙"}
             data = json.dumps(out).encode()
             self.send_response(code)
@@ -105,8 +106,10 @@ def test_make_client_switches_to_h200_only_when_configured(monkeypatch):
 def test_h200_key_goes_to_the_private_file_not_the_child_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("SIM_LLM_URL", "https://h200.example:9000/v1")
     monkeypatch.setenv("SIM_LLM_KEY", "k-secret")
+    monkeypatch.setenv("SIM_LLM_SLOTS", "3")
     env = daily.child_env(tmp_path / "work", tmp_path)
-    assert "k-secret" not in env.values() and not any(k.startswith("SIM_LLM") for k in env)
+    assert "k-secret" not in env.values() and "SIM_LLM_URL" not in env and "SIM_LLM_KEY" not in env
+    assert env["SIM_LLM_SLOTS"] == "3"  # 排隊的位子數不是祕密，人物子程序要讀得到
     got = json.loads(Path(env["SIM_KEY_FILE"]).read_text(encoding="utf-8"))
     assert got["llm_url"] == "https://h200.example:9000/v1" and got["llm_key"] == "k-secret"
 
@@ -140,3 +143,25 @@ def test_brain_decides_through_h200(server, tmp_path, monkeypatch):
     act = b.decide({"kind": "panel", "modules": ["行事曆"]})
     assert act["do"] == "press" and act["name"] == "行事曆"
     assert b.usage()["model"] == "qwen3:32b" and b.usage()["calls"] == 1
+
+
+def test_repeating_the_same_move_gets_one_nudge_per_step(server, tmp_path, monkeypatch):
+    """qwen3 試跑時 13% 相鄰兩步一模一樣：連第三次一樣就提醒一次，換了就照新的做；提醒每段最多 3 次。"""
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    same = '{"think": "再按一次", "do": "press", "name": "工作坊"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1", "name": "小明"})
+    server["reply"] = same
+    for _ in range(2):
+        assert b.decide({"kind": "panel"})["do"] == "press"
+    assert len(server["seen"]) == 2
+    server["replies"] = [same, '{"think": "換看原始碼", "do": "view_code", "name": "工作坊"}']
+    act = b.decide({"kind": "panel"})
+    assert act["do"] == "view_code" and len(server["seen"]) == 4
+    assert "一模一樣" in server["seen"][3]["body"]["messages"][-1]["content"]
+    assert b.usage()["repeat_nudge"] == 1
+    for _ in range(6):  # 一直回一樣的：提醒最多 3 次，之後照它做
+        b.decide({"kind": "panel"})
+    assert b.usage()["repeat_nudge"] <= 3

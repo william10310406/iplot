@@ -231,7 +231,7 @@ def report(day: dict, personas: list[dict], sess: dict, traj: list[dict], audits
            f"花費 {day['usd']} 美元（生人物 {day['persona_gen_usd']}、抽查 {day.get('audit_usd', 0)}），停下原因：{day['stop']}。",
            f"新人物 {len(personas)} 人（描述太像丟掉 {day['dedup']['personas_dropped']} 人），"
            f"跑了 {len(traj)} 段；軌跡跟已收的太像、不進訓練 {day['dedup']['runs_dropped']} 段；"
-           f"Sonnet 抽查判不合理、不進訓練 {day['dedup'].get('audit_dropped', 0)} 段；"
+           f"{day.get('auditor', 'Sonnet')} 抽查判不合理、不進訓練 {day['dedup'].get('audit_dropped', 0)} 段；"
            f"壞掉或逾時、不進訓練 {day['dedup'].get('broken_dropped', 0)} 段。",
            f"收進訓練：{day['train']['personas']} 人、{day['train']['runs']} 段、{day['train']['steps']} 步，在 `{day['train']['folder']}`。",
            f"「沒見過的人」考卷：今天 {day['heldout']['personas']} 人、{day['heldout']['runs']} 段，在 `{day['heldout']['folder']}`"
@@ -245,7 +245,7 @@ def report(day: dict, personas: list[dict], sess: dict, traj: list[dict], audits
            f"今天出現 {len({t['pattern'] for t in traj})} 種操作模式，其中 {day['new_patterns']} 種以前沒出現過"
            f"（相似度 {SAME} 以上算同一種；同一種最多收 {KEEP} 段）。", "",
            *(module_report(mods, len(personas)) if mods else []),
-           "## Sonnet 抽查", ""]
+           f"## {day.get('auditor', 'Sonnet')} 抽查", ""]
     ok = sum(x.get("reasonable") == "yes" for x in audits)
     co = sum(x.get("consistent") == "yes" for x in audits)
     out += [f"抽 {len(audits)} 人：合理 {ok}、跟描述一致 {co}。", ""]

@@ -93,12 +93,19 @@ class ClaudeBrain:
         else:
             prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{shown}"
         action = None
-        refused = False
+        refused = nudged = False
         for _ in range(2):
             text, refused = self._ask(prompt)
             if refused:
                 break
             action = _parse(text)
+            if (action is not None and not nudged and _same_again(self.history, action)
+                    and self.tokens.get("repeat_nudge", 0) < 3):  # 有上限：真的一直按同一顆也是一種人
+                nudged = True
+                self.tokens["repeat_nudge"] = self.tokens.get("repeat_nudge", 0) + 1
+                prompt = _more(prompt, "\n\n（你已經連續好幾次做一模一樣的事，畫面也沒變。照你的習慣換個做法：看原始碼、換別的模組、"
+                                       "去回報與討論問，或真的放棄就 {\"do\":\"quit\"}。）")
+                continue
             if action is not None:
                 break
             self.tokens["bad_json"] += 1
@@ -108,7 +115,7 @@ class ClaudeBrain:
             thought = _think_only(text) if not refused else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
-                            f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code', 'wish')}, ensure_ascii=False)}")
+                            f"{action.get('think', '')} → {_move(action)}")
         return action
 
     def _ask(self, prompt: str) -> tuple[str, bool]:
@@ -155,6 +162,16 @@ class LocalBrain(ClaudeBrain):
         self.tokens["input"] += u.get("prompt_tokens", 0)
         self.tokens["output"] += u.get("completion_tokens", 0)
         return out["choices"][0]["message"].get("content") or "", False
+
+
+def _move(action: dict) -> str:
+    return json.dumps({k: v for k, v in action.items() if k not in ("think", "code", "wish")}, ensure_ascii=False)
+
+
+def _same_again(history: list[str], action: dict, n: int = 2) -> bool:
+    """這一步跟前 n 步的動作一字不差（H200 的 qwen3 試跑時 13% 相鄰兩步一樣，有人 10 步都在講同一句）。"""
+    move = " → " + _move(action)
+    return len(history) >= n and all(h.endswith(move) for h in history[-n:])
 
 
 def _screen_first(shown: str, recent: str) -> list[dict]:
