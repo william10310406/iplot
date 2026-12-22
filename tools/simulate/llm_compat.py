@@ -9,7 +9,6 @@ ChatClient 長得像 anthropic.Anthropic 用到的那一小塊：client.messages
   SIM_LLM_SLOTS  同一台機器上最多幾個請求同時送（跨程序排隊），預設 2：H200 上還跑著 William 別的專案，不要搶
 """
 
-import fcntl
 import http.client
 import json
 import os
@@ -24,6 +23,33 @@ from types import SimpleNamespace
 THINK = re.compile(r"<think>.*?(</think>|$)", re.S)
 LANG = "請一律用台灣繁體中文回答（JSON 的鍵照題目要求的英文）。"
 RETRY = (429, 500, 502, 503, 504)
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
+
+def try_lock(f) -> bool:
+    """不等待地鎖住整個檔；別的程序鎖著就回 False。"""
+    try:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        return False
+    return True
+
+
+def unlock(f) -> None:
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_UN)
+    else:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def strip_think(text: str) -> str:
@@ -60,9 +86,7 @@ class _Slot:
         while True:
             for i in range(self.n):
                 f = open(self.folder / f"{i}.lock", "a")  # noqa: SIM115  鎖要一直開著到 __exit__
-                try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
+                if not try_lock(f):
                     f.close()
                     continue
                 self.f = f
@@ -70,7 +94,7 @@ class _Slot:
             time.sleep(0.2)
 
     def __exit__(self, *exc):
-        fcntl.flock(self.f, fcntl.LOCK_UN)
+        unlock(self.f)
         self.f.close()
 
 

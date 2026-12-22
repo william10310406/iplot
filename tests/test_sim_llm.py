@@ -81,16 +81,14 @@ def test_busy_server_is_retried_then_gives_up(server, tmp_path, monkeypatch):
 
 
 def test_requests_queue_on_slots_across_callers(tmp_path):
-    import fcntl
-
-    held = open(tmp_path / "0.lock", "a")  # noqa: SIM115  另一個程序正佔著唯一的位子
-    fcntl.flock(held, fcntl.LOCK_EX)
+    held = open(tmp_path / "0.lock", "a")  # noqa: SIM115  另一個呼叫端正佔著唯一的位子
+    assert llm_compat.try_lock(held)
     got = []
     t = threading.Thread(target=lambda: got.append(llm_compat._Slot(1, tmp_path).__enter__()))
     t.start()
     t.join(0.5)
     assert not got  # 還在排隊
-    fcntl.flock(held, fcntl.LOCK_UN)
+    llm_compat.unlock(held)
     held.close()
     t.join(5)
     assert got
@@ -123,7 +121,10 @@ def test_daily_uses_one_free_model_when_h200_is_set(monkeypatch):
     import subprocess
 
     code = "import daily; print(daily.WRITER, daily.AUDITOR, daily.cost({'model': daily.WRITER, 'input': 9, 'output': 9}))"
-    env = {"SIM_LLM_URL": "https://h200.example:9000/v1", "SIM_LLM_MODEL": "qwen3:32b", "PATH": "/usr/bin:/bin"}
+    import os
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SIM_LLM")}
+    env |= {"SIM_LLM_URL": "https://h200.example:9000/v1", "SIM_LLM_MODEL": "qwen3:32b"}
     out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1] / "tools/simulate", env=env,
                          capture_output=True, text=True, check=True).stdout.split()
     assert out == ["qwen3:32b", "qwen3:32b", "0.0"]
