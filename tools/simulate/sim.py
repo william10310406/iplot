@@ -486,7 +486,7 @@ def _drop_secrets() -> None:
 def risky(name: str) -> bool:
     """像憑證或 API 網址的環境變數名字（daily.py 給子程序的環境也用這個濾）。"""
     return any(w in name.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL",
-                                           "ANTHROPIC"))
+                                           "ANTHROPIC", "SIM_LLM"))
 
 
 def _load_own(sandbox: Path, rec: Recorder) -> None:

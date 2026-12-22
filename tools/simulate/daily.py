@@ -42,6 +42,9 @@ MIN_AUDITS = 6  # 抽查到這麼多段以上，才用不合理的比例決定�
 WRITER, AUDITOR = "claude-haiku-5-5", "claude-sonnet-5-5"  # 生人物與大多數大腦用便宜的，抽查與少數大腦用另一個
 TOKENS = ("input", "output", "cache_read", "cache_write")
 PRICE = {WRITER: (0.10, 0.50, 0.01, 0.125), AUDITOR: (2.0, 10.0, 0.10, 2.5)}  # 每百萬 token：輸入、輸出、讀快取、寫快取
+if os.environ.get("SIM_LLM_URL"):  # 改用 H200（OpenAI 相容）：生人物、大腦、抽查都是同一個模型，不花錢，只照時間停
+    WRITER = AUDITOR = os.environ.get("SIM_LLM_MODEL") or "qwen3:32b"
+    PRICE = {WRITER: (0.0, 0.0, 0.0, 0.0)}
 
 
 def cost(usage: dict | None) -> float:
@@ -143,7 +146,8 @@ def child_env(work: Path, secret_dir: Path) -> dict:
     fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         json.dump({"key": os.environ.get("SIM_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY"),
-                   "base": os.environ.get("SIM_ANTHROPIC_BASE_URL")}, out)
+                   "base": os.environ.get("SIM_ANTHROPIC_BASE_URL"), "llm_url": os.environ.get("SIM_LLM_URL"),
+                   "llm_key": os.environ.get("SIM_LLM_KEY"), "llm_model": os.environ.get("SIM_LLM_MODEL")}, out)
     return {k: v for k, v in os.environ.items() if not risky(k)} | {"SIM_SANDBOX": str(work / "sandbox"),
                                                                      "SIM_KEY_FILE": str(f)}
 
@@ -310,7 +314,7 @@ class Day:
     def wave(self, model: str) -> bool:
         a, rng = self.a, self.rng
         self.waves += 1
-        fresh = self.new_people(SONNET_WAVE if model == AUDITOR else a.wave)
+        fresh = self.new_people(SONNET_WAVE if model == AUDITOR != WRITER else a.wave)
         if not fresh:
             self.stop = "生不出新人物"
             return False

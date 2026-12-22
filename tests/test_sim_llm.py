@@ -1,0 +1,141 @@
+"""模擬改用 OpenAI 相容伺服器（H200 的 qwen3）：介面跟 Claude 的一樣、去掉 <think>、排隊重試、金鑰不進子程序環境。"""
+
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "tools/simulate"))
+import daily  # noqa: E402
+import gen_personas  # noqa: E402
+import llm_compat  # noqa: E402
+
+
+@pytest.fixture
+def server():
+    """假的 chat completions：先回 status 清單裡的錯，之後回 reply；記下收到的每個請求。"""
+    state = {"status": [], "reply": "好", "seen": []}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state["seen"].append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+            code = state["status"].pop(0) if state["status"] else 200
+            out = {"choices": [{"message": {"content": state["reply"]}, "finish_reason": "stop"}],
+                   "usage": {"prompt_tokens": 11, "completion_tokens": 7}} if code == 200 else {"error": "忙"}
+            data = json.dumps(out).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    state["url"] = f"http://127.0.0.1:{srv.server_port}/v1"
+    yield state
+    srv.shutdown()
+
+
+def _client(server, tmp_path, monkeypatch, **kw):
+    monkeypatch.setattr(llm_compat.time, "sleep", lambda s: None)
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    return llm_compat.ChatClient({"llm_url": server["url"], "key": "k-test", "model": "qwen3:32b"}, **kw)
+
+
+def test_answers_look_like_claude_and_think_is_removed(server, tmp_path, monkeypatch):
+    server["reply"] = '<think>\n想很久\n</think>\n{"do": "quit"}'
+    c = _client(server, tmp_path, monkeypatch)
+    r = c.messages.create(model="claude-haiku-5-5", max_tokens=50, output_config={"effort": "low"},
+                          system=[{"type": "text", "text": "規則", "cache_control": {"type": "ephemeral"}}],
+                          messages=[{"role": "user", "content": [{"type": "text", "text": "畫面"}]}])
+    assert "".join(b.text for b in r.content if b.type == "text") == '{"do": "quit"}'
+    assert (r.usage.input_tokens, r.usage.output_tokens, r.stop_reason) == (11, 7, "end_turn")
+    sent = server["seen"][0]
+    assert sent["path"] == "/v1/chat/completions" and sent["auth"] == "Bearer k-test"
+    msgs = sent["body"]["messages"]
+    assert sent["body"]["model"] == "qwen3:32b"  # 呼叫端寫 Claude 的名字也一律用設定的模型
+    assert msgs[0]["role"] == "system" and "規則" in msgs[0]["content"] and "台灣繁體中文" in msgs[0]["content"]
+    assert msgs[1] == {"role": "user", "content": "畫面\n/no_think"}
+
+
+def test_unclosed_think_is_dropped():
+    assert llm_compat.strip_think("<think>寫到一半被截斷") == ""
+    assert llm_compat.strip_think("沒有思考") == "沒有思考"
+
+
+def test_busy_server_is_retried_then_gives_up(server, tmp_path, monkeypatch):
+    server["status"] = [503, 429]
+    c = _client(server, tmp_path, monkeypatch)
+    assert c.messages.create(messages=[{"role": "user", "content": "嗨"}]).content[0].text == "好"
+    assert len(server["seen"]) == 3
+    server["status"] = [401]  # 金鑰錯不重試
+    with pytest.raises(llm_compat.HTTPError) as e:
+        c.messages.create(messages=[{"role": "user", "content": "嗨"}])
+    assert e.value.status == 401 and len(server["seen"]) == 4
+
+
+def test_requests_queue_on_slots_across_callers(tmp_path):
+    import fcntl
+
+    held = open(tmp_path / "0.lock", "a")  # noqa: SIM115  另一個程序正佔著唯一的位子
+    fcntl.flock(held, fcntl.LOCK_EX)
+    got = []
+    t = threading.Thread(target=lambda: got.append(llm_compat._Slot(1, tmp_path).__enter__()))
+    t.start()
+    t.join(0.5)
+    assert not got  # 還在排隊
+    fcntl.flock(held, fcntl.LOCK_UN)
+    held.close()
+    t.join(5)
+    assert got
+    got[0].__exit__(None, None, None)
+
+
+def test_make_client_switches_to_h200_only_when_configured(monkeypatch):
+    monkeypatch.delenv("SIM_LLM_URL", raising=False)
+    assert llm_compat.settings() is None
+    c = gen_personas.make_client({"llm_url": "https://h200.example:9000/v1", "llm_key": "k", "llm_model": "m"})
+    assert isinstance(c, llm_compat.ChatClient) and c.model == "m" and c.key == "k"
+
+
+def test_h200_key_goes_to_the_private_file_not_the_child_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIM_LLM_URL", "https://h200.example:9000/v1")
+    monkeypatch.setenv("SIM_LLM_KEY", "k-secret")
+    env = daily.child_env(tmp_path / "work", tmp_path)
+    assert "k-secret" not in env.values() and not any(k.startswith("SIM_LLM") for k in env)
+    got = json.loads(Path(env["SIM_KEY_FILE"]).read_text(encoding="utf-8"))
+    assert got["llm_url"] == "https://h200.example:9000/v1" and got["llm_key"] == "k-secret"
+
+
+def test_free_model_is_priced_at_zero_but_still_needs_a_name():
+    assert daily.cost({"model": "random", "input": 5}) == 0.0
+    with pytest.raises(ValueError):
+        daily.cost({"model": "qwen3:32b", "input": 5})  # 沒設 SIM_LLM_URL 時不認得它：不猜價錢
+
+
+def test_daily_uses_one_free_model_when_h200_is_set(monkeypatch):
+    import subprocess
+
+    code = "import daily; print(daily.WRITER, daily.AUDITOR, daily.cost({'model': daily.WRITER, 'input': 9, 'output': 9}))"
+    env = {"SIM_LLM_URL": "https://h200.example:9000/v1", "SIM_LLM_MODEL": "qwen3:32b", "PATH": "/usr/bin:/bin"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1] / "tools/simulate", env=env,
+                         capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["qwen3:32b", "qwen3:32b", "0.0"]
+
+
+def test_brain_decides_through_h200(server, tmp_path, monkeypatch):
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    server["reply"] = '<think>嗯</think>{"think": "先看看", "do": "press", "name": "行事曆"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1", "name": "小明"})
+    act = b.decide({"kind": "panel", "modules": ["行事曆"]})
+    assert act["do"] == "press" and act["name"] == "行事曆"
+    assert b.usage()["model"] == "qwen3:32b" and b.usage()["calls"] == 1
