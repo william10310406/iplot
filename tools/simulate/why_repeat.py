@@ -315,8 +315,8 @@ def run_item(p: Probe, it: dict, persona: dict, seed: int, mutes: dict) -> list[
         head = c.get("head", "你最近做過的事")
         text, off, probs = ask(c["lines"], head)
         row = {"item": it["id"], "persona": it["persona"], "cond": name, "k": c["k"], "p": probs[names.index(c["target"])],
-               "p0": base[names.index(c["target"])], "p_quit": probs[-1], "top": (names + ["quit"])[probs.index(max(probs))]
-               == c["target"]}
+               "p0": base[names.index(c["target"])], "p_quit": probs[-1], "p_own": probs[names.index(own)],
+               "top": (names + ["quit"])[probs.index(max(probs))] == c["target"], "top_own": max(probs) == probs[names.index(own)]}
         if "thought" in c:
             row["p_thought"] = probs[names.index(c["thought"])]
             row["p0_thought"] = base[names.index(c["thought"])]
