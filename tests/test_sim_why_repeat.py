@@ -54,3 +54,10 @@ def test_report_contrast_sign():
     rows.append({"item": "a", "cond": "planted/rep/0", "k": 0, "p": 0.1, "p0": 0.1})
     c = why_report.contrasts(rows)
     assert c["planted k=3 重複 − 沒有歷史"][0] > 0 > c["planted k=3 改白話 − 原樣"][0]
+
+
+def test_goal_arms_change_only_the_task():
+    me = {"id": "p", "habits": "慢慢來", "today": "a", "tasks": ["a", "b"]}
+    assert w.system_text(me, 1) != w.system_text(me, 0)
+    swapped, gone = w.brief_text(w.with_today(me, "換成別的事")), w.brief_text(w.with_today(me, None))
+    assert "換成別的事" in swapped and "慢慢來" in swapped and "慢慢來" in gone and '"today"' not in gone

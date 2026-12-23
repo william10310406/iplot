@@ -69,7 +69,10 @@ def user_text(view: dict, lines: list[str], head: str = "你最近做過的事")
 
 def system_text(persona: dict, task: int = 0) -> str:
     tasks = persona.get("tasks") or [persona["today"]]  # 跟 sim._with_task 一樣：大腦只看到這一件事
-    persona = {k: v for k, v in persona.items() if k != "tasks"} | {"today": tasks[task % len(tasks)], "task": task % len(tasks)}
+    return brief_text({k: v for k, v in persona.items() if k != "tasks"} | {"today": tasks[task % len(tasks)], "task": task % len(tasks)})
+
+
+def brief_text(persona: dict) -> str:
     b = brain.ClaudeBrain.__new__(brain.ClaudeBrain)
     b.start(persona)
     return llm_compat.flat(b.system) + "\n\n" + llm_compat.LANG
@@ -140,6 +143,47 @@ def run_real(p: "Probe", it: dict, persona: dict, mutes: dict) -> dict:
         row["p"][tag] = softmax(p.score(acts))[names.index(it["last"])]
         p.off = {}
     return row
+
+
+def with_today(persona: dict, today: str | None) -> dict:
+    """同一個人，換掉（或拿掉）今天要做的事。"""
+    p = {k: v for k, v in persona.items() if k not in ("tasks", "today")}
+    return p | {"today": today} if today is not None else p
+
+
+def run_goal(p: "Probe", it: dict, persona: dict, other: dict, seed: int) -> list[dict]:
+    """它想按的那個，是跟著「今天要做的事」走，還是只看畫面？歷史不動，只換任務、人物或模組的排列。
+    如果是目標在帶，換任務之後 p_own 要明顯掉；如果換了別人的任務還是按同一個，那只是畫面上的偏好。"""
+    names, view = it["names"], it["view"]
+    acts = [press(n) for n in names] + [QUIT]
+    tasks = persona.get("tasks") or [persona["today"]]
+    mine = with_today(persona, tasks[it["task"] % len(tasks)])
+    theirs = (other["persona"].get("tasks") or [other["persona"]["today"]])
+    their_today = theirs[other["task"] % len(theirs)]
+
+    def ask(who, lines, v=view):
+        p.load(p.prompt(brief_text(who), user_text(v, lines))[1])
+        return softmax(p.score(acts))
+
+    base = ask(mine, [])
+    own = names[max(range(len(names)), key=lambda i: base[i])]
+    order = sorted(names)
+    random.Random(f"{seed}/{it['id']}").shuffle(order)
+    target = next(n for n in order if n != own and base[names.index(n)] < 0.01 and n not in own and own not in n)
+    mixed = list(view["modules"])
+    random.Random(f"order/{seed}/{it['id']}").shuffle(mixed)
+    arms = {"same": (mine, view), "other_task": (with_today(persona, their_today), view), "no_task": (with_today(persona, None), view),
+            "other_person": (with_today(other["persona"], their_today), view), "shuffled": (mine, view | {"modules": mixed}),
+            "task_names_target": (with_today(persona, f"打開「{target}」看看"), view)}
+    rows = []
+    for tag, (who, v) in arms.items():
+        for hist, lines in (("none", []), ("own3", [line(own)] * 3), ("target3", [line(target)] * 3)):
+            q = ask(who, lines, v)
+            best = q.index(max(q))
+            rows.append({"item": it["id"], "arm": tag, "hist": hist, "own": own, "target": target, "p_own": q[names.index(own)],
+                         "p_target": q[names.index(target)], "p_quit": q[-1], "top": (names + ["quit"])[best],
+                         "own_in_task": own in str(who.get("today") or "")})
+    return rows
 
 
 class Probe:
@@ -340,12 +384,14 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=40)
     ap.add_argument("--real", type=int, default=60, help="試跑裡真的重複／沒重複的片段共幾段")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--goal", action="store_true", help="只跑「換任務」那一組（run_goal）")
+    ap.add_argument("--fp32", action="store_true", help="整個模型用 32 位元（4B 以下放得進 20GB）")
     ap.add_argument("--bits4", action="store_true", help="4-bit 載入（14B 才放得進 20GB）")
     a = ap.parse_args(argv)
     import torch  # noqa: PLC0415
     from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: PLC0415
 
-    kw = {"torch_dtype": torch.bfloat16, "attn_implementation": "eager"}
+    kw = {"torch_dtype": torch.float32 if a.fp32 else torch.bfloat16, "attn_implementation": "eager"}
     if a.bits4:
         from transformers import BitsAndBytesConfig  # noqa: PLC0415
         kw["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
@@ -355,6 +401,15 @@ def main(argv=None):
     todo = items(a.trace, people, a.n, a.seed)
     with torch.inference_mode():
         p = Probe(model, AutoTokenizer.from_pretrained(a.model))
+        if a.goal:
+            rows = []
+            for n, it in enumerate(todo):
+                other = todo[(n + 1) % len(todo)]
+                p.cache, p.ids = None, []
+                rows += run_goal(p, it, people[it["persona"]], {"persona": people[other["persona"]], "task": other["task"]}, a.seed)
+                print(f"{n + 1}/{len(todo)} {it['id']}", flush=True)
+                a.out.write_text(json.dumps({"model": a.model, "goal": rows}, ensure_ascii=False), encoding="utf-8")
+            return
         ind = p.induction()
         mutes = {}
         for frac in (0.01, 0.03):

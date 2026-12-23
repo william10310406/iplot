@@ -85,11 +85,34 @@ def report(d: dict) -> str:
     return "\n".join(out)
 
 
+def goal_report(d: dict) -> str:
+    """換任務那一組：每種改法、每種歷史底下，原本想按的那個還有多少機率；區間以題目重抽。"""
+    rows = d["goal"]
+    out = [f"# {d['model']}：換任務（{len({r['item'] for r in rows})} 題）", "",
+           "| 改了什麼 | 歷史 | n | 原本想按的 p | 指名的那個 p | 最想按的還是原本那個 | p(離開) | 跟沒改比（原本想按的，對數勝算） |", "|---" * 8 + "|"]
+    base = {(r["item"], r["hist"]): r["p_own"] for r in rows if r["arm"] == "same"}
+    groups: dict[tuple, list[dict]] = {}
+    for r in rows:
+        groups.setdefault((r["arm"], r["hist"]), []).append(r)
+    for (arm, hist), rs in groups.items():
+        gap = interval([logit(r["p_own"]) - logit(base[r["item"], hist]) for r in rs])
+        out.append(f"| {arm} | {hist} | {len(rs)} | {mean([r['p_own'] for r in rs]):.3f} | {mean([r['p_target'] for r in rs]):.3f} | "
+                   f"{mean([float(r['top'] == r['own']) for r in rs]):.2f} | {mean([r['p_quit'] for r in rs]):.3f} | {gap} |")
+    picks: dict[str, int] = {}
+    for r in rows:
+        if (r["arm"], r["hist"]) == ("same", "none"):
+            picks[r["own"]] = picks.get(r["own"], 0) + 1
+    named = sum(r["own_in_task"] for r in rows if (r["arm"], r["hist"]) == ("same", "none"))
+    top = sorted(picks.items(), key=lambda kv: -kv[1])[:8]
+    return "\n".join([*out, "", f"原本想按的是哪些模組：{top}；其中 {named} 題任務裡就寫著那個名字。"])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("files", nargs="+", type=Path)
     for f in ap.parse_args(argv).files:
-        print(report(json.loads(f.read_text(encoding="utf-8"))) + "\n")
+        d = json.loads(f.read_text(encoding="utf-8"))
+        print((goal_report(d) if "goal" in d else report(d)) + "\n")
 
 
 if __name__ == "__main__":
