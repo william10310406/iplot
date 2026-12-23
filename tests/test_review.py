@@ -262,8 +262,9 @@ def test_workshop_pr_reviews_the_modules_it_touches(tmp_path, monkeypatch):
     ([("T2", "tests/test_a.py", "test_x")], [], False, "", False, 1),          # 刪了測試：沒有金鑰也擋
     ([("T2", "tests/test_a.py", "test_x")], ["審查-已確認"], False, "", False, 0),  # William 放行
     ([("T2", "tests/test_a.py", "test_x")], [], True, "", False, 1),           # fork 來的也擋
-    ([], [], True, "", False, 0),
-    ([], [], False, "", False, 0),
+    ([], [], True, "", False, 1),                                              # fork 來的：Claude 沒看過，等 William（D203）
+    ([], ["審查-已確認"], True, "", False, 0),
+    ([], [], False, "", False, 1),                                             # 別人的 PR 沒有金鑰：沒審成，不能綠
     ([], [], False, "k", True, 1),                                             # Claude 說「嚴重」
     ([], ["審查-已確認"], False, "k", True, 0),
 ])
@@ -656,19 +657,20 @@ FINDING = {"severity": "嚴重", "category": "資訊安全", "file": "a.py", "li
 
 
 def _main_pr(tmp_path, monkeypatch, name, *, draft=False, action="opened", body="", spent=0.0, claude=None,
-             labels=(), guarded=()):
+             labels=(), guarded=(), author="someone", fork=False, key="k"):
     """跑一次 main_pr，回（結束碼, 貼出去的留言, 叫了 Claude 幾次）。body 是機器人原本那則留言的內容。"""
     import types
     cr = _cr(name)
     fake = types.SimpleNamespace(findings=lambda base: list(guarded), markdown=lambda found: "守門\n")
     monkeypatch.setitem(__import__("sys").modules, "review_tests", fake)
     event = {"action": action, "pull_request": {"number": 7, "title": "t", "body": "b", "draft": draft,
-                                                "base": {"sha": "abc"}, "head": {"sha": "def", "repo": {"full_name": "o/r"}},
+                                                "user": {"login": author}, "base": {"sha": "abc"},
+                                                "head": {"sha": "def", "repo": {"full_name": "someone/r" if fork else "o/r"}},
                                                 "labels": [{"name": n} for n in labels]}}
     (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     monkeypatch.delenv("IPLOT_REVIEW_RECORD", raising=False)
     monkeypatch.delenv("IPLOT_REVIEW_DAILY_USD", raising=False)
     monkeypatch.setattr(cr, "rule_layer_markdown", lambda base: "規則層\n")
@@ -698,6 +700,33 @@ def test_draft_pr_runs_only_the_rule_layer(tmp_path, monkeypatch):
     assert (code, calls) == (1, 0)  # 草稿也照樣擋刪測試
     code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_ready", action="ready_for_review")
     assert (code, calls) == (0, 1)
+
+
+def test_the_owners_own_pr_never_asks_claude(tmp_path, monkeypatch):
+    """William 自己的 PR（含 Claude 用他的帳號開的）不叫 Claude（D203）：有沒有金鑰、是不是草稿都一樣，規則層與測試守門照擋。"""
+    me = "william10310406"
+    code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_own", author=me)
+    assert (code, calls) == (0, 0) and "自己的 PR" in comments[0]
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_own_draft", author=me, draft=True, key="")
+    assert (code, calls) == (0, 0)
+    code, _, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_own_guard", author=me,
+                                 guarded=[("T2", "tests/test_a.py", "test_x")])
+    assert (code, calls) == (1, 0)
+
+
+def test_other_peoples_prs_wait_for_william(tmp_path, monkeypatch):
+    """別人的 PR 沒經過 Claude 就不能綠（以前沒金鑰或 fork 來的會直接綠）；William 看過貼標籤才放行。"""
+    code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_other", key="")
+    assert (code, calls) == (1, 0) and "先不合併" in comments[0]
+    code, _, _, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_other_ok", key="", labels=["審查-已確認"])
+    assert code == 0
+    code, comments, calls, _ = _main_pr(tmp_path, monkeypatch, "iplot_cr_fork", fork=True, author="william10310406")
+    assert (code, calls, comments) == (1, 0, [])  # fork 的 token 不能留言；帳號對、庫不對也不算自己的
+
+
+def test_review_job_has_no_paid_key():
+    body = (ROOT / ".github" / "workflows" / "審查.yml").read_text(encoding="utf-8")
+    assert "secrets." not in body
 
 
 def test_same_content_reuses_the_signed_result(tmp_path, monkeypatch):

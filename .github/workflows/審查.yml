@@ -1,6 +1,8 @@
 name: 審查
 
 # 審查機器人（D188）：規則層（tools/review.py）＋ Claude 層（tools/claude_review.py），結果貼成 PR 上的一則留言。
+# 只審別人的程式（D203）：William 自己的 PR 只跑規則層與測試守門；別人的 PR 先紅，William 看過貼標籤才放行。
+# 這裡不放任何付費金鑰，所以在這個庫 Claude 層不會真的跑；要它自動審別人的 PR，把金鑰接回下面的 env。
 # 規則層的「新問題」由 CI 的 pytest（tests/test_review.py）擋；這裡的 Claude 層只有「嚴重」會讓這個 job 紅。
 # 誤判：William 貼「審查-已確認」標籤，這個 job 會因為 labeled 事件重跑而放行。
 on:
@@ -29,7 +31,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "anthropic>=2.15,<3"
       # 程式用 base 那一份跑：PR 的程式碰不到金鑰，改 tools/ 也改不到這次審它的守門（D190）。
       # 這個 workflow 檔本身是 PR 那一份（pull_request 的規矩），所以改到 .github/workflows/ 的 PR 不自動合併，要 William 說好（AGENTS.md 第 20 條）。
       # 審查的結果先記在檔裡，等訓練紀錄上傳完，最後一步才照它決定紅綠（D191）：不用 if，擋下來的那幾次也有紀錄。
@@ -39,7 +40,6 @@ jobs:
           python "$RUNNER_TEMP/base/tools/claude_review.py" --pr || code=$?
           echo "$code" > "$RUNNER_TEMP/review-exit"
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           IPLOT_REVIEW_ROOT: ${{ github.workspace }}
