@@ -6,7 +6,9 @@ ChatClient 長得像 anthropic.Anthropic 用到的那一小塊：client.messages
   SIM_LLM_URL    https://主機:埠/v1（網址只放本機，不寫進 repo）
   SIM_LLM_KEY    金鑰
   SIM_LLM_MODEL  模型名，預設 qwen3:32b
-  SIM_LLM_SLOTS  同一台機器上最多幾個請求同時送（跨程序排隊），預設 2：H200 上還跑著 William 別的專案，不要搶
+  SIM_LLM_SLOTS  同一台機器上最多幾個請求同時送（跨程序排隊），預設 1：H200 上還跑著 William 別的專案，不要搶
+  SIM_LLM_MAX_TOKENS  每個回答最長幾個 token，預設 1200（12/23 H200 滿載後資安專案要求；動作是一小段 JSON）
+  SIM_LLM_TIMEOUT     每個請求最多等幾秒，預設 120；逾時不重送（對方可能還在生，重送會在 H200 上疊好幾份）
 """
 
 import http.client
@@ -98,15 +100,20 @@ class _Slot:
         self.f.close()
 
 
+MAX_TOKENS = int(os.environ.get("SIM_LLM_MAX_TOKENS", "1200"))
+TIMEOUT = float(os.environ.get("SIM_LLM_TIMEOUT", "120"))
+
+
 class ChatClient:
-    def __init__(self, cfg: dict, timeout: float = 300, tries: int = 4):
+    def __init__(self, cfg: dict, timeout: float | None = None, tries: int = 4):
         u = urllib.parse.urlsplit(cfg["llm_url"].rstrip("/"))
         if u.scheme not in ("http", "https") or not u.hostname:
             raise SystemExit(f"SIM_LLM_URL 看不懂：要像 https://主機:埠/v1（收到的開頭是 {cfg['llm_url'][:12]}…）")
         self.u, self.key, self.model = u, cfg["key"], cfg["model"]
         self.path = u.path + "/chat/completions"
-        self.timeout, self.tries = timeout, tries
-        self.slots = int(os.environ.get("SIM_LLM_SLOTS", "2"))
+        self.timeout = timeout or float(os.environ.get("SIM_LLM_TIMEOUT", TIMEOUT))
+        self.tries = tries
+        self.slots = int(os.environ.get("SIM_LLM_SLOTS", "1"))
         self.messages = SimpleNamespace(create=self.create)
 
     def _post(self, body: dict) -> dict:
@@ -138,7 +145,8 @@ class ChatClient:
         if not think:
             msgs[-1]["content"] += "\n/no_think"  # qwen3：不要長篇思考，55 token/秒很寶貴
         temp = float(os.environ.get("SIM_LLM_TEMPERATURE", "0.8"))
-        body = {"model": self.model, "max_tokens": max(max_tokens, 6000) if think else max_tokens, "temperature": temp,
+        cap = int(os.environ.get("SIM_LLM_MAX_TOKENS", MAX_TOKENS))
+        body = {"model": self.model, "max_tokens": max(max_tokens, 6000) if think else min(max_tokens, cap), "temperature": temp,
                 "messages": msgs}
         out, wait = None, 5.0
         for i in range(self.tries):
@@ -149,6 +157,8 @@ class ChatClient:
             except HTTPError as e:
                 if e.status not in RETRY or i == self.tries - 1:
                     raise
+            except TimeoutError:
+                raise  # 逾時不重送：對方可能還在生，重送會在 H200 上疊好幾份
             except (OSError, http.client.HTTPException, json.JSONDecodeError):
                 if i == self.tries - 1:
                     raise

@@ -234,3 +234,34 @@ def test_history_with_thoughts_only(server, tmp_path, monkeypatch):
         b.decide({"kind": "panel"})
     sent = server["seen"][-1]["body"]["messages"][-1]["content"]
     assert "今天很忙再按一次" in sent and '"module": "開工"' not in sent.split("現在的畫面")[0]
+
+
+def test_each_request_has_a_length_cap_and_a_short_timeout(server, tmp_path, monkeypatch):
+    """資安專案 12/23：H200 滿載時，每個請求要有回答長度上限和逾時，排隊也預設只送 1 個。"""
+    monkeypatch.delenv("SIM_LLM_MAX_TOKENS", raising=False)
+    monkeypatch.delenv("SIM_LLM_TIMEOUT", raising=False)
+    monkeypatch.delenv("SIM_LLM_SLOTS", raising=False)
+    c = _client(server, tmp_path, monkeypatch)
+    c.messages.create(max_tokens=16000, messages=[{"role": "user", "content": "嗨"}])
+    assert server["seen"][-1]["body"]["max_tokens"] == llm_compat.MAX_TOKENS
+    assert c.timeout == llm_compat.TIMEOUT <= 120 and c.slots == 1
+    monkeypatch.setenv("SIM_LLM_MAX_TOKENS", "300")
+    c.messages.create(max_tokens=2000, messages=[{"role": "user", "content": "嗨"}])
+    assert server["seen"][-1]["body"]["max_tokens"] == 300
+
+
+def test_a_timed_out_request_is_not_sent_again(tmp_path, monkeypatch):
+    """逾時代表對方可能還在生：不重送，免得同一題在 H200 上疊好幾份。"""
+    c = llm_compat.ChatClient({"llm_url": "http://127.0.0.1:9/v1", "key": "", "model": "m"})
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(llm_compat.time, "sleep", lambda s: None)
+    sent = []
+
+    def slow(body):
+        sent.append(body)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(c, "_post", slow)
+    with pytest.raises(TimeoutError):
+        c.messages.create(messages=[{"role": "user", "content": "嗨"}])
+    assert len(sent) == 1
