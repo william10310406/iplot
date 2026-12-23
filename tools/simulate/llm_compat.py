@@ -7,7 +7,7 @@ ChatClient 長得像 anthropic.Anthropic 用到的那一小塊：client.messages
   SIM_LLM_KEY    金鑰
   SIM_LLM_MODEL  模型名，預設 qwen3:32b
   SIM_LLM_SLOTS  同一台機器上最多幾個請求同時送（跨程序排隊），預設 1：H200 上還跑著 William 別的專案，不要搶
-  SIM_LLM_MAX_TOKENS  每個回答最長幾個 token，預設 1200（12/23 H200 滿載後資安專案要求；動作是一小段 JSON）
+  SIM_LLM_MAX_TOKENS  每個回答最長幾個 token，預設 2500（12/23 資安專案要求；H200 不理這個值，真正擋的是 relay 邊收邊數。正常回答最長約 2,450，寫模組的程式最長）
   SIM_LLM_TIMEOUT     每個請求最多等幾秒，預設 120；逾時不重送（對方可能還在生，重送會在 H200 上疊好幾份）
 """
 
@@ -100,7 +100,7 @@ class _Slot:
         self.f.close()
 
 
-MAX_TOKENS = int(os.environ.get("SIM_LLM_MAX_TOKENS", "1200"))
+MAX_TOKENS = int(os.environ.get("SIM_LLM_MAX_TOKENS", "2500"))
 TIMEOUT = float(os.environ.get("SIM_LLM_TIMEOUT", "120"))
 
 
