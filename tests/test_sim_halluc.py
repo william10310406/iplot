@@ -118,3 +118,10 @@ def test_old_data_page_slips_use_the_same_ruler(tmp_path):
     rows = [_step(0, "start", view=page), _step(1, "fly", view=page), _step(2, "press", view=page, module="A")]
     m = _measure(tmp_path, rows)
     assert m["format_or_off_page"] == {"format": 1, "off_page": 1} and m["by_kind"]["invalid"]["rate"] == round(1 / 3, 4)
+
+
+def test_back_on_a_page_is_just_closing_it(tmp_path):
+    page = {"kind": "page", "title": "回報與討論", "logs": [], "methods": []}
+    rows = [_step(0, "back", view=page), _step(1, "quit")]
+    m = _measure(tmp_path, rows)
+    assert m["format_or_off_page"] == {"format": 0, "off_page": 0} and m["halluc_steps"] == 0

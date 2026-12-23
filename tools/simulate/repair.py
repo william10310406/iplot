@@ -92,7 +92,7 @@ def soft_kind(r: dict, nxt: dict | None) -> str | None:
     names = {str(m).split("(")[0].strip() for m in v.get("methods") or []}
     if do.split("(")[0].strip() in names:
         return "format"
-    return "off_page" if do in PANEL_DOS else None
+    return "off_page" if do in PANEL_DOS - {"back"} else None  # 頁面上的 back 是關頁（sim.py 不記）
 
 
 def _wrong_for_screen(r: dict) -> bool:
