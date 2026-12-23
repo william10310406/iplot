@@ -169,6 +169,15 @@ class Probe:
         t = self.torch.tensor([ids], device=self.model.device)
         return self.model(input_ids=t, past_key_values=self.cache, use_cache=True, **kw)
 
+    def _logp(self, hidden, want):
+        """最後一層的向量 → 指定那幾個字的 log 機率，用 32 位元算。bf16 的 logits 在 16～32 之間一格是 0.125，
+        直接用會讓十幾個字加起來差到 1 以上。字彙分段算，8B 才不會爆記憶體。"""
+        torch, head = self.torch, self.model.lm_head.weight
+        h = hidden.float()
+        parts = [h @ w.float().T for w in head.split(20000)]
+        full = torch.stack([x.logsumexp(-1) for x in parts]).logsumexp(0)
+        return (h * head[want].float()).sum(-1) - full
+
     def load(self, ids: list[int]) -> None:
         """讀進提示；跟上一個提示開頭一樣的部分不重算（同一題各條件只差最後的歷史）。"""
         from transformers import DynamicCache  # noqa: PLC0415
@@ -204,9 +213,11 @@ class Probe:
             mask[s:s + m, n - 1 + s:n - 1 + s + m] = torch.triu(mask[s:s + m, n - 1 + s:n - 1 + s + m], diagonal=1)
             flat += [self.ids[-1], *ids[:-1]]
             pos += range(n - 1, n - 1 + m)
-        lg = self._forward(flat, attention_mask=mask[None, None], position_ids=torch.tensor([pos], device=dev)).logits[0]
+        hid = self.model.model(input_ids=torch.tensor([flat], device=dev), past_key_values=self.cache, use_cache=True,
+                               attention_mask=mask[None, None],
+                               position_ids=torch.tensor([pos], device=dev)).last_hidden_state[0]
         want = torch.tensor([t for ids in seqs for t in ids], device=dev)
-        got = lg.float().log_softmax(-1)[torch.arange(total, device=dev), want].tolist()
+        got = self._logp(hid, want).tolist()
         out, s = [], 0
         for ids in seqs:
             out.append(sum(got[s:s + len(ids)]))
@@ -277,7 +288,7 @@ def pick_heads(ind: list[list[float]], frac: float, seed: int):
     return top, ctl
 
 
-def run_item(p: Probe, it: dict, persona: dict, rng: random.Random, mutes: dict) -> list[dict]:
+def run_item(p: Probe, it: dict, persona: dict, seed: int, mutes: dict) -> list[dict]:
     system, names = system_text(persona, it["task"]), it["names"]
     acts = [press(n) for n in names] + [QUIT]
 
@@ -294,9 +305,11 @@ def run_item(p: Probe, it: dict, persona: dict, rng: random.Random, mutes: dict)
     low = [names[i] for i in order[len(order) // 2:] if names[i] in alone]
     if own not in alone or not low:
         return []
-    planted = rng.choice(low)
-    rest = [n for n in names if n not in (own, planted)]
-    rng.shuffle(rest)
+    # 先照題目編號排好隨機順序，再挑第一個符合的：機率的小誤差不會換掉整題的目標
+    order = sorted(names)
+    random.Random(f"{seed}/{it['id']}").shuffle(order)
+    planted = next(n for n in order if n in low)
+    rest = [n for n in order if n not in (own, planted)]
     rows = []
     for name, c in conditions(own, planted, rest).items():
         head = c.get("head", "你最近做過的事")
@@ -340,7 +353,6 @@ def main(argv=None):
     model = AutoModelForCausalLM.from_pretrained(a.model, device_map="auto" if torch.cuda.is_available() else None, **kw)
     people = {x["id"]: x for x in json.loads(a.personas.read_text(encoding="utf-8"))}
     todo = items(a.trace, people, a.n, a.seed)
-    rng = random.Random(a.seed)
     with torch.inference_mode():
         p = Probe(model, AutoTokenizer.from_pretrained(a.model))
         ind = p.induction()
@@ -363,7 +375,7 @@ def main(argv=None):
         print(f"真實片段 {len(real)} 段", flush=True)
         for n, it in enumerate(todo):
             p.cache, p.ids = None, []
-            rows += run_item(p, it, people[it["persona"]], rng, mutes)
+            rows += run_item(p, it, people[it["persona"]], a.seed, mutes)
             print(f"{n + 1}/{len(todo)} {it['id']} 累計 {len(rows)} 列", flush=True)
             save()
 
