@@ -190,6 +190,12 @@ class SimView:
     def _recent_logs(self):
         return self.logs[-6:]
 
+    def _expect(self, a: dict, allowed: tuple) -> dict:
+        """這個畫面不收的 do：照原本的行為處理（多半當成取消），但記成 invalid，halluc.py 才算得到（之前只記主面板）。"""
+        if a.get("do") not in allowed:
+            self.rec.bad = "invalid"
+        return a
+
     # ── View 介面 ──
     def show(self, groups):
         self.groups = groups
@@ -201,21 +207,26 @@ class SimView:
         self.logs.append(f"錯誤：{self.core.describe(error) if self.core else error}")
 
     def ask(self, prompt, default=""):
-        a = self.decide({"kind": "ask", "prompt": prompt, "default": default, "logs": self._recent_logs()})
+        a = self._expect(self.decide({"kind": "ask", "prompt": prompt, "default": default, "logs": self._recent_logs()}),
+                         ("answer", "cancel"))
         return None if a.get("do") == "cancel" or a.get("text") is None else str(a.get("text"))
 
     def confirm(self, prompt):
         a = self.decide({"kind": "confirm", "prompt": prompt, "logs": self._recent_logs()})
+        if "yes" not in a:
+            self._expect(a, ("yes", "no"))
         return bool(a.get("yes", a.get("do") == "yes"))
 
     def choose_files(self):
         files = sorted(p for p in (Path.home() / "Documents").rglob("*") if p.is_file())[:30]
-        a = self.decide({"kind": "choose_files", "files": [str(p.relative_to(Path.home())) for p in files]})
+        a = self._expect(self.decide({"kind": "choose_files", "files": [str(p.relative_to(Path.home())) for p in files]}),
+                         ("pick", "cancel"))
         return [Path.home() / f for f in a.get("files", []) if (Path.home() / f).is_file()]
 
     def choose_folder(self):
         dirs = [p for p in Path.home().rglob("*") if p.is_dir() and ".Trash" not in p.parts][:30]
-        a = self.decide({"kind": "choose_folder", "folders": [str(p.relative_to(Path.home())) for p in dirs]})
+        a = self._expect(self.decide({"kind": "choose_folder", "folders": [str(p.relative_to(Path.home())) for p in dirs]}),
+                         ("pick", "cancel"))
         f = a.get("folder")
         return Path.home() / f if f and (Path.home() / f).is_dir() else None
 
@@ -234,10 +245,18 @@ class SimView:
             a = self.decide({"kind": "page", "title": title, "text": text, "methods": list(methods.values()),
                              "last_result": last, "logs": self._recent_logs()})
             if a.get("do") != "call" or a.get("method") not in methods:
-                if a.get("do") == "call":
+                do = a.get("do")
+                if do in ("close", "back", "cancel"):
+                    return None
+                self.rec.bad = "invalid"  # 之前別的 do 會直接關掉頁面、什麼都不說，也沒記（12/23 長跑 page 247 步裡 113 步）
+                if do == "call":
                     last = f"（頁面上沒有 {a.get('method')} 這個功能）"
-                    continue
-                return None
+                elif do in methods:
+                    last = f'（沒有 {do} 這個動作。要用頁面上的功能請寫 {{"do": "call", "method": "{do}", "args": [...]}}）'
+                else:
+                    last = (f"（這是「{title}」的頁面，沒有 {do} 這個動作。用頁面上的功能請寫 do 為 call；"
+                            '要回主面板請寫 {"do": "close"}）')
+                continue
             args = a.get("args") or []
             t0 = time.time()
             try:
@@ -350,6 +369,8 @@ def right_click(core, view: SimView, rec: Recorder, target) -> None:
         return
     a = view.decide({"kind": "menu", "module": target.name, "items": labels, "logs": view._recent_logs()})
     if a.get("do") != "pick" or a.get("item") not in labels:
+        if a.get("do") != "cancel":
+            rec.bad = "invalid"
         return
     provider, handler = picks[labels.index(a["item"])]
     seen = len(_lineage(target.folder))
@@ -581,8 +602,11 @@ def _act(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> Non
     need, fn = ACTS.get(a.get("do"), (None, None))
     if fn is None or (need and target is None) or (a.get("do") == "create" and not a.get("name")):
         # 開頭固定（repair.py、halluc.py 認這幾個字）；後面說為什麼、可以改做什麼：只說「沒有」，qwen 會一直重試同一個
-        if a.get("do") in ("press", "enter") and target is None:
-            why = f"找不到叫「{a.get('module') or ''}」的模組，名字要跟畫面上的一字不差"
+        if a.get("do") in ("press", "enter") and not a.get("module"):
+            why = "要寫是哪一個模組（module）"
+        elif a.get("do") in ("press", "enter") and target is None:
+            why = f"這一層找不到叫「{a.get('module')}」的模組，名字要跟畫面上的一字不差" + (
+                "；它如果在上一層，先 back" if getattr(view, "where", None) else "")
         elif a.get("do") == "enter":
             why = f"「{target.name}」底下沒有子模組，要執行它請用 press"
         elif fn is None:

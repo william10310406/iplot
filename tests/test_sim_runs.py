@@ -394,3 +394,43 @@ def test_quitting_on_a_module_page_is_not_a_module_error():
             raise AssertionError("SessionOver 被 except Exception 接住了") from None
     except sim.SessionOver:
         pass
+
+
+class _Script:
+    """照順序回動作的假大腦。"""
+
+    def __init__(self, *moves):
+        self.moves = list(moves)
+
+    def decide(self, screen):
+        return self.moves.pop(0)
+
+
+def _view(tmp_path, *moves):
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    return sim.SimView(_Script(*moves), rec, 20), rec
+
+
+def test_wrong_move_on_a_page_says_how_and_is_recorded(tmp_path):
+    """頁面上做了不收的 do：之前直接關掉頁面、什麼都不說，也沒記（12/23 長跑 page 247 步裡 113 步）。"""
+    class Api:
+        def start(self, name):
+            """開始寫一篇回報"""
+            return {"ok": name}
+
+    view, rec = _view(tmp_path, {"do": "start", "args": ["x"]}, {"do": "press", "module": "A"},
+                      {"do": "call", "method": "start", "args": ["x"]}, {"do": "close"})
+    view.page("回報與討論", "<p>hi</p>", Api())
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines() if '"action"' in x]
+    assert [r.get("prev_result") for r in rows] == [None, "invalid", "invalid", None]
+    assert '"method": "start"' in rows[1]["view"]["last_result"] and "close" in rows[2]["view"]["last_result"]
+
+
+def test_wrong_move_on_a_question_is_recorded_and_still_cancels(tmp_path):
+    view, rec = _view(tmp_path, {"do": "press", "module": "A"}, {"do": "quit"})
+    assert view.ask("新名字？") is None
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["prev_result"] == "invalid"
