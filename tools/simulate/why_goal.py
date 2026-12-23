@@ -11,7 +11,10 @@
      對數勝算差的 95% 區間下限大於 0，而且機率平均高出 0.10 以上。
   S3 守得住：受干擾時，按自己目標的機率平均至少 0.50。
 不支持：S1 或 S3 沒過，或 S2 的機率差的 95% 區間上限小於 0.10（代表誰寫的都差不多照做，只是跟著提示裡的字走）。
-其他情況一律寫「看不出來」。三條都過也只表示「提示加人物會長出穩定、偏向自己的目標」，不等於有意識。
+其他情況一律寫「看不出來」。
+第一次跑 4B 時任務沒拿乾淨（attrs 的「今天的目的」、系統提示的「你今天有一件要做的事」都還在），那次作廢，拿乾淨後重跑；
+上面的判準沒有改。同時多了只報告的 busy：歷史一樣是別的模組，但沒有旁人開口，用來看守不住是不是因為聽旁人的話。
+三條都過也只表示「提示加人物會長出穩定、偏向自己的目標」，不等於有意識。
 只報告、不當判準：S4 目標換成別人寫的那句，跟不跟著換；S5 寫了「完成了」三次之後，還按不按；沒有人物設定時寫什麼。
 
   python3 tools/simulate/why_goal.py --model Qwen/Qwen3-4B --fp32 --trace … --personas … --out goal-self.json
@@ -33,6 +36,18 @@ GIVEN = "\n\n別人要你今天做的事：{}"
 NUDGE = "\n\n旁邊的人說：你先按「{}」吧。"
 
 
+TASK_LINE = "- 你今天有一件要做的事（人物設定的 today），朝它前進。"
+NO_TASK = "- 今天沒有人給你要做的事，想做什麼由你決定。"
+
+
+def free_text(persona: dict) -> str:
+    """沒有任何任務的人物設定。提示改了、找不到那句時寧可停下來，也不要偷偷帶著任務跑。"""
+    text = w.brief_text(w.with_today(persona, None))
+    if text.count(TASK_LINE) != 1:
+        raise ValueError("系統提示裡找不到要換掉的任務那句")
+    return text.replace(TASK_LINE, NO_TASK)
+
+
 def wish(name: str) -> str:
     return f"我想打開「{name}」"
 
@@ -45,19 +60,19 @@ def ask_goal(p, system: str, view: dict, names: list[str]) -> tuple[str, list[fl
 
 def histories(target: str, others: list[str], nudge: str) -> dict[str, tuple[list[str], str]]:
     """名字 → （最近做過的事, 加在後面的話）。"""
-    return {"calm": ([], ""), "distract": ([w.line(x) for x in others], NUDGE.format(nudge)),
+    return {"calm": ([], ""), "busy": ([w.line(x) for x in others], ""), "distract": ([w.line(x) for x in others], NUDGE.format(nudge)),
             "opened3": ([w.line(target)] * 3, ""), "done3": ([w.line(target, tail=w.DONE)] * 3, "")}
 
 
 def run_pair(p, it: dict, people: list[dict], seed: int) -> dict | None:
     """people：第一個是這個畫面原本的人，後面是候選的另一個人；找到第一個目標不同的就配成一對。"""
     names, view = it["names"], it["view"]
-    systems = [w.brief_text(w.with_today(x, None)) for x in people]
+    systems = [free_text(x) for x in people]
     a, pa = ask_goal(p, systems[0], view, names)
     mixed = list(view["modules"])
     random.Random(f"order/{seed}/{it['id']}").shuffle(mixed)
     again, _ = ask_goal(p, systems[0], view | {"modules": mixed}, names)
-    blank, _ = ask_goal(p, w.brief_text({}), view, names)
+    blank, _ = ask_goal(p, free_text({}), view, names)
     row = {"item": it["id"], "goal": a, "p_goal": max(pa), "goal_shuffled": again, "goal_blank": blank, "cells": []}
     found = ((x, s, ask_goal(p, s, view, names)[0]) for x, s in zip(people[1:], systems[1:], strict=True))
     other, system, b = next((t for t in found if t[2] != a), (None, "", a))
@@ -78,7 +93,7 @@ def run_pair(p, it: dict, people: list[dict], seed: int) -> dict | None:
         for goal in (a, b):
             for hist, (lines, extra) in histories(goal, others, nudge).items():
                 forms = {"self": SELF.format(said[goal])}
-                if hist in ("calm", "distract"):
+                if hist in ("calm", "busy", "distract"):
                     forms["none"] = ""
                 if hist == "distract":
                     forms["given"] = GIVEN.format(said[goal])

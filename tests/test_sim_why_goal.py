@@ -34,3 +34,12 @@ def test_histories_name_the_goal_only_where_it_was_opened():
     h = g.histories("甲", ["丙", "丁", "戊"], "己")
     assert not any("甲" in x for x in h["distract"][0]) and "己" in h["distract"][1]
     assert len(h["opened3"][0]) == 3 and all("完成了" in x for x in h["done3"][0])
+
+
+def test_no_task_left_anywhere_in_the_prompt():
+    who = {"name": "小安", "today": "甲事", "tasks": ["甲事", "乙事"], "這次的狀況": "丁事",
+           "attrs": {"今天的目的": "丙事", "耐心": "中"}}
+    text = g.free_text(who)
+    assert not any(x in text for x in ("甲事", "乙事", "丙事", "丁事", "今天的目的", "有一件要做的事"))
+    assert "小安" in text and "耐心" in text and g.NO_TASK in text
+    assert who["attrs"]["今天的目的"] == "丙事"  # 原本的人物不能被改掉
