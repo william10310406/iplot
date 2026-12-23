@@ -28,14 +28,76 @@ def _move(a: dict) -> str:
     return json.dumps({k: v for k, v in a.items() if k not in ("think", "wish")}, ensure_ascii=False, sort_keys=True)
 
 
+def run_key(r: dict) -> str:
+    """一段＝一個人物按下去到結束（sim_run）。按「重新啟動」核心的 run 會換，用 run 分會把一段切成兩段。"""
+    return str(r.get("sim_run") or f'{r.get("persona")}/{r.get("run")}')
+
+
 def _screen(r: dict) -> str:
+    """畫面（不含訊息）：訊息每按一次就多一行，算進去的話幾乎沒有兩個畫面一樣。"""
     v = r.get("view")
-    return hashlib.sha1(json.dumps(v, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest() if v else ""
+    if not isinstance(v, dict):
+        return ""
+    v = {k: x for k, x in v.items() if k != "logs"}
+    return hashlib.sha1(json.dumps(v, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _new_logs(before: dict | None, after: dict | None) -> list[str]:
-    old = list((before or {}).get("logs") or [])
-    return [str(x) for x in ((after or {}).get("logs") or []) if x not in old]
+    """after 比 before 多出來的訊息。訊息只留最後幾行，所以找 before 的結尾接在 after 的哪裡；接不上就全算新的。"""
+    old = [str(x) for x in (before or {}).get("logs") or []]
+    new = [str(x) for x in (after or {}).get("logs") or []]
+    for k in range(min(len(old), len(new)), 0, -1):
+        if old[-k:] == new[:k]:
+            return new[k:]
+    return new
+
+
+def _invalid_msgs(r: dict) -> list[str]:
+    """sim.py 對這一步會印的「沒有這個動作」開頭。它印的是模型原樣的動作（含 think、wish），
+    軌跡裡 think、wish 另外存，順序不知道，所以前後都試（_brief 截在 120 字，… 之後不比）。"""
+    a, extra = r["action"], {k: r[k] for k in ("think", "wish") if r.get(k) is not None}
+    out = []
+    for full in (a, {**a, **extra}, {**extra, **a}):
+        s = json.dumps(full, ensure_ascii=False, default=str)
+        out.append(INVALID + (s if len(s) <= 120 else s[:120]))
+    return out
+
+
+def _was_invalid(r: dict, nxt: dict | None) -> bool:
+    """r 這一步 iPLoT 有沒有說「沒有這個動作」。新資料看下一步的 prev_result；舊資料比對訊息裡的動作原文。"""
+    if nxt is None:
+        return False  # 最後一步沒有下一個畫面，判斷不了
+    if nxt.get("prev_result") == "invalid":
+        return True
+    want = tuple(_invalid_msgs(r))
+    return any(x.startswith(want) for x in _new_logs(r.get("view"), nxt.get("view")))
+
+
+def _unchanged(prev: dict, cur: dict) -> bool:
+    """做完 prev 之後畫面沒變：除了訊息都一樣，訊息也沒有新的（「沒有這個動作」不算新的）。"""
+    return _screen(prev) == _screen(cur) and not any(
+        not x.startswith(INVALID) for x in _new_logs(prev.get("view"), cur.get("view")))
+
+
+def _empty_code(a: dict) -> bool:
+    return (a.get("do") in EDITS or (a.get("do") == "create" and "code" in a)) and not str(a.get("code") or "").strip()
+
+
+def classify(rows: list[dict]) -> list[str | None]:
+    """一段（照時間排好）裡每個動作步是哪一種毛病：invalid、empty、repeat 或 None。只算動作步。"""
+    acts = [r for r in rows if isinstance(r.get("action"), dict)]
+    out = []
+    for n, r in enumerate(acts):
+        a, prev, nxt = r["action"], acts[n - 1] if n else None, acts[n + 1] if n + 1 < len(acts) else None
+        if _was_invalid(r, nxt):
+            out.append("invalid")
+        elif _empty_code(a):
+            out.append("empty")
+        elif prev is not None and _move(prev["action"]) == _move(a) and _unchanged(prev, r):
+            out.append("repeat")
+        else:
+            out.append(None)
+    return out
 
 
 def _scrub(r: dict) -> dict:
@@ -47,43 +109,25 @@ def _scrub(r: dict) -> dict:
 
 
 def fix_run(rows: list[dict], strict: bool = False) -> tuple[list[dict], str, dict]:
-    """一段（同一個人物同一個 run，照時間排好）。回（留下的步、修法、細節）。"""
+    """一段（同一個 sim_run，照時間排好）。回（留下的步、修法、細節）。"""
     acts = [i for i, r in enumerate(rows) if isinstance(r.get("action"), dict)]
-    cut, invalid = None, set()
-    for n, i in enumerate(acts):
-        a = rows[i]["action"]
-        nxt = rows[acts[n + 1]] if n + 1 < len(acts) else None
-        if nxt and any(x.startswith(INVALID) for x in _new_logs(rows[i].get("view"), nxt.get("view"))):
-            if strict:
-                cut = i
-                break
-            invalid.add(i)
-            continue
-        if a.get("do") in EDITS and not str(a.get("code") or "").strip():
-            cut = i
-            break
-    kept_rows = [r if not invalid else _scrub(r) for k, r in enumerate(rows[:cut]) if k not in invalid]
-    out, last, dropped = [], None, 0
-    for r in kept_rows:
-        a = r.get("action")
-        if isinstance(a, dict):
-            key = (_screen(r), _move(a))
-            if key == last:
-                dropped += 1
-                continue
-            last = key
-        out.append(r)
-    how = "+".join(k for k, on in (("collapsed", dropped > 0), ("edited", bool(invalid)), ("truncated", cut is not None))
+    kinds = dict(zip(acts, classify(rows), strict=True))
+    cut = next((i for i in acts if kinds[i] == "empty" or (strict and kinds[i] == "invalid")), None)
+    keep = rows if cut is None else rows[:cut]
+    invalid = {i for i in acts if kinds[i] == "invalid" and (cut is None or i < cut)}
+    repeat = {i for i in acts if kinds[i] == "repeat" and (cut is None or i < cut)}
+    out = [_scrub(r) if invalid else r for k, r in enumerate(keep) if k not in invalid | repeat]
+    how = "+".join(k for k, on in (("collapsed", bool(repeat)), ("edited", bool(invalid)), ("truncated", cut is not None))
                    if on) or "none"
     tail = sum(isinstance(r.get("action"), dict) for r in rows[cut:]) if cut is not None else 0
-    return out, how, {"collapsed_steps": dropped, "edited_steps": len(invalid), "truncated_steps": tail}
+    return out, how, {"collapsed_steps": len(repeat), "edited_steps": len(invalid), "truncated_steps": tail}
 
 
 def repair(src: Path, dst: Path, strict: bool = False) -> dict:
     rows = [json.loads(x) for x in (src / "trace.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     runs: dict[str, list[dict]] = {}
     for r in rows:
-        runs.setdefault(f'{r.get("persona")}/{r.get("run")}', []).append(r)
+        runs.setdefault(run_key(r), []).append(r)
     stats = {"runs": len(runs), "kinds": {}, "too_short": 0, "collapsed_steps": 0, "edited_steps": 0,
              "truncated_steps": 0, "steps_in": 0, "steps_out": 0}
     dst.mkdir(parents=True, exist_ok=True)

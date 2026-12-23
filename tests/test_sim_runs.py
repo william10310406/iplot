@@ -352,3 +352,16 @@ def test_child_gets_the_secret_on_stdin_intact(tmp_path):
     res = sim._child([sys.executable, str(echo)], input=sent)
     assert res.timed_out is False
     assert res.stdout == sent
+
+
+def test_move_iplot_did_not_do_is_recorded_on_the_next_step(tmp_path):
+    """sim.py 自己記「上一步 iPLoT 沒做」，halluc.py／repair.py 不必從畫面上的字猜。訊息也要說為什麼、可以做什麼。"""
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    view = type("V", (), {"logs": []})()
+    sim._act(None, view, rec, tmp_path, {"do": "fly"}, None)
+    rec.step(action={"do": "quit"})
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["prev_result"] == "invalid" and "prev_result" not in rows[1]
+    assert view.logs[0].startswith('（沒有這個動作：{"do": "fly"}。') and "press" in view.logs[0]
