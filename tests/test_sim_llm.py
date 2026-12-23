@@ -319,3 +319,24 @@ def test_goal_is_kept_without_the_switch(server, tmp_path, monkeypatch):
     for _ in range(3):
         b.decide({"kind": "panel", "modules": [{"name": "行事曆"}], "logs": []})
     assert "goal_struck_at" not in b.tokens and brain.RULES_TODAY in server["seen"][-1]["body"]["messages"][0]["content"]
+
+
+def test_first_segment_needs_code_not_a_press(server, tmp_path, monkeypatch):
+    """第 1 段（寫模組）只有 create／edit_code 被收下才算做完；按到 today 裡的模組不算。
+    連續兩次一模一樣的拒絕訊息也看得出是拒絕（訊息只看新多出來的，不能只比內容）。"""
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_STRIKE_GOAL", "1")
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    server["replies"] = ['{"do": "press", "module": "整理"}', '{"do": "create", "name": "清理"}',
+                         '{"do": "create", "name": "清理"}', '{"do": "quit"}']
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1", "task": 0, "today": "複製「整理」改名「清理」"})
+    panel = {"kind": "panel", "modules": [{"name": "整理"}]}
+    no = "（沒有這個動作：create。）"
+    b.decide({**panel, "logs": []})
+    b.decide({**panel, "logs": ["整理跑完了"]})        # press 被收下，但第 1 段不算
+    b.decide({**panel, "logs": ["整理跑完了", no]})    # create 被拒絕
+    b.decide({**panel, "logs": ["整理跑完了", no, no]})  # 同一句又被拒絕一次
+    assert "goal_struck_at" not in b.tokens

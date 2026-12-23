@@ -13,6 +13,8 @@ import os
 import random
 import re
 
+from repair import _new_logs
+
 RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS 上的小程式：面板上每個按鈕是一個「模組」（資料夾），
 按一下就執行；有子模組的可以進到下一層；每個人都能新增模組、改模組的原始碼（多半請 ChatGPT／Claude 幫忙寫）。
 
@@ -146,12 +148,12 @@ class ClaudeBrain:
         if screen.get("kind") == "panel":
             seen["on_panel"] |= {m.get("name") for m in screen.get("modules") or []} & seen["names"]
         a = getattr(self, "_last_action", None)
-        old = (getattr(self, "_last_screen", None) or {}).get("logs") or []
-        rejected = any("沒有這個動作" in str(x) for x in (screen.get("logs") or []) if x not in old)
+        # 同一把尺（repair._new_logs）：訊息只看新多出來的，同一句再被拒絕一次也算新的
+        rejected = any("沒有這個動作" in x for x in _new_logs(getattr(self, "_last_screen", None), screen))
         if a is None or rejected:
             return
-        if self.persona.get("task", 1) == 0 and a.get("do") in ("create", "edit_code"):
-            done = True
+        if self.persona.get("task", 1) == 0:
+            done = a.get("do") in ("create", "edit_code")
         else:
             if a.get("do") == "press" and a.get("module") in seen["names"]:
                 seen["pressed"].add(a["module"])
