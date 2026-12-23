@@ -281,7 +281,10 @@ class SimView:
         name = str(do).split("(")[0].strip()
         if do != "call" and name in methods:  # 把功能名（連括號寫法 fork(snapshot)）當成 do
             self.rec.bad = "format"
-            return {"do": "call", "method": name, "args": a.get("args") or []}, None, False
+            args = a.get("args")
+            if args is None:  # {"do": "start", "module": "實驗報告整理"}：別的欄位當參數，不然那個模組名就掉了
+                args = [v for k, v in a.items() if k not in ("do", "think", "wish")]
+            return {"do": "call", "method": name, "args": args if isinstance(args, list) else [args]}, None, False
         if do in ("press", "enter", *ACTS):
             self.rec.bad, self.pending = "off_page", a
             return None, None, True

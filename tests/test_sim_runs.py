@@ -466,3 +466,18 @@ def test_method_written_as_a_call_on_a_page_is_called(tmp_path):
     rec.close()
     rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
     assert calls == ["snapshot"] and rows[1]["prev_result"] == "format"
+
+
+def test_method_as_do_keeps_its_other_fields_as_arguments(tmp_path):
+    calls = []
+
+    class Api:
+        def start(self, name):
+            """開始寫一篇回報"""
+            calls.append(name)
+            return {"ok": name}
+
+    view, rec = _view(tmp_path, {"do": "start", "module": "實驗報告整理"}, {"do": "close"})
+    view.page("回報與討論", "<p>hi</p>", Api())
+    rec.close()
+    assert calls == ["實驗報告整理"]

@@ -96,7 +96,7 @@ def test_two_moves_back_and_forth_is_a_loop(tmp_path):
 
 def test_wrong_move_on_other_screens_counts_even_in_old_data(tmp_path):
     """0042c2b 以前，主面板以外做錯的動作沒記 prev_result（頁面上還會默默關頁），照畫面收哪些 do 認。"""
-    rows = [_step(0, "press", view={"kind": "page", "title": "回報與討論", "logs": []}, module="A"),
+    rows = [_step(0, "fly", view={"kind": "page", "title": "回報與討論", "logs": []}),  # 主面板的動作算 off_page，見下面
             _step(1, "answer", view={"kind": "ask", "logs": []}, text="x"),
             _step(2, "quit")]
     m = _measure(tmp_path, rows)
@@ -110,3 +110,11 @@ def test_format_and_off_page_are_counted_apart_from_hallucination(tmp_path):
             {**_step(2, "quit"), "prev_result": "off_page"}]
     m = _measure(tmp_path, rows)
     assert m["halluc_steps"] == 0 and m["format_or_off_page"] == {"format": 1, "off_page": 1}
+
+
+def test_old_data_page_slips_use_the_same_ruler(tmp_path):
+    """9e3ec46 以前沒有 format／off_page 的紀錄，照畫面上列的功能名認，跟新資料同一把尺（最後一步也算得到）。"""
+    page = {"kind": "page", "title": "回報與討論", "logs": [], "methods": ["start(name)  開始寫一篇回報"]}
+    rows = [_step(0, "start", view=page), _step(1, "fly", view=page), _step(2, "press", view=page, module="A")]
+    m = _measure(tmp_path, rows)
+    assert m["format_or_off_page"] == {"format": 1, "off_page": 1} and m["by_kind"]["invalid"]["rate"] == round(1 / 3, 4)

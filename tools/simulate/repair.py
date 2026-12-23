@@ -78,6 +78,23 @@ SCREEN_DOS = {"page": {"call", "close", "back", "cancel", "quit"}, "ask": {"answ
 NOT_HALLUC = ("format", "off_page")
 
 
+PANEL_DOS = {"press", "enter", "back", "create", "view_code", "edit_code", "menu", "trash"}  # 跟 sim.py 的主面板一樣
+
+
+def soft_kind(r: dict, nxt: dict | None) -> str | None:
+    """format（頁面功能名直接當 do）或 off_page（在頁面上做主面板的動作）。新資料看下一步的 prev_result；
+    舊資料（9e3ec46 以前，那時會被當 invalid）照畫面上列的功能名認，新舊用同一把尺。"""
+    if nxt is not None and nxt.get("prev_result") in NOT_HALLUC:
+        return nxt["prev_result"]
+    v, do = r.get("view") or {}, str(r["action"].get("do"))
+    if v.get("kind") != "page" or do == "call":
+        return None
+    names = {str(m).split("(")[0].strip() for m in v.get("methods") or []}
+    if do.split("(")[0].strip() in names:
+        return "format"
+    return "off_page" if do in PANEL_DOS else None
+
+
 def _wrong_for_screen(r: dict) -> bool:
     kind, a = (r.get("view") or {}).get("kind"), r["action"]
     return kind in SCREEN_DOS and a.get("do") not in SCREEN_DOS[kind] and not (kind == "confirm" and "yes" in a)
@@ -85,7 +102,7 @@ def _wrong_for_screen(r: dict) -> bool:
 
 def _was_invalid(r: dict, nxt: dict | None) -> bool:
     """r 這一步 iPLoT 有沒有說「沒有這個動作」。新資料看下一步的 prev_result；舊資料比對訊息裡的動作原文。"""
-    if nxt is not None and nxt.get("prev_result") in NOT_HALLUC:
+    if soft_kind(r, nxt):
         return False
     if _wrong_for_screen(r):
         return True
