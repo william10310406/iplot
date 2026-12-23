@@ -121,6 +121,8 @@ class ClaudeBrain:
         shown_move = _plain(action) if os.environ.get("SIM_HISTORY_PLAIN") == "1" else _move(action)  # 實驗：歷史寫白話
         if os.environ.get("SIM_HISTORY_MOVE") == "0":  # 對照組 A9（A8 反過來）：歷史只留想法，不放動作
             shown_move = ""
+        elif os.environ.get("SIM_HISTORY_MOVE") == "done":  # A10：A9 再補一句已做，不寫做了什麼
+            shown_move = DONE_NOTE
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
                             f"{_history_think(action)}{shown_move}")
         self.moves.append(_move(action))
@@ -191,6 +193,9 @@ def _outcome(before: dict | None, after: dict) -> str:
 
 def _move(action: dict) -> str:
     return json.dumps({k: v for k, v in action.items() if k not in ("think", "code", "wish")}, ensure_ascii=False)
+
+
+DONE_NOTE = "（這件事已經做了）"
 
 
 def _history_think(action: dict) -> str:

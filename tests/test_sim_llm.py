@@ -236,6 +236,23 @@ def test_history_with_thoughts_only(server, tmp_path, monkeypatch):
     assert "今天很忙再按一次" in sent and '"module": "開工"' not in sent.split("現在的畫面")[0]
 
 
+def test_history_says_done_without_the_move(server, tmp_path, monkeypatch):
+    """A10：A9 再每步補一句「這件事已經做了」，不寫動作內容；分辨「不知道做過」和「照抄想法」。"""
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_HISTORY_MOVE", "done")
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    server["reply"] = '{"think": "今天很忙再按一次", "do": "press", "module": "開工"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1"})
+    for _ in range(2):
+        b.decide({"kind": "panel"})
+    past = server["seen"][-1]["body"]["messages"][-1]["content"]  # 畫面只有 kind，模組名只可能來自歷史
+    assert "今天很忙再按一次" in past and brain.DONE_NOTE in past and '"module": "開工"' not in past
+    assert b.usage()["arm"]["SIM_HISTORY_MOVE"] == "done"
+
+
 def test_each_request_has_a_length_cap_and_a_short_timeout(server, tmp_path, monkeypatch):
     """資安專案 12/23：H200 滿載時，每個請求要有回答長度上限和逾時，排隊也預設只送 1 個。"""
     monkeypatch.delenv("SIM_LLM_MAX_TOKENS", raising=False)
