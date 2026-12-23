@@ -86,6 +86,8 @@ class ClaudeBrain:
                                                                 ensure_ascii=False, indent=1)}]
 
     def decide(self, screen: dict) -> dict:
+        if os.environ.get("SIM_STRIKE_GOAL") == "1":
+            self._check_goal(screen)
         if os.environ.get("SIM_HISTORY_OUTCOME") == "1" and self.history:  # 實驗：上一步做完畫面怎麼變，補進歷史
             self.history[-1] += " ⇒ " + _outcome(getattr(self, "_last_screen", None), screen)
         self._last_screen = screen
@@ -126,7 +128,49 @@ class ClaudeBrain:
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
                             f"{_history_think(action)}{shown_move}")
         self.moves.append(_move(action))
+        self._last_action = action
         return action
+
+    def _check_goal(self, screen: dict) -> None:
+        """A11：今天的事做完就從提示裡劃掉（why-repeat thread：目標留在提示裡，8B 寫了三次「完成了」還是會再按）。
+        「做完」事先寫死，只看 iPLoT 有沒有收下這一步（畫面沒有冒出「沒有這個動作」）：
+        - 第 1 段（寫模組）：create 或 edit_code 被收下一次。
+        - 第 2 段：today 裡「」括起來、在主面板出現過的模組名，每一個都被 press 過且被收下。
+          「」裡的名字一個都沒在面板出現過，這一段就不會劃掉（分析時另外算）。"""
+        seen = getattr(self, "_goal", None)
+        if seen is None:
+            seen = self._goal = {"names": set(re.findall(r"「(.+?)」", str(self.persona.get("today", "")))),
+                                 "on_panel": set(), "pressed": set(), "struck": None}
+        if seen["struck"] is not None:
+            return
+        if screen.get("kind") == "panel":
+            seen["on_panel"] |= {m.get("name") for m in screen.get("modules") or []} & seen["names"]
+        a = getattr(self, "_last_action", None)
+        old = (getattr(self, "_last_screen", None) or {}).get("logs") or []
+        rejected = any("沒有這個動作" in str(x) for x in (screen.get("logs") or []) if x not in old)
+        if a is None or rejected:
+            return
+        if self.persona.get("task", 1) == 0 and a.get("do") in ("create", "edit_code"):
+            done = True
+        else:
+            if a.get("do") == "press" and a.get("module") in seen["names"]:
+                seen["pressed"].add(a["module"])
+            done = bool(seen["on_panel"]) and seen["on_panel"] <= seen["pressed"]
+        if done:
+            seen["struck"] = len(self.moves)
+            self.tokens["goal_struck_at"] = len(self.moves)
+            self._strike()
+
+    def _strike(self) -> None:
+        p = {k: v for k, v in self.persona.items() if k not in ("files", "tasks")}
+        p["today"] = GOAL_DONE
+        if isinstance(p.get("attrs"), dict):
+            p["attrs"] = {k: v for k, v in p["attrs"].items() if k != "今天的目的"}
+        if p.get("who"):
+            p["who"] = re.sub(r"[^。]*今天的目的[^。]*。?", "", str(p["who"]))
+        self.system = [{"type": "text", "text": RULES.replace(RULES_TODAY, RULES_DONE), "cache_control": {"type": "ephemeral"}},
+                       {"type": "text", "cache_control": {"type": "ephemeral"},
+                        "text": "你的人物設定：\n" + json.dumps(p, ensure_ascii=False, indent=1)}]
 
     def _ask(self, prompt: str) -> tuple[str, bool]:
         """問一次，回（文字, 是否拒答）。"""
@@ -144,7 +188,7 @@ class ClaudeBrain:
 
     def usage(self) -> dict:
         arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_HISTORY_PLAIN", "SIM_HISTORY_THINK",
-                                                 "SIM_HISTORY_MOVE", "SIM_LLM_THINK", "SIM_LLM_TEMPERATURE")
+                                                 "SIM_HISTORY_MOVE", "SIM_STRIKE_GOAL", "SIM_LLM_THINK", "SIM_LLM_TEMPERATURE")
                if k in os.environ}  # 對照實驗的設定，留在每段的 summary 裡
         return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []), **({"arm": arm} if arm else {}))
 
@@ -196,6 +240,9 @@ def _move(action: dict) -> str:
 
 
 DONE_NOTE = "（這件事已經做了）"
+GOAL_DONE = "（今天要做的事已經做完了）"
+RULES_TODAY = "你今天有一件要做的事（人物設定的 today），朝它前進。"
+RULES_DONE = "你今天要做的事已經做完了；接下來照你的習慣，想做別的就做，沒事就離開。"
 
 
 def _history_think(action: dict) -> str:

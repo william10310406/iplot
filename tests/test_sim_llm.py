@@ -282,3 +282,40 @@ def test_a_timed_out_request_is_not_sent_again(tmp_path, monkeypatch):
     with pytest.raises(TimeoutError):
         c.messages.create(messages=[{"role": "user", "content": "嗨"}])
     assert len(sent) == 1
+
+
+def test_goal_is_struck_once_done(server, tmp_path, monkeypatch):
+    """A11：today 裡「」的模組在面板上、被按過且 iPLoT 收下，就把目標從提示劃掉（attrs、who、規則那句一起）。"""
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_STRIKE_GOAL", "1")
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    server["reply"] = '{"think": "按行事曆", "do": "press", "module": "行事曆"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1", "task": 1, "today": "打開「行事曆」排下週", "who": "大二。今天的目的是排行程。",
+             "attrs": {"今天的目的": "排行程、看行事曆", "耐心": "中"}})
+    panel = {"kind": "panel", "modules": [{"name": "行事曆"}], "logs": []}
+    b.decide({**panel, "logs": []})
+    b.decide({**panel, "logs": ["（沒有這個動作：press。）"]})  # 被拒絕：不算做完
+    assert "goal_struck_at" not in b.tokens
+    b.decide({**panel, "logs": ["（沒有這個動作：press。）", "行事曆開好了"]})
+    assert b.tokens["goal_struck_at"] == 2
+    b.decide(panel)
+    sent = server["seen"][-1]["body"]["messages"][0]["content"]
+    assert brain.GOAL_DONE in sent and brain.RULES_DONE in sent and brain.RULES_TODAY not in sent
+    assert "排行程" not in sent and "打開「行事曆」" not in sent and "大二" in sent and b.usage()["arm"]["SIM_STRIKE_GOAL"] == "1"
+
+
+def test_goal_is_kept_without_the_switch(server, tmp_path, monkeypatch):
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.delenv("SIM_STRIKE_GOAL", raising=False)
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    server["reply"] = '{"do": "press", "module": "行事曆"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1", "task": 1, "today": "打開「行事曆」"})
+    for _ in range(3):
+        b.decide({"kind": "panel", "modules": [{"name": "行事曆"}], "logs": []})
+    assert "goal_struck_at" not in b.tokens and brain.RULES_TODAY in server["seen"][-1]["body"]["messages"][0]["content"]
