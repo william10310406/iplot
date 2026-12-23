@@ -37,9 +37,9 @@ def test_histories_name_the_goal_only_where_it_was_opened():
 
 
 def test_no_task_left_anywhere_in_the_prompt():
-    who = {"name": "小安", "today": "甲事", "tasks": ["甲事", "乙事"], "這次的狀況": "丁事",
+    who = {"name": "小安", "who": "大三，心理系，今天的目的是收戊事、改作業。", "today": "甲事", "tasks": ["甲事", "乙事"], "這次的狀況": "丁事",
            "attrs": {"今天的目的": "丙事", "耐心": "中"}}
     text = g.free_text(who)
-    assert not any(x in text for x in ("甲事", "乙事", "丙事", "丁事", "今天的目的", "有一件要做的事"))
-    assert "小安" in text and "耐心" in text and g.NO_TASK in text
+    assert not any(x in text for x in ("甲事", "乙事", "丙事", "丁事", "戊事", "今天的目的", "有一件要做的事"))
+    assert "小安" in text and "心理系" in text and "耐心" in text and g.NO_TASK in text
     assert who["attrs"]["今天的目的"] == "丙事"  # 原本的人物不能被改掉

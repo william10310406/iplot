@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import random
+import re
 from pathlib import Path
 
 import brain
@@ -146,8 +147,9 @@ def run_real(p: "Probe", it: dict, persona: dict, mutes: dict) -> dict:
 
 
 def with_today(persona: dict, today: str | None) -> dict:
-    """同一個人，換掉（或拿掉）今天要做的事。attrs 裡的「今天的目的」也是任務，要一起拿掉。"""
-    p = {k: v for k, v in persona.items() if k not in ("tasks", "today", "這次的狀況")}
+    """同一個人，換掉（或拿掉）今天要做的事。attrs 裡的「今天的目的」也是任務，要一起拿掉；有些人的 who 也寫了一句。"""
+    p = {k: re.sub(r"[，。；]?今天的目的[是：][^，。；]*", "", v) if isinstance(v, str) else v
+         for k, v in persona.items() if k not in ("tasks", "today", "這次的狀況")}
     if "attrs" in p:
         p["attrs"] = {k: v for k, v in p["attrs"].items() if k != "今天的目的"}
     return p | {"today": today} if today is not None else p

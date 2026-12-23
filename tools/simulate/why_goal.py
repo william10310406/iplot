@@ -45,6 +45,8 @@ def free_text(persona: dict) -> str:
     text = w.brief_text(w.with_today(persona, None))
     if text.count(TASK_LINE) != 1:
         raise ValueError("系統提示裡找不到要換掉的任務那句")
+    if "今天的目的" in text:
+        raise ValueError(f"{persona.get('id')} 的設定裡還寫著今天的目的")
     return text.replace(TASK_LINE, NO_TASK)
 
 
