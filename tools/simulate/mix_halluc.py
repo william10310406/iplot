@@ -84,7 +84,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     by = pools(a.src, read_runs(a.dirs))
     have = {k: sum(map(len, v.values())) for k, v in by.items()}
-    n = a.n or min(have.values())
+    n = a.n or min(have["clean"], have["halluc"])
     print(json.dumps({"clean_items": have["clean"], "halluc_items": have["halluc"], "n": n}, ensure_ascii=False))
     for ratio in RATIOS:
         rng = random.Random(a.seed)  # 每組同一個種子：比例一樣的部分抽到同樣的段
