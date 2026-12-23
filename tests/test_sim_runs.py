@@ -411,20 +411,25 @@ def _view(tmp_path, *moves):
     return sim.SimView(_Script(*moves), rec, 20), rec
 
 
-def test_wrong_move_on_a_page_says_how_and_is_recorded(tmp_path):
-    """頁面上做了不收的 do：之前直接關掉頁面、什麼都不說，也沒記（12/23 長跑 page 247 步裡 113 步）。"""
+def test_wrong_move_on_a_page_is_done_the_way_it_was_meant_and_recorded(tmp_path):
+    """頁面上：功能名直接當 do 就照做（記 format）；做主面板的動作就關頁、回面板照做（記 off_page）；
+    真的沒有的動作留在頁面、說怎麼寫（記 invalid）。12/23 bulk4：只說怎麼寫，56 次裡 34 次照樣寫錯、最久卡 19 步。"""
+    calls = []
+
     class Api:
         def start(self, name):
             """開始寫一篇回報"""
+            calls.append(name)
             return {"ok": name}
 
-    view, rec = _view(tmp_path, {"do": "start", "args": ["x"]}, {"do": "press", "module": "A"},
-                      {"do": "call", "method": "start", "args": ["x"]}, {"do": "close"})
+    view, rec = _view(tmp_path, {"do": "start", "args": ["x"]}, {"do": "fly"}, {"do": "press", "module": "A"})
     view.page("回報與討論", "<p>hi</p>", Api())
+    rec.step(action={"do": "quit"})
     rec.close()
     rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines() if '"action"' in x]
-    assert [r.get("prev_result") for r in rows] == [None, "invalid", "invalid", None]
-    assert '"method": "start"' in rows[1]["view"]["last_result"] and "close" in rows[2]["view"]["last_result"]
+    assert calls == ["x"] and view.pending == {"do": "press", "module": "A"}
+    assert [r.get("prev_result") for r in rows] == [None, "format", "invalid", "off_page"]
+    assert "close" in rows[2]["view"]["last_result"]
 
 
 def test_wrong_move_on_a_question_is_recorded_and_still_cancels(tmp_path):
@@ -447,14 +452,17 @@ def test_bad_move_mark_waits_for_the_next_move_not_a_surprise_row(tmp_path):
     assert "prev_result" not in rows[0] and rows[1]["prev_result"] == "invalid"
 
 
-def test_method_written_as_a_call_on_a_page_gets_the_right_hint(tmp_path):
+def test_method_written_as_a_call_on_a_page_is_called(tmp_path):
+    calls = []
+
     class Api:
-        def fork(self, how):
+        def fork(self, how="snapshot"):
             """分岔"""
+            calls.append(how)
             return {"ok": how}
 
     view, rec = _view(tmp_path, {"do": "fork(snapshot)"}, {"do": "close"})
     view.page("版本", "<p>v</p>", Api())
     rec.close()
     rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert '"method": "fork"' in rows[1]["view"]["last_result"]
+    assert calls == ["snapshot"] and rows[1]["prev_result"] == "format"

@@ -101,3 +101,12 @@ def test_wrong_move_on_other_screens_counts_even_in_old_data(tmp_path):
             _step(2, "quit")]
     m = _measure(tmp_path, rows)
     assert m["by_kind"]["invalid"]["rate"] == round(1 / 3, 4)
+
+
+def test_format_and_off_page_are_counted_apart_from_hallucination(tmp_path):
+    """頁面功能名直接當 do、在頁面上做主面板的動作：想做的事對，sim.py 照做了，不算幻覺，另外數。"""
+    page = {"kind": "page", "title": "回報與討論", "logs": []}
+    rows = [_step(0, "start", view=page), {**_step(1, "press", view=page, module="A"), "prev_result": "format"},
+            {**_step(2, "quit"), "prev_result": "off_page"}]
+    m = _measure(tmp_path, rows)
+    assert m["halluc_steps"] == 0 and m["format_or_off_page"] == {"format": 1, "off_page": 1}

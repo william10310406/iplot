@@ -112,6 +112,8 @@ def measure(dirs: list[Path]) -> dict:
             "by_kind": {k: {"rate": round(sum(v.values()) / steps, 4) if steps else 0.0, **v} for k, v in events.items()},
             "by_cause": {w: {"rate": round(v["steps"] / steps, 4) if steps else 0.0,
                              "severity": round(v["weighted"] / steps, 4) if steps else 0.0} for w, v in cause.items()},
+            "format_or_off_page": {k: sum(r.get("prev_result") == k for rs in runs.values() for r in rs)
+                                   for k in repair.NOT_HALLUC},  # 不算幻覺：想做的對、寫法或位置錯，sim.py 照做了
             "adjacent_same_move": round(adjacent / steps, 4) if steps else 0.0,  # 不管畫面變沒變，跟上一步動作一樣（試跑報的 13%）
             "runs_with_any": sum(x > 0 for x in per_run),
             "per_run_rate": {"median": pct(0.5), "p90": pct(0.9), "max": per_run[-1] if per_run else 0.0}}

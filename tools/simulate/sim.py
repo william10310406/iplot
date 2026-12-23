@@ -164,6 +164,7 @@ class SimView:
         self.where: list = []  # 面板停在哪一層（ModuleInfo 的清單），面板自己記（D177）
         self.quit = False  # 看了畫面之後選了離開（不是步數用完）
         self.last_event = None
+        self.pending = None  # 在頁面上做了主面板的動作：關頁之後回面板照做（不再問一次）
         self.code = None  # view_code 之後，下一個主面板畫面附上那個模組的原始碼
 
     def pop_code(self):
@@ -245,19 +246,12 @@ class SimView:
             a = self.decide({"kind": "page", "title": title, "text": text, "methods": list(methods.values()),
                              "last_result": last, "logs": self._recent_logs()})
             if a.get("do") != "call" or a.get("method") not in methods:
-                do = a.get("do")
-                if do in ("close", "back", "cancel"):
+                a, msg, close = self._page_retarget(a, methods, title)
+                if close:
                     return None
-                self.rec.bad = "invalid"  # 之前別的 do 會直接關掉頁面、什麼都不說，也沒記（12/23 長跑 page 247 步裡 113 步）
-                if do == "call":
-                    last = f"（頁面上沒有 {a.get('method')} 這個功能）"
-                elif str(do).split("(")[0].strip() in methods:  # 把功能名（連括號寫法 fork(snapshot)）當成 do
-                    do = str(do).split("(")[0].strip()
-                    last = f'（沒有 {do} 這個動作。要用頁面上的功能請寫 {{"do": "call", "method": "{do}", "args": [...]}}）'
-                else:
-                    last = (f"（這是「{title}」的頁面，沒有 {do} 這個動作。用頁面上的功能請寫 do 為 call；"
-                            '要回主面板請寫 {"do": "close"}）')
-                continue
+                if a is None:
+                    last = msg
+                    continue
             args = a.get("args") or []
             t0 = time.time()
             try:
@@ -275,6 +269,27 @@ class SimView:
                 handler=a["method"], role=None, caller=None, args=[type(x).__name__ for x in args],
                 result=_shape(value), ms=ms, ok=ok, error=err)
             last = _brief(value) if ok else f"出錯：{err} {_brief(value)}"
+
+    def _page_retarget(self, a: dict, methods: dict, title: str):
+        """頁面上不收的動作怎麼辦：回（要照常執行的 call 或 None, 給人物看的話, 要不要關頁）。
+        12/23 bulk4：只告訴它怎麼寫，它照樣連著寫錯（56 次裡 34 次），卡在頁面上最久 19 步。所以想做的事對、只是格式錯的
+        直接照做；在頁面上做主面板的動作就關頁、回面板做（面板和頁面本來是兩個視窗，真人可以直接去按面板）。
+        兩種都記在 prev_result（format、off_page），跟真正的幻覺（invalid）分開算。"""
+        do = a.get("do")
+        if do in ("close", "back", "cancel"):
+            return None, None, True
+        name = str(do).split("(")[0].strip()
+        if do != "call" and name in methods:  # 把功能名（連括號寫法 fork(snapshot)）當成 do
+            self.rec.bad = "format"
+            return {"do": "call", "method": name, "args": a.get("args") or []}, None, False
+        if do in ("press", "enter", *ACTS):
+            self.rec.bad, self.pending = "off_page", a
+            return None, None, True
+        self.rec.bad = "invalid"
+        if do == "call":
+            return None, f"（頁面上沒有 {a.get('method')} 這個功能）", False
+        return None, (f"（這是「{title}」的頁面，沒有 {do} 這個動作。用頁面上的功能請寫 do 為 call；"
+                      '要回主面板請寫 {"do": "close"}）'), False
 
     def paging(self, title, opened):
         pass
@@ -664,7 +679,7 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None, seed: in
                 var.tick(core, view, rec, home, steps - view.left)
             mods, screen = main_screen(core, view)
             shown = hint.show(mods, screen) if hint and not view.where else None
-            a = view.decide(screen)
+            a, view.pending = view.pending or view.decide(screen), None
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
             if var and do == "press":  # 只有按下會手滑；enter 滑到沒有子模組的會變成模擬器自己的假錯誤

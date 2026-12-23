@@ -73,6 +73,11 @@ SCREEN_DOS = {"page": {"call", "close", "back", "cancel", "quit"}, "ask": {"answ
               "choose_folder": {"pick", "cancel", "quit"}, "menu": {"pick", "cancel", "quit"}}
 
 
+# sim.py 記的另外兩種：格式錯（頁面功能名直接當 do，照做了）、在頁面上做主面板的動作（關頁回面板照做了）。
+# 想做的事是對的，不算幻覺，halluc.py 另外數
+NOT_HALLUC = ("format", "off_page")
+
+
 def _wrong_for_screen(r: dict) -> bool:
     kind, a = (r.get("view") or {}).get("kind"), r["action"]
     return kind in SCREEN_DOS and a.get("do") not in SCREEN_DOS[kind] and not (kind == "confirm" and "yes" in a)
@@ -80,6 +85,8 @@ def _wrong_for_screen(r: dict) -> bool:
 
 def _was_invalid(r: dict, nxt: dict | None) -> bool:
     """r 這一步 iPLoT 有沒有說「沒有這個動作」。新資料看下一步的 prev_result；舊資料比對訊息裡的動作原文。"""
+    if nxt is not None and nxt.get("prev_result") in NOT_HALLUC:
+        return False
     if _wrong_for_screen(r):
         return True
     if nxt is None:
