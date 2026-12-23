@@ -190,15 +190,28 @@ class Probe:
         return text, enc["input_ids"], enc["offset_mapping"]
 
     def score(self, actions: list[dict]) -> list[float]:
-        """每個動作 JSON 的 log 機率（快取停在提示的最後一個字之前，這樣第一個字也算得到）。"""
+        """每個動作 JSON 的 log 機率（快取停在提示的最後一個字之前，這樣第一個字也算得到）。
+        所有動作排成一列一次算完：遮罩讓每個動作只看得到提示和自己，位置都從提示後面接起，跟一個一個算一樣。"""
         torch, n = self.torch, len(self.ids)
         self.cache.crop(n - 1)
-        out = []
-        for a in actions:
-            ids = self.tok(json.dumps(a, ensure_ascii=False), add_special_tokens=False)["input_ids"]
-            lg = self._forward([self.ids[-1], *ids[:-1]]).logits[0].float().log_softmax(-1)
-            out.append(float(lg[torch.arange(len(ids)), torch.tensor(ids)].sum()))
-            self.cache.crop(n - 1)
+        dev, dtype = self.model.device, self.model.dtype
+        seqs = [self.tok(json.dumps(a, ensure_ascii=False), add_special_tokens=False)["input_ids"] for a in actions]
+        flat, pos, total = [], [], sum(map(len, seqs))
+        mask = torch.full((total, n - 1 + total), torch.finfo(dtype).min, dtype=dtype, device=dev)
+        mask[:, :n - 1] = 0
+        for ids in seqs:
+            s, m = len(flat), len(ids)
+            mask[s:s + m, n - 1 + s:n - 1 + s + m] = torch.triu(mask[s:s + m, n - 1 + s:n - 1 + s + m], diagonal=1)
+            flat += [self.ids[-1], *ids[:-1]]
+            pos += range(n - 1, n - 1 + m)
+        lg = self._forward(flat, attention_mask=mask[None, None], position_ids=torch.tensor([pos], device=dev)).logits[0]
+        want = torch.tensor([t for ids in seqs for t in ids], device=dev)
+        got = lg.float().log_softmax(-1)[torch.arange(total, device=dev), want].tolist()
+        out, s = [], 0
+        for ids in seqs:
+            out.append(sum(got[s:s + len(ids)]))
+            s += len(ids)
+        self.cache.crop(n - 1)
         off, self.off = self.off, {}
         self._forward([self.ids[-1]])  # 把提示的最後一個字補回快取，這次不關任何頭
         self.off = off
