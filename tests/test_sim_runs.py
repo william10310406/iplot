@@ -365,3 +365,12 @@ def test_move_iplot_did_not_do_is_recorded_on_the_next_step(tmp_path):
     rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows[0]["prev_result"] == "invalid" and "prev_result" not in rows[1]
     assert view.logs[0].startswith('（沒有這個動作：{"do": "fly"}。') and "press" in view.logs[0]
+
+
+def test_sandbox_has_the_real_workshop_address(monkeypatch):
+    """模擬的 iPLoT 沒設工作坊來源時，被派去「從工作坊安裝」的人只會看到「尚未設定」、一直按（第二次試跑）。"""
+    monkeypatch.delenv("SIM_WORKSHOP_URL", raising=False)
+    line = sim._workshop_line()
+    assert line.startswith("WORKSHOP_URL = 'https://") and line.rstrip().endswith("index.json'")
+    monkeypatch.setenv("SIM_WORKSHOP_URL", "")
+    assert sim._workshop_line() == ""  # 比回舊環境

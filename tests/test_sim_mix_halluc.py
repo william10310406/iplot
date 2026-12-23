@@ -33,3 +33,16 @@ def test_six_groups_same_size_with_the_asked_ratio(tmp_path):
         assert m["n"] == len(rows) == 6 and m["halluc"] == round(6 * ratio / 100)
         assert set(m["runs_halluc"]) <= {f"p{k}/r{k}" for k in range(0, 10, 2)}
         assert set(m["runs_clean"]) <= {f"p{k}/r{k}" for k in range(1, 10, 2)}
+
+
+def test_runs_only_the_environment_broke_go_to_neither_group():
+    """工作坊沒設來源、人照著那句話一直按：不算模型的幻覺，也不算乾淨，兩組都不放。"""
+    say = "尚未設定工作坊的來源"
+    env = [{"t": f"t{i}", "id": f"e{i}", "view": {"kind": "panel", "logs": [say] * i},
+            "action": {"do": "press", "module": "工作坊"}} for i in range(3)]
+    model = [{"t": f"t{i}", "id": f"m{i}", "view": {"kind": "panel", "logs": []},
+              "action": {"do": "press", "module": "A"}} for i in range(3)]
+    clean = [{"t": f"t{i}", "id": f"c{i}", "view": {"kind": "panel", "logs": []},
+              "action": {"do": "press", "module": f"M{i}"}} for i in range(3)]
+    assert mix_halluc.run_kinds({"env": env, "model": model, "clean": clean}) == {
+        "env": "env", "model": "halluc", "clean": "clean"}

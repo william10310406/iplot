@@ -72,3 +72,23 @@ def test_recorded_result_wins_and_one_run_survives_a_restart(tmp_path):
 def test_create_with_empty_code_is_empty(tmp_path):
     rows = [_step(0, "create", name="X", code="  "), _step(1, "quit")]
     assert _measure(tmp_path, rows)["by_kind"]["empty"]["rate"] == 0.5
+
+
+def test_same_answer_again_is_no_news_and_the_environment_is_blamed(tmp_path):
+    """工作坊沒設來源：每按一次都回同一句，人照著一直按。算鬼打牆，但記在環境頭上。"""
+    say = "尚未設定工作坊的來源"
+    rows = [_step(0, "press", module="工作坊"),
+            _step(1, "press", module="工作坊", view={"kind": "panel", "logs": [say]}),
+            _step(2, "press", module="工作坊", view={"kind": "panel", "logs": [say, say]}),
+            _step(3, "quit", view={"kind": "panel", "logs": [say, say, say]})]
+    m = _measure(tmp_path, rows)
+    assert m["by_kind"]["repeat"]["rate"] == 0.25 and m["by_cause"]["env"]["rate"] == 0.25  # 第一次看到那句話再按一次不算
+    assert m["by_cause"]["model"]["rate"] == 0.0 and m["adjacent_same_move"] == 0.5
+
+
+def test_two_moves_back_and_forth_is_a_loop(tmp_path):
+    rows = [_step(0, "press", module="更新"), _step(1, "press", module="重新啟動"),
+            _step(2, "press", module="更新"), _step(3, "press", module="重新啟動"), _step(4, "quit")]
+    m = _measure(tmp_path, rows)
+    assert m["by_kind"]["repeat"]["rate"] == 0.4 and m["by_cause"]["model"]["rate"] == 0.4
+    assert m["adjacent_same_move"] == 0.0

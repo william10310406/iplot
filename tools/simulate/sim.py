@@ -91,8 +91,19 @@ def make_home(sandbox: Path) -> Path:
     shutil.rmtree(os_mod)
     os_mod.mkdir()
     shutil.copy2(HERE / "sandbox_os.py", os_mod / "iplot.py")
-    (home / "config.py").write_text('ROOTS = ["modules"]\n', encoding="utf-8")  # 不掃 iPLoT 外面（沙盒裡也沒東西）
+    (home / "config.py").write_text('ROOTS = ["modules"]\n' + _workshop_line(), encoding="utf-8")  # 不掃 iPLoT 外面
     return home
+
+
+def _workshop_line() -> str:
+    """工作坊的清單網址照真的 iPLoT 設（沒設的話，被派去「從工作坊安裝」的人只會看到「尚未設定」、一直按）。
+    SIM_WORKSHOP_URL 可以換（設成空字串＝不設，比回舊環境）。只讀清單與下載模組（GET），沙盒照樣擋往外寫。
+    更新（UPDATE_URL）不設：更新會把整份 iPLoT 換掉，不是模擬要看的。"""
+    url = os.environ.get("SIM_WORKSHOP_URL")
+    if url is None:
+        m = re.search(r'^WORKSHOP_URL\s*=\s*"([^"]*)"', (REPO / "config.py").read_text(encoding="utf-8"), re.M)
+        url = m.group(1) if m else ""
+    return f"WORKSHOP_URL = {url!r}\n" if url else ""
 
 
 class Recorder:

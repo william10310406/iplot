@@ -54,13 +54,17 @@ def _new_logs(before: dict | None, after: dict | None) -> list[str]:
 
 def _invalid_msgs(r: dict) -> list[str]:
     """sim.py 對這一步會印的「沒有這個動作」開頭。它印的是模型原樣的動作（含 think、wish），
-    軌跡裡 think、wish 另外存，順序不知道，所以前後都試（_brief 截在 120 字，… 之後不比）。"""
-    a, extra = r["action"], {k: r[k] for k in ("think", "wish") if r.get(k) is not None}
+    軌跡裡 think、wish 另外存，順序不知道，所以每種放法都試（_brief 截在 120 字，… 之後不比）。"""
+    a = r["action"]
+    have = [k for k in ("think", "wish") if r.get(k) is not None]
+    subsets = [[]] + [[k] for k in have] + ([have, have[::-1]] if len(have) == 2 else [])
     out = []
-    for full in (a, {**a, **extra}, {**extra, **a}):
-        s = json.dumps(full, ensure_ascii=False, default=str)
-        out.append(INVALID + (s if len(s) <= 120 else s[:120]))
-    return out
+    for sub in subsets:
+        extra = {k: r[k] for k in sub}
+        for full in ({**a, **extra}, {**extra, **a}):
+            s = json.dumps(full, ensure_ascii=False, default=str)
+            out.append(INVALID + (s if len(s) <= 120 else s[:120]))
+    return list(dict.fromkeys(out))
 
 
 def _was_invalid(r: dict, nxt: dict | None) -> bool:
@@ -73,31 +77,59 @@ def _was_invalid(r: dict, nxt: dict | None) -> bool:
     return any(x.startswith(want) for x in _new_logs(r.get("view"), nxt.get("view")))
 
 
+def _news(prev: dict, cur: dict) -> list[str]:
+    """做完 prev 之後 iPLoT 說的新東西。「沒有這個動作」不算；跟之前一字不差的訊息（再按一次「工作坊 完成」）也不算。"""
+    seen = {str(x) for x in (prev.get("view") or {}).get("logs") or []}
+    return [x for x in _new_logs(prev.get("view"), cur.get("view")) if not x.startswith(INVALID) and x not in seen]
+
+
 def _unchanged(prev: dict, cur: dict) -> bool:
-    """做完 prev 之後畫面沒變：除了訊息都一樣，訊息也沒有新的（「沒有這個動作」不算新的）。"""
-    return _screen(prev) == _screen(cur) and not any(
-        not x.startswith(INVALID) for x in _new_logs(prev.get("view"), cur.get("view")))
+    """做完 prev 之後畫面沒變：除了訊息都一樣，訊息也沒有新內容。"""
+    return _screen(prev) == _screen(cur) and not _news(prev, cur)
+
+
+def _echo(prev: dict, cur: dict) -> bool:
+    """prev 之後 iPLoT 回了話，但都是講過的（環境一直給同樣的回應：尚未設定、抓不下來、完成）。"""
+    return any(not x.startswith(INVALID) for x in _new_logs(prev.get("view"), cur.get("view")))
 
 
 def _empty_code(a: dict) -> bool:
     return (a.get("do") in EDITS or (a.get("do") == "create" and "code" in a)) and not str(a.get("code") or "").strip()
 
 
-def classify(rows: list[dict]) -> list[str | None]:
-    """一段（照時間排好）裡每個動作步是哪一種毛病：invalid、empty、repeat 或 None。只算動作步。"""
+def label(rows: list[dict]) -> list[tuple[str | None, str | None]]:
+    """一段（照時間排好）裡每個動作步：（哪一種毛病, 誰造成的）。只算動作步。
+    毛病：invalid、empty、repeat（跟上一步一樣、或跟上上一步一樣而且中間來回，畫面都沒變）。
+    誰造成的：env＝iPLoT 每次都回同一句話，人照著那句話一直按（環境壞了或沒設好，例如工作坊沒有來源）；
+    model＝畫面明明沒有、或什麼都沒回應還一直做（模型自己的）。"""
     acts = [r for r in rows if isinstance(r.get("action"), dict)]
-    out = []
+    out: list[tuple[str | None, str | None]] = []
     for n, r in enumerate(acts):
-        a, prev, nxt = r["action"], acts[n - 1] if n else None, acts[n + 1] if n + 1 < len(acts) else None
+        a, nxt = r["action"], acts[n + 1] if n + 1 < len(acts) else None
         if _was_invalid(r, nxt):
-            out.append("invalid")
-        elif _empty_code(a):
-            out.append("empty")
-        elif prev is not None and _move(prev["action"]) == _move(a) and _unchanged(prev, r):
-            out.append("repeat")
-        else:
-            out.append(None)
+            out.append(("invalid", "model"))
+            continue
+        if _empty_code(a):
+            out.append(("empty", "model"))
+            continue
+        back = None
+        if n >= 1 and _move(acts[n - 1]["action"]) == _move(a) and _unchanged(acts[n - 1], r):
+            back = [acts[n - 1]]
+        elif n >= 2 and _move(acts[n - 2]["action"]) == _move(a) and _screen(acts[n - 2]) == _screen(r) \
+                and not _news(acts[n - 2], r):  # 兩個動作來回（更新、重新啟動、更新…），繞一圈什麼都沒多
+            back = [acts[n - 2], acts[n - 1]]
+        if back is None:
+            out.append((None, None))
+            continue
+        chain = back + [r]
+        env = any(_echo(x, y) for x, y in zip(chain, chain[1:], strict=False))
+        out.append(("repeat", "env" if env else "model"))
     return out
+
+
+def classify(rows: list[dict]) -> list[str | None]:
+    """每個動作步是哪一種毛病（見 label），不管誰造成的。"""
+    return [k for k, _ in label(rows)]
 
 
 def _scrub(r: dict) -> dict:
