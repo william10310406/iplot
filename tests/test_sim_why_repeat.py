@@ -45,3 +45,12 @@ def test_random_heads_match_induction_heads_per_layer():
     for c in ctl:
         assert {k: len(v) for k, v in c.items()} == {0: 2, 1: 1}
         assert not any(set(c[k]) & set(top[k]) for k in c)
+
+
+def test_report_contrast_sign():
+    import why_report
+
+    rows = [{"item": "a", "cond": f"planted/{t}/3", "k": 3, "p": p, "p0": 0.1} for t, p in (("rep", 0.8), ("plain", 0.2))]
+    rows.append({"item": "a", "cond": "planted/rep/0", "k": 0, "p": 0.1, "p0": 0.1})
+    c = why_report.contrasts(rows)
+    assert c["planted k=3 重複 − 沒有歷史"][0] > 0 > c["planted k=3 改白話 − 原樣"][0]
