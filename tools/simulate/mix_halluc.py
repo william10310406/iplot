@@ -2,7 +2,8 @@
 
 William 2026-12-23：「幻覺只是從人類的角度去看叫幻覺，實際上對於機器來說可能才是最優解」，要分六組比。
 「有幻覺的段」：原樣（沒修）的段裡，有做了畫面上沒有的動作、在同一個畫面上連著做一模一樣的事、或送空程式碼
-（判斷跟 repair.py 同一套）。「乾淨的段」：repair.py 一步都不用動的段。以段為單位抽，同一段不拆開。
+（判斷跟 repair.py 同一套），而且是模型自己造成的。「乾淨的段」：一步毛病都沒有的段。
+只有環境造成的毛病（工作坊沒設來源、iPLoT 一直回同一句話）的段兩組都不放，不然曲線量到的是模擬器。以段為單位抽，同一段不拆開。
 每組的 valid、test 跟來源一樣（test 只放原樣、審過的題，見 to_train.py），只換 train。
 
   python3 tools/simulate/to_train.py <原樣的 trace 資料夾…> --out SRC --bootstrap --valid-frac 0.05
@@ -27,16 +28,18 @@ def read_runs(dirs: list[Path]) -> dict[str, list[dict]]:
         for line in (d / "trace.jsonl").read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
-                runs.setdefault(f'{r.get("persona")}/{r.get("run")}', []).append(r)
+                runs.setdefault(repair.run_key(r), []).append(r)
     return runs
 
 
 def run_kinds(runs: dict[str, list[dict]]) -> dict[str, str]:
-    """每一段原樣算不算乾淨：repair.fix_run 回 none 就是乾淨，其他都算有幻覺。"""
+    """每一段原樣：有模型自己的毛病＝halluc；只有環境造成的（iPLoT 一直回同一句、人照著按）＝env，兩組都不放；
+    一步都沒毛病＝clean。判斷在 repair.label。"""
     out = {}
     for k, rs in runs.items():
         rs.sort(key=lambda r: r.get("t", ""))
-        out[k] = "clean" if repair.fix_run(rs)[1] == "none" else "halluc"
+        who = {w for _, w in repair.label(rs) if w}
+        out[k] = "halluc" if "model" in who else "env" if who else "clean"
     return out
 
 
@@ -48,7 +51,7 @@ def pools(src: Path, runs: dict[str, list[dict]]) -> dict[str, dict[str, list[st
         raise SystemExit(f"{src} 的 manifest 跟 train.jsonl 對不上（{len(ids)}／{len(lines)}）")
     kinds = run_kinds(runs)
     step_run = {r["id"]: k for k, rs in runs.items() for r in rs if "id" in r}
-    by: dict[str, dict[str, list[str]]] = {"clean": {}, "halluc": {}}
+    by: dict[str, dict[str, list[str]]] = {"clean": {}, "halluc": {}, "env": {}}
     for i, line in zip(ids, lines, strict=True):
         run = step_run.get(i)
         if run is not None:  # 建議題（suggest）沒有對應的一步，不放進這個實驗

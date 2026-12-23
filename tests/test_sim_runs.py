@@ -352,3 +352,45 @@ def test_child_gets_the_secret_on_stdin_intact(tmp_path):
     res = sim._child([sys.executable, str(echo)], input=sent)
     assert res.timed_out is False
     assert res.stdout == sent
+
+
+def test_move_iplot_did_not_do_is_recorded_on_the_next_step(tmp_path):
+    """sim.py 自己記「上一步 iPLoT 沒做」，halluc.py／repair.py 不必從畫面上的字猜。訊息也要說為什麼、可以做什麼。"""
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    view = type("V", (), {"logs": []})()
+    sim._act(None, view, rec, tmp_path, {"do": "fly"}, None)
+    rec.step(action={"do": "quit"})
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["prev_result"] == "invalid" and "prev_result" not in rows[1]
+    assert view.logs[0].startswith('（沒有這個動作：{"do": "fly"}。') and "press" in view.logs[0]
+
+
+def test_sandbox_has_the_real_workshop_address(monkeypatch):
+    """模擬的 iPLoT 沒設工作坊來源時，被派去「從工作坊安裝」的人只會看到「尚未設定」、一直按（第二次試跑）。"""
+    monkeypatch.delenv("SIM_WORKSHOP_URL", raising=False)
+    line = sim._workshop_line()
+    assert line.startswith("WORKSHOP_URL = 'https://") and line.rstrip().endswith("index.json'")
+    monkeypatch.setenv("SIM_WORKSHOP_URL", "")
+    assert sim._workshop_line() == ""  # 比回舊環境
+
+
+def test_pressing_a_module_that_is_not_there_says_so():
+    """按了不存在的模組，訊息要說找不到那個名字，不是「這個畫面能做的是 press…」（他做的就是 press）。"""
+    view = type("V", (), {"logs": []})()
+    rec = type("R", (), {"bad": None})()
+    sim._act(None, view, rec, Path("."), {"do": "press", "module": "calendar_chinese"}, None)
+    assert "找不到叫「calendar_chinese」的模組" in view.logs[0] and rec.bad == "invalid"
+
+
+def test_quitting_on_a_module_page_is_not_a_module_error():
+    """在模組的頁面上結束，核心的 except Exception 不能接住它（不然這一段不會結束）。"""
+    assert not issubclass(sim.SessionOver, Exception)
+    try:
+        try:
+            raise sim.SessionOver
+        except Exception:  # noqa: BLE001  核心、模組裡常見的寫法
+            raise AssertionError("SessionOver 被 except Exception 接住了") from None
+    except sim.SessionOver:
+        pass

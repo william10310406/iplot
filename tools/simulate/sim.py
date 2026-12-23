@@ -37,8 +37,10 @@ REPO = HERE.parent.parent
 SKIP = {".git", ".local", "logs", "__pycache__", ".pytest_cache", ".ruff_cache", "tests", "docs", "tools"}
 
 
-class SessionOver(Exception):
-    """人物決定結束（或步數用完）。"""
+class SessionOver(BaseException):
+    """人物決定結束（或步數用完）。
+    不是 Exception：在模組的頁面上結束時，核心的 except Exception 會把它當成模組出錯（「工作坊第 48 行出錯：SessionOver」），
+    這一段不會結束，人物還以為工作坊壞了、回去重開（12/23 長跑）。"""
 
 
 def _shape(value) -> dict:
@@ -91,8 +93,19 @@ def make_home(sandbox: Path) -> Path:
     shutil.rmtree(os_mod)
     os_mod.mkdir()
     shutil.copy2(HERE / "sandbox_os.py", os_mod / "iplot.py")
-    (home / "config.py").write_text('ROOTS = ["modules"]\n', encoding="utf-8")  # 不掃 iPLoT 外面（沙盒裡也沒東西）
+    (home / "config.py").write_text('ROOTS = ["modules"]\n' + _workshop_line(), encoding="utf-8")  # 不掃 iPLoT 外面
     return home
+
+
+def _workshop_line() -> str:
+    """工作坊的清單網址照真的 iPLoT 設（沒設的話，被派去「從工作坊安裝」的人只會看到「尚未設定」、一直按）。
+    SIM_WORKSHOP_URL 可以換（設成空字串＝不設，比回舊環境）。只讀清單與下載模組（GET），沙盒照樣擋往外寫。
+    更新（UPDATE_URL）不設：更新會把整份 iPLoT 換掉，不是模擬要看的。"""
+    url = os.environ.get("SIM_WORKSHOP_URL")
+    if url is None:
+        m = re.search(r'^WORKSHOP_URL\s*=\s*"([^"]*)"', (REPO / "config.py").read_text(encoding="utf-8"), re.M)
+        url = m.group(1) if m else ""
+    return f"WORKSHOP_URL = {url!r}\n" if url else ""
 
 
 class Recorder:
@@ -103,6 +116,7 @@ class Recorder:
         self.n_events = 0
         self.own: set[str] = set()  # 這個人自己新增的模組（同一個人的下一段也算，見 _load_own）
         self.edited: set[str] = set()  # 他改過原始碼、但不是他做的模組
+        self.bad: str | None = None  # 上一個動作的結果不正常時是哪一種（invalid），寫進下一步
 
     def origin(self, module) -> str | None:
         """紀錄裡標「這個模組是誰的」：own 他自己做的、edited 別人的但他改過；其餘不標（隨附、工作坊裝的）。"""
@@ -125,6 +139,8 @@ class Recorder:
 
     def step(self, **kw) -> None:
         rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task"), "sim_run": self.run_id} | kw
+        if self.bad:  # 上一步 iPLoT 沒做（沒有這個動作）：記在這一步，halluc.py／repair.py 照這個認，不必猜畫面上的字
+            rec["prev_result"], self.bad = self.bad, None
         a = kw.get("action") or {}
         org = "own" if a.get("do") == "create" else self.origin(a.get("module") or kw.get("module"))
         if org:
@@ -564,7 +580,19 @@ def _act(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> Non
     """主面板上的一個動作（press、enter 以外）。"""
     need, fn = ACTS.get(a.get("do"), (None, None))
     if fn is None or (need and target is None) or (a.get("do") == "create" and not a.get("name")):
-        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}）")
+        # 開頭固定（repair.py、halluc.py 認這幾個字）；後面說為什麼、可以改做什麼：只說「沒有」，qwen 會一直重試同一個
+        if a.get("do") in ("press", "enter") and target is None:
+            why = f"找不到叫「{a.get('module') or ''}」的模組，名字要跟畫面上的一字不差"
+        elif a.get("do") == "enter":
+            why = f"「{target.name}」底下沒有子模組，要執行它請用 press"
+        elif fn is None:
+            why = f"這個畫面能做的是 press、enter、{'、'.join(ACTS)}"
+        elif need:
+            why = f"找不到叫「{a.get('module') or a.get('name') or ''}」的模組，名字要跟畫面上的一字不差"
+        else:
+            why = "create 要附上新模組的 name"
+        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}。{why}）")
+        rec.bad = "invalid"
         return
     fn(core, view, rec, home, a, target)
 

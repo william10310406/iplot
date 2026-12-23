@@ -4,9 +4,12 @@ William 2026-12-23：網路上只說模型幻覺嚴重，沒說為什麼、多�
 這裡量資料端（模擬人物，也就是產資料的模型）；模型端（練出來的模型在評測上猜出畫面沒有的動作）另外算。
 
 三種幻覺（判斷跟 repair.py 同一套）：
-  invalid  做了畫面上沒有的動作（下一個畫面出現「沒有這個動作」）
-  repeat   同一個畫面上，跟上一步一模一樣的動作（鬼打牆）
-  empty    改程式卻送空的程式碼
+  invalid  做了畫面上沒有的動作（下一步記著 prev_result，舊資料比對「沒有這個動作」後面的動作原文）
+  repeat   上一步做完畫面沒變（訊息以外都一樣、也沒有新訊息），又做一模一樣的動作（鬼打牆）
+  empty    改程式或新增模組卻送空的程式碼
+一段＝一個 sim_run（按「重新啟動」不會切成兩段）。
+誰造成的（by_cause）：env＝iPLoT 每次都回同一句話、人照著一直按（環境沒設好）；model＝模型自己的。
+幻覺比例實驗只把 model 的算幻覺，不然量到的是模擬器的毛病。
 每次幻覺之後看接下來 WINDOW 步：
   recovered  做了一個不是幻覺、也不是離開的動作（走回來了）
   gave_up    離開（quit）
@@ -28,22 +31,8 @@ KINDS = ("invalid", "repeat", "empty")
 
 
 def label_steps(rows: list[dict]) -> list[str | None]:
-    """一段（照時間排好）裡每個動作步是哪一種幻覺；不是幻覺回 None。只回動作步。"""
-    acts = [r for r in rows if isinstance(r.get("action"), dict)]
-    out, last = [], None
-    for n, r in enumerate(acts):
-        a, nxt = r["action"], acts[n + 1] if n + 1 < len(acts) else None
-        key = (repair._screen(r), repair._move(a))
-        kind = None
-        if nxt and any(x.startswith(repair.INVALID) for x in repair._new_logs(r.get("view"), nxt.get("view"))):
-            kind = "invalid"
-        elif a.get("do") in repair.EDITS and not str(a.get("code") or "").strip():
-            kind = "empty"
-        elif key == last:
-            kind = "repeat"
-        last = key
-        out.append(kind)
-    return out
+    """一段（照時間排好）裡每個動作步是哪一種幻覺；不是幻覺回 None。只回動作步。判斷在 repair.classify。"""
+    return repair.classify(rows)
 
 
 def consequence(labels: list[str | None], dos: list[str], i: int) -> str:
@@ -62,7 +51,7 @@ def repeat_context(runs: dict[str, list[dict]]) -> dict:
         acts = [r for r in sorted(rs, key=lambda r: r.get("t", "")) if isinstance(r.get("action"), dict)]
         for prev, cur in zip(acts, acts[1:], strict=False):
             pairs += 1
-            if repair._screen(prev) != repair._screen(cur):
+            if not repair._unchanged(prev, cur):
                 continue
             nochange += 1
             same = repair._move(prev["action"]) == repair._move(cur["action"])
@@ -87,21 +76,27 @@ def measure(dirs: list[Path]) -> dict:
         for line in (d / "trace.jsonl").read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
-                runs.setdefault(f'{r.get("persona")}/{r.get("run")}', []).append(r)
+                runs.setdefault(repair.run_key(r), []).append(r)
     steps, events = 0, {k: {c: 0 for c in WEIGHT} for k in KINDS}
-    per_run, weighted = [], 0
+    per_run, weighted, adjacent = [], 0, 0
+    cause = {"env": {"steps": 0, "weighted": 0}, "model": {"steps": 0, "weighted": 0}}
     for rs in runs.values():
         rs.sort(key=lambda r: r.get("t", ""))
-        labels = label_steps(rs)
+        pairs = repair.label(rs)
+        labels = [k for k, _ in pairs]
+        moves = [repair._move(r["action"]) for r in rs if isinstance(r.get("action"), dict)]
+        adjacent += sum(x == y for x, y in zip(moves, moves[1:], strict=False))
         dos = [r["action"].get("do") for r in rs if isinstance(r.get("action"), dict)]
         steps += len(labels)
         bad = 0
-        for i, k in enumerate(labels):
+        for i, (k, who) in enumerate(pairs):
             if k is None:
                 continue
             c = consequence(labels, dos, i)
             events[k][c] += 1
             weighted += WEIGHT[c]
+            cause[who]["steps"] += 1
+            cause[who]["weighted"] += WEIGHT[c]
             bad += 1
         if labels:
             per_run.append(bad / len(labels))
@@ -115,6 +110,9 @@ def measure(dirs: list[Path]) -> dict:
             "rate": round(n_bad / steps, 4) if steps else 0.0,
             "severity": round(weighted / steps, 4) if steps else 0.0,
             "by_kind": {k: {"rate": round(sum(v.values()) / steps, 4) if steps else 0.0, **v} for k, v in events.items()},
+            "by_cause": {w: {"rate": round(v["steps"] / steps, 4) if steps else 0.0,
+                             "severity": round(v["weighted"] / steps, 4) if steps else 0.0} for w, v in cause.items()},
+            "adjacent_same_move": round(adjacent / steps, 4) if steps else 0.0,  # 不管畫面變沒變，跟上一步動作一樣（試跑報的 13%）
             "runs_with_any": sum(x > 0 for x in per_run),
             "per_run_rate": {"median": pct(0.5), "p90": pct(0.9), "max": per_run[-1] if per_run else 0.0}}
 
