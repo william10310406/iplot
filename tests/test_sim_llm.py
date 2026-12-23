@@ -201,3 +201,20 @@ def test_plain_history_has_no_json_moves_but_repeats_are_still_caught(server, tm
     sent = server["seen"][-1]["body"]["messages"][-1]["content"]
     assert "做了 press 工作坊" in sent and '"do": "press"' not in sent.split("現在的畫面")[0]
     assert b.usage()["repeat_nudge"] == 1
+
+
+def test_history_without_thoughts(server, tmp_path, monkeypatch):
+    """A8：歷史只留動作（與結果），不放每步的想法。"""
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_HISTORY_THINK", "0")
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    server["reply"] = '{"think": "今天很忙再按一次", "do": "press", "module": "開工"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1"})
+    for _ in range(2):
+        b.decide({"kind": "panel"})
+    sent = server["seen"][-1]["body"]["messages"][-1]["content"]
+    assert "今天很忙再按一次" not in sent and '"module": "開工"' in sent
+    assert b.usage()["arm"]["SIM_HISTORY_THINK"] == "0"
