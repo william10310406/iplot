@@ -37,8 +37,10 @@ REPO = HERE.parent.parent
 SKIP = {".git", ".local", "logs", "__pycache__", ".pytest_cache", ".ruff_cache", "tests", "docs", "tools"}
 
 
-class SessionOver(Exception):
-    """人物決定結束（或步數用完）。"""
+class SessionOver(BaseException):
+    """人物決定結束（或步數用完）。
+    不是 Exception：在模組的頁面上結束時，核心的 except Exception 會把它當成模組出錯（「工作坊第 48 行出錯：SessionOver」），
+    這一段不會結束，人物還以為工作坊壞了、回去重開（12/23 長跑）。"""
 
 
 def _shape(value) -> dict:
@@ -579,7 +581,11 @@ def _act(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> Non
     need, fn = ACTS.get(a.get("do"), (None, None))
     if fn is None or (need and target is None) or (a.get("do") == "create" and not a.get("name")):
         # 開頭固定（repair.py、halluc.py 認這幾個字）；後面說為什麼、可以改做什麼：只說「沒有」，qwen 會一直重試同一個
-        if fn is None:
+        if a.get("do") in ("press", "enter") and target is None:
+            why = f"找不到叫「{a.get('module') or ''}」的模組，名字要跟畫面上的一字不差"
+        elif a.get("do") == "enter":
+            why = f"「{target.name}」底下沒有子模組，要執行它請用 press"
+        elif fn is None:
             why = f"這個畫面能做的是 press、enter、{'、'.join(ACTS)}"
         elif need:
             why = f"找不到叫「{a.get('module') or a.get('name') or ''}」的模組，名字要跟畫面上的一字不差"

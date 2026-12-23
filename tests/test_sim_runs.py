@@ -374,3 +374,23 @@ def test_sandbox_has_the_real_workshop_address(monkeypatch):
     assert line.startswith("WORKSHOP_URL = 'https://") and line.rstrip().endswith("index.json'")
     monkeypatch.setenv("SIM_WORKSHOP_URL", "")
     assert sim._workshop_line() == ""  # 比回舊環境
+
+
+def test_pressing_a_module_that_is_not_there_says_so():
+    """按了不存在的模組，訊息要說找不到那個名字，不是「這個畫面能做的是 press…」（他做的就是 press）。"""
+    view = type("V", (), {"logs": []})()
+    rec = type("R", (), {"bad": None})()
+    sim._act(None, view, rec, Path("."), {"do": "press", "module": "calendar_chinese"}, None)
+    assert "找不到叫「calendar_chinese」的模組" in view.logs[0] and rec.bad == "invalid"
+
+
+def test_quitting_on_a_module_page_is_not_a_module_error():
+    """在模組的頁面上結束，核心的 except Exception 不能接住它（不然這一段不會結束）。"""
+    assert not issubclass(sim.SessionOver, Exception)
+    try:
+        try:
+            raise sim.SessionOver
+        except Exception:  # noqa: BLE001  核心、模組裡常見的寫法
+            raise AssertionError("SessionOver 被 except Exception 接住了") from None
+    except sim.SessionOver:
+        pass
