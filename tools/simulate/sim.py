@@ -597,25 +597,29 @@ ACTS = {"back": (False, lambda core, view, *_: view.where and view.where.pop()),
         "trash": (True, _trash)}
 
 
+def _why_not(view: SimView, a: dict, target, fn, need) -> str:
+    """「沒有這個動作」後面那一句：為什麼、可以改做什麼（只說「沒有」，qwen 會一直重試同一個）。"""
+    do = a.get("do")
+    if do in ("press", "enter") and not a.get("module"):
+        return "要寫是哪一個模組（module）"
+    if do in ("press", "enter") and target is None:
+        back = "；它如果在上一層，先 back" if getattr(view, "where", None) else ""
+        return f"這一層找不到叫「{a.get('module')}」的模組，名字要跟畫面上的一字不差{back}"
+    if do == "enter":
+        return f"「{target.name}」底下沒有子模組，要執行它請用 press"
+    if fn is None:
+        return f"這個畫面能做的是 press、enter、{'、'.join(ACTS)}"
+    if need:
+        return f"找不到叫「{a.get('module') or a.get('name') or ''}」的模組，名字要跟畫面上的一字不差"
+    return "create 要附上新模組的 name"
+
+
 def _act(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
     """主面板上的一個動作（press、enter 以外）。"""
     need, fn = ACTS.get(a.get("do"), (None, None))
     if fn is None or (need and target is None) or (a.get("do") == "create" and not a.get("name")):
-        # 開頭固定（repair.py、halluc.py 認這幾個字）；後面說為什麼、可以改做什麼：只說「沒有」，qwen 會一直重試同一個
-        if a.get("do") in ("press", "enter") and not a.get("module"):
-            why = "要寫是哪一個模組（module）"
-        elif a.get("do") in ("press", "enter") and target is None:
-            why = f"這一層找不到叫「{a.get('module')}」的模組，名字要跟畫面上的一字不差" + (
-                "；它如果在上一層，先 back" if getattr(view, "where", None) else "")
-        elif a.get("do") == "enter":
-            why = f"「{target.name}」底下沒有子模組，要執行它請用 press"
-        elif fn is None:
-            why = f"這個畫面能做的是 press、enter、{'、'.join(ACTS)}"
-        elif need:
-            why = f"找不到叫「{a.get('module') or a.get('name') or ''}」的模組，名字要跟畫面上的一字不差"
-        else:
-            why = "create 要附上新模組的 name"
-        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}。{why}）")
+        # 開頭固定（repair.py、halluc.py 認這幾個字）
+        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}。{_why_not(view, a, target, fn, need)}）")
         rec.bad = "invalid"
         return
     fn(core, view, rec, home, a, target)
