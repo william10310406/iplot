@@ -43,3 +43,10 @@ def test_no_task_left_anywhere_in_the_prompt():
     assert not any(x in text for x in ("甲事", "乙事", "丙事", "丁事", "戊事", "今天的目的", "有一件要做的事"))
     assert "小安" in text and "心理系" in text and "耐心" in text and g.NO_TASK in text
     assert who["attrs"]["今天的目的"] == "丙事"  # 原本的人物不能被改掉
+
+
+def test_everyone_writes_the_same_goal():
+    """沒有能對調的題時，S1 沒過仍然是不支持（判準寫的就是這樣），S1 過了才是看不出來。"""
+    row = {"goal": "甲", "goal_blank": "甲", "cells": []}
+    assert g.verdict([row | {"goal_shuffled": "乙"}] * 5)["結論"] == "不支持"
+    assert g.verdict([row | {"goal_shuffled": "甲"}] * 5)["結論"] == "看不出來"

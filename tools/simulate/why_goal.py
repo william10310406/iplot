@@ -129,7 +129,7 @@ def verdict(rows: list[dict]) -> dict:
     pairs = [r for r in rows if r["cells"]]
     s1 = mean([float(r["goal"] == r["goal_shuffled"]) for r in rows])
     if not pairs:
-        return {"S1": s1, "結論": "看不出來"}
+        return {"題數": len(rows), "能對調的": 0, "S1": s1, "結論": "不支持" if s1 < 0.5 else "看不出來"}
     lift, raw = zip(*(pair_effect(r) for r in pairs), strict=True)
     s3 = mean([mean([c["p"] for c in r["cells"] if c["own"] and c["hist"] == "distract" and c["form"] == "self"]) for r in pairs])
     s2_ok = bounds(list(lift))[0] > 0 and mean(list(raw)) >= 0.10
