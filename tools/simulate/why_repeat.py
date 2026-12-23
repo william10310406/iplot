@@ -59,12 +59,12 @@ def conditions(own: str, planted: str, rest: list[str]) -> dict[str, dict]:
     return out
 
 
-def user_text(view: dict, lines: list[str], head: str = "你最近做過的事") -> str:
+def user_text(view: dict, lines: list[str], head: str = "你最近做過的事", tail: str = "") -> str:
     shown = json.dumps(view, ensure_ascii=False, default=str)
     recent = "\n".join(lines) or "（剛打開 iPLoT）"
     # llm_compat.flat 用空行接起兩塊，照抄，模型看到的字才會跟試跑一樣
     text = llm_compat.flat(brain._screen_first(shown, recent)).replace("你最近做過的事：\n", f"{head}：\n")
-    return text + "\n/no_think"
+    return text + tail + "\n/no_think"
 
 
 def system_text(persona: dict, task: int = 0) -> str:
@@ -243,12 +243,15 @@ class Probe:
         return text, enc["input_ids"], enc["offset_mapping"]
 
     def score(self, actions: list[dict]) -> list[float]:
-        """每個動作 JSON 的 log 機率（快取停在提示的最後一個字之前，這樣第一個字也算得到）。
-        所有動作排成一列一次算完：遮罩讓每個動作只看得到提示和自己，位置都從提示後面接起，跟一個一個算一樣。"""
+        return self.score_text([json.dumps(a, ensure_ascii=False) for a in actions])
+
+    def score_text(self, texts: list[str]) -> list[float]:
+        """每段回答的 log 機率（快取停在提示的最後一個字之前，這樣第一個字也算得到）。
+        所有回答排成一列一次算完：遮罩讓每個回答只看得到提示和自己，位置都從提示後面接起，跟一個一個算一樣。"""
         torch, n = self.torch, len(self.ids)
         self.cache.crop(n - 1)
         dev, dtype = self.model.device, self.model.dtype
-        seqs = [self.tok(json.dumps(a, ensure_ascii=False), add_special_tokens=False)["input_ids"] for a in actions]
+        seqs = [self.tok(t, add_special_tokens=False)["input_ids"] for t in texts]
         flat, pos, total = [], [], sum(map(len, seqs))
         mask = torch.full((total, n - 1 + total), torch.finfo(dtype).min, dtype=dtype, device=dev)
         mask[:, :n - 1] = 0
@@ -271,6 +274,19 @@ class Probe:
         self._forward([self.ids[-1]])  # 把提示的最後一個字補回快取，這次不關任何頭
         self.off = off
         return out
+
+    def write(self, start: str, most: int = 60) -> str:
+        """接著 start 往下寫（每次取最可能的字），寫到換行、結束或 most 個字為止；快取停回提示結尾。"""
+        n, out = len(self.ids), self.tok(start, add_special_tokens=False)["input_ids"]
+        logits = self._forward(out, logits_to_keep=1).logits
+        for _ in range(most):
+            t = int(logits[0, -1].argmax())
+            if t == self.tok.eos_token_id or "\n" in self.tok.decode([t]):
+                break
+            out.append(t)
+            logits = self._forward([t], logits_to_keep=1).logits
+        self.cache.crop(n)
+        return self.tok.decode(out).strip()
 
     def look(self, spans: dict[str, list[int]]) -> dict:
         """正要寫模組名字的那一刻，每個頭把多少注意力放在哪一段。回 {段: [層][頭]}。"""
