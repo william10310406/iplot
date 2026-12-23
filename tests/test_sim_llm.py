@@ -218,3 +218,19 @@ def test_history_without_thoughts(server, tmp_path, monkeypatch):
     sent = server["seen"][-1]["body"]["messages"][-1]["content"]
     assert "今天很忙再按一次" not in sent and '"module": "開工"' in sent
     assert b.usage()["arm"]["SIM_HISTORY_THINK"] == "0"
+
+
+def test_history_with_thoughts_only(server, tmp_path, monkeypatch):
+    """A9：歷史只留想法，不放動作（A8 反過來）。"""
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_HISTORY_MOVE", "0")
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    server["reply"] = '{"think": "今天很忙再按一次", "do": "press", "module": "開工"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1"})
+    for _ in range(2):
+        b.decide({"kind": "panel"})
+    sent = server["seen"][-1]["body"]["messages"][-1]["content"]
+    assert "今天很忙再按一次" in sent and '"module": "開工"' not in sent.split("現在的畫面")[0]

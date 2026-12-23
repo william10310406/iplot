@@ -119,6 +119,8 @@ class ClaudeBrain:
             thought = _think_only(text) if not refused else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
         shown_move = _plain(action) if os.environ.get("SIM_HISTORY_PLAIN") == "1" else _move(action)  # 實驗：歷史寫白話
+        if os.environ.get("SIM_HISTORY_MOVE") == "0":  # 對照組 A9（A8 反過來）：歷史只留想法，不放動作
+            shown_move = ""
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
                             f"{_history_think(action)}{shown_move}")
         self.moves.append(_move(action))
@@ -139,8 +141,8 @@ class ClaudeBrain:
         return "".join(b.text for b in r.content if b.type == "text"), r.stop_reason == "refusal"
 
     def usage(self) -> dict:
-        arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_HISTORY_PLAIN", "SIM_HISTORY_THINK", "SIM_LLM_THINK",
-                                                 "SIM_LLM_TEMPERATURE")
+        arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_HISTORY_PLAIN", "SIM_HISTORY_THINK",
+                                                 "SIM_HISTORY_MOVE", "SIM_LLM_THINK", "SIM_LLM_TEMPERATURE")
                if k in os.environ}  # 對照實驗的設定，留在每段的 summary 裡
         return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []), **({"arm": arm} if arm else {}))
 
@@ -192,7 +194,7 @@ def _move(action: dict) -> str:
 
 
 def _history_think(action: dict) -> str:
-    """歷史裡要不要帶每步的想法。SIM_HISTORY_THINK=0（對照組 A8）只留動作與結果：驗它是不是照抄自己前幾步的想法
+    """歷史裡要不要帶每步的想法。SIM_HISTORY_THINK=0（對照組 A8）只留動作（SIM_HISTORY_OUTCOME=1 才有結果）：驗它是不是照抄自己前幾步的想法
     （A6 的 n28 連按 20 次「開工」，想法幾乎都是同一句）。"""
     if os.environ.get("SIM_HISTORY_THINK") == "0":
         return "→ "
