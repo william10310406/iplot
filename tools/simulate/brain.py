@@ -86,6 +86,9 @@ class ClaudeBrain:
                                                                 ensure_ascii=False, indent=1)}]
 
     def decide(self, screen: dict) -> dict:
+        if os.environ.get("SIM_HISTORY_OUTCOME") == "1" and self.history:  # 實驗：上一步做完畫面怎麼變，補進歷史
+            self.history[-1] += " ⇒ " + _outcome(getattr(self, "_last_screen", None), screen)
+        self._last_screen = screen
         recent = "\n".join(self.history[-10:]) or "（剛打開 iPLoT）"
         shown = json.dumps(screen, ensure_ascii=False, default=str)
         if self.screen_first:
@@ -99,7 +102,8 @@ class ClaudeBrain:
             if refused:
                 break
             action = _parse(text)
-            if (action is not None and not nudged and _same_again(self.history, action)
+            if (action is not None and not nudged and os.environ.get("SIM_NUDGE", "1") != "0"
+                    and _same_again(self.history, action)
                     and self.tokens.get("repeat_nudge", 0) < 3):  # 有上限：真的一直按同一顆也是一種人
                 nudged = True
                 self.tokens["repeat_nudge"] = self.tokens.get("repeat_nudge", 0) + 1
@@ -133,7 +137,9 @@ class ClaudeBrain:
         return "".join(b.text for b in r.content if b.type == "text"), r.stop_reason == "refusal"
 
     def usage(self) -> dict:
-        return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []))
+        arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_LLM_THINK", "SIM_LLM_TEMPERATURE")
+               if k in os.environ}  # 對照實驗的設定，留在每段的 summary 裡
+        return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []), **({"arm": arm} if arm else {}))
 
 
 class LocalBrain(ClaudeBrain):
@@ -164,6 +170,20 @@ class LocalBrain(ClaudeBrain):
         return out["choices"][0]["message"].get("content") or "", False
 
 
+def _outcome(before: dict | None, after: dict) -> str:
+    """上一步之後的畫面跟之前比：多了哪句訊息、換到哪個畫面，或什麼都沒變。"""
+    if before is None:
+        return "（看不出結果）"
+    old = list(before.get("logs") or [])
+    new = [str(x) for x in (after.get("logs") or []) if x not in old]
+    if new:
+        return "結果：" + new[-1][:80]
+    if (before.get("kind"), before.get("title")) != (after.get("kind"), after.get("title")):
+        return f"換到：{after.get('kind')}{'：' + str(after.get('title')) if after.get('title') else ''}"
+    same = json.dumps(before, ensure_ascii=False, sort_keys=True, default=str) == json.dumps(after, ensure_ascii=False, sort_keys=True, default=str)
+    return "（畫面完全沒變）" if same else "（畫面有變，沒有新訊息）"
+
+
 def _move(action: dict) -> str:
     return json.dumps({k: v for k, v in action.items() if k not in ("think", "code", "wish")}, ensure_ascii=False)
 
@@ -171,7 +191,7 @@ def _move(action: dict) -> str:
 def _same_again(history: list[str], action: dict, n: int = 2) -> bool:
     """這一步跟前 n 步的動作一字不差（H200 的 qwen3 試跑時 13% 相鄰兩步一樣，有人 10 步都在講同一句）。"""
     move = " → " + _move(action)
-    return len(history) >= n and all(h.endswith(move) for h in history[-n:])
+    return len(history) >= n and all(h.split(" ⇒ ")[0].endswith(move) for h in history[-n:])
 
 
 def _screen_first(shown: str, recent: str) -> list[dict]:

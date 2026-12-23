@@ -134,8 +134,12 @@ class ChatClient:
         sys_text = "\n\n".join(x for x in (flat(system) if system else "", LANG) if x)
         msgs = [{"role": "system", "content": sys_text}]
         msgs += [{"role": m["role"], "content": flat(m["content"])} for m in messages]
-        msgs[-1]["content"] += "\n/no_think"  # qwen3：不要長篇思考，55 token/秒很寶貴
-        body = {"model": self.model, "max_tokens": max_tokens, "temperature": 0.8, "messages": msgs}
+        think = os.environ.get("SIM_LLM_THINK") == "1"  # 實驗：開 qwen3 的思考（慢很多，max_tokens 要留給思考）
+        if not think:
+            msgs[-1]["content"] += "\n/no_think"  # qwen3：不要長篇思考，55 token/秒很寶貴
+        temp = float(os.environ.get("SIM_LLM_TEMPERATURE", "0.8"))
+        body = {"model": self.model, "max_tokens": max(max_tokens, 6000) if think else max_tokens, "temperature": temp,
+                "messages": msgs}
         out, wait = None, 5.0
         for i in range(self.tries):
             try:

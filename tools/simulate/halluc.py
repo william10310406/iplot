@@ -53,6 +53,34 @@ def consequence(labels: list[str | None], dos: list[str], i: int) -> str:
     return "stuck"
 
 
+def repeat_context(runs: dict[str, list[dict]]) -> dict:
+    """鬼打牆在哪裡發生：上一步做完畫面沒變的比例、畫面沒變時再做一次一模一樣的比例，按畫面種類與動作分。"""
+    pairs = nochange = rep = 0
+    by_kind: dict[str, list[int]] = {}
+    by_do: dict[str, list[int]] = {}
+    for rs in runs.values():
+        acts = [r for r in sorted(rs, key=lambda r: r.get("t", "")) if isinstance(r.get("action"), dict)]
+        for prev, cur in zip(acts, acts[1:], strict=False):
+            pairs += 1
+            if repair._screen(prev) != repair._screen(cur):
+                continue
+            nochange += 1
+            same = repair._move(prev["action"]) == repair._move(cur["action"])
+            rep += same
+            for table, key in ((by_kind, str((prev.get("view") or {}).get("kind"))), (by_do, str(prev["action"].get("do")))):
+                c = table.setdefault(key, [0, 0])
+                c[0] += 1
+                c[1] += same
+
+    def top(t):
+        return {k: {"no_change": v[0], "repeated": v[1], "p": round(v[1] / v[0], 3)}
+                for k, v in sorted(t.items(), key=lambda kv: -kv[1][1])[:8]}
+
+    return {"pairs": pairs, "no_change": nochange, "p_no_change": round(nochange / pairs, 3) if pairs else 0.0,
+            "p_repeat_given_no_change": round(rep / nochange, 3) if nochange else 0.0,
+            "by_screen": top(by_kind), "by_action": top(by_do)}
+
+
 def measure(dirs: list[Path]) -> dict:
     runs: dict[str, list[dict]] = {}
     for d in dirs:
@@ -83,7 +111,7 @@ def measure(dirs: list[Path]) -> dict:
     def pct(q):
         return round(per_run[min(len(per_run) - 1, int(q * len(per_run)))], 3) if per_run else 0.0
 
-    return {"runs": len(runs), "steps": steps, "halluc_steps": n_bad,
+    return {"runs": len(runs), "steps": steps, "halluc_steps": n_bad, "repeat_context": repeat_context(runs),
             "rate": round(n_bad / steps, 4) if steps else 0.0,
             "severity": round(weighted / steps, 4) if steps else 0.0,
             "by_kind": {k: {"rate": round(sum(v.values()) / steps, 4) if steps else 0.0, **v} for k, v in events.items()},

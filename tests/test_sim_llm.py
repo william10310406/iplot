@@ -165,3 +165,24 @@ def test_repeating_the_same_move_gets_one_nudge_per_step(server, tmp_path, monke
     for _ in range(6):  # 一直回一樣的：提醒最多 3 次，之後照它做
         b.decide({"kind": "panel"})
     assert b.usage()["repeat_nudge"] <= 3
+
+
+def test_experiment_switches_reach_the_request_and_the_history(server, tmp_path, monkeypatch):
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_HISTORY_OUTCOME", "1")
+    monkeypatch.setenv("SIM_NUDGE", "0")
+    monkeypatch.setenv("SIM_LLM_THINK", "1")
+    monkeypatch.setenv("SIM_LLM_TEMPERATURE", "1.0")
+    server["reply"] = '{"think": "按", "do": "press", "name": "A"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1"})
+    for _ in range(4):
+        b.decide({"kind": "panel", "logs": []})
+    body = server["seen"][-1]["body"]
+    assert body["temperature"] == 1.0 and body["max_tokens"] >= 6000
+    assert not body["messages"][-1]["content"].endswith("/no_think")
+    assert "（畫面完全沒變）" in body["messages"][-1]["content"]  # 上一步的結果補進了歷史
+    assert len(server["seen"]) == 4 and "repeat_nudge" not in b.usage()  # 提醒關掉了
+    assert b.usage()["arm"]["SIM_NUDGE"] == "0"
