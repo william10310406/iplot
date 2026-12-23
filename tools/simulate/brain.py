@@ -77,7 +77,7 @@ class ClaudeBrain:
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:
-        self.persona, self.history = persona, []
+        self.persona, self.history, self.moves = persona, [], []
         # 兩個快取點（只改計價、不改模型看到的字）：RULES 每個人都一樣，單獨快取就能跨人物共用（約 2,200 token，
         # 每段第一步從「寫入」變「讀取」）；人物設定那塊照舊，同一段後面的步數讀它。
         self.system = [{"type": "text", "text": RULES, "cache_control": {"type": "ephemeral"}},
@@ -103,7 +103,7 @@ class ClaudeBrain:
                 break
             action = _parse(text)
             if (action is not None and not nudged and os.environ.get("SIM_NUDGE", "1") != "0"
-                    and _same_again(self.history, action)
+                    and _same_again(self.moves, action)
                     and self.tokens.get("repeat_nudge", 0) < 3):  # 有上限：真的一直按同一顆也是一種人
                 nudged = True
                 self.tokens["repeat_nudge"] = self.tokens.get("repeat_nudge", 0) + 1
@@ -118,8 +118,10 @@ class ClaudeBrain:
         if action is None:  # 兩次都只回 think 沒 do：多半是想走了，保留那句 think
             thought = _think_only(text) if not refused else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
+        shown_move = _plain(action) if os.environ.get("SIM_HISTORY_PLAIN") == "1" else _move(action)  # 實驗：歷史寫白話
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
-                            f"{action.get('think', '')} → {_move(action)}")
+                            f"{action.get('think', '')} → {shown_move}")
+        self.moves.append(_move(action))
         return action
 
     def _ask(self, prompt: str) -> tuple[str, bool]:
@@ -137,7 +139,8 @@ class ClaudeBrain:
         return "".join(b.text for b in r.content if b.type == "text"), r.stop_reason == "refusal"
 
     def usage(self) -> dict:
-        arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_LLM_THINK", "SIM_LLM_TEMPERATURE")
+        arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_HISTORY_PLAIN", "SIM_LLM_THINK",
+                                                 "SIM_LLM_TEMPERATURE")
                if k in os.environ}  # 對照實驗的設定，留在每段的 summary 裡
         return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []), **({"arm": arm} if arm else {}))
 
@@ -188,10 +191,16 @@ def _move(action: dict) -> str:
     return json.dumps({k: v for k, v in action.items() if k not in ("think", "code", "wish")}, ensure_ascii=False)
 
 
-def _same_again(history: list[str], action: dict, n: int = 2) -> bool:
+def _same_again(moves: list[str], action: dict, n: int = 2) -> bool:
     """這一步跟前 n 步的動作一字不差（H200 的 qwen3 試跑時 13% 相鄰兩步一樣，有人 10 步都在講同一句）。"""
-    move = " → " + _move(action)
-    return len(history) >= n and all(h.split(" ⇒ ")[0].endswith(move) for h in history[-n:])
+    return len(moves) >= n and all(m == _move(action) for m in moves[-n:])
+
+
+def _plain(action: dict) -> str:
+    """動作寫成一句白話，不放 JSON（歷史裡原樣的 JSON 可能讓模型照抄同一個動作）。"""
+    target = action.get("module") or action.get("name") or action.get("button") or action.get("method") or ""
+    extra = "（附程式碼）" if action.get("code") else ""
+    return f"做了 {action.get('do')}{' ' + str(target) if target else ''}{extra}"
 
 
 def _screen_first(shown: str, recent: str) -> list[dict]:

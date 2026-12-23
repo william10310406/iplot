@@ -186,3 +186,18 @@ def test_experiment_switches_reach_the_request_and_the_history(server, tmp_path,
     assert "（畫面完全沒變）" in body["messages"][-1]["content"]  # 上一步的結果補進了歷史
     assert len(server["seen"]) == 4 and "repeat_nudge" not in b.usage()  # 提醒關掉了
     assert b.usage()["arm"]["SIM_NUDGE"] == "0"
+
+
+def test_plain_history_has_no_json_moves_but_repeats_are_still_caught(server, tmp_path, monkeypatch):
+    import brain
+
+    monkeypatch.setattr(llm_compat.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SIM_HISTORY_PLAIN", "1")
+    server["reply"] = '{"think": "按", "do": "press", "module": "工作坊"}'
+    b = brain.make_brain("claude", "qwen3:32b", {"llm_url": server["url"], "llm_key": "k", "llm_model": "qwen3:32b"})
+    b.start({"id": "p1"})
+    for _ in range(3):
+        b.decide({"kind": "panel"})
+    sent = server["seen"][-1]["body"]["messages"][-1]["content"]
+    assert "做了 press 工作坊" in sent and '"do": "press"' not in sent.split("現在的畫面")[0]
+    assert b.usage()["repeat_nudge"] == 1
