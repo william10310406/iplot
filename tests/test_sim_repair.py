@@ -37,7 +37,7 @@ def test_same_move_on_same_screen_is_kept_once_and_marked(tmp_path):
 
 
 def test_same_move_after_the_screen_changed_is_not_a_loop(tmp_path):
-    other = {"kind": "page", "logs": ["存好了"]}
+    other = {"kind": "panel", "where": ["科學計算"], "logs": ["存好了"]}  # 進了下一層（頁面上不收 press，見 halluc 的測試）
     rows = [_step(0, "press", module="A"), _step(1, "press", module="A", view=other), _step(2, "quit")]
     repair.repair(_write(tmp_path, rows), tmp_path / "dst")
     out = _out(tmp_path)

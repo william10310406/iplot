@@ -92,3 +92,12 @@ def test_two_moves_back_and_forth_is_a_loop(tmp_path):
     m = _measure(tmp_path, rows)
     assert m["by_kind"]["repeat"]["rate"] == 0.4 and m["by_cause"]["model"]["rate"] == 0.4
     assert m["adjacent_same_move"] == 0.0
+
+
+def test_wrong_move_on_other_screens_counts_even_in_old_data(tmp_path):
+    """0042c2b 以前，主面板以外做錯的動作沒記 prev_result（頁面上還會默默關頁），照畫面收哪些 do 認。"""
+    rows = [_step(0, "press", view={"kind": "page", "title": "回報與討論", "logs": []}, module="A"),
+            _step(1, "answer", view={"kind": "ask", "logs": []}, text="x"),
+            _step(2, "quit")]
+    m = _measure(tmp_path, rows)
+    assert m["by_kind"]["invalid"]["rate"] == round(1 / 3, 4)

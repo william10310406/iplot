@@ -67,8 +67,21 @@ def _invalid_msgs(r: dict) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+# 主面板以外的畫面各收哪些 do（跟 sim.py 一樣）。舊資料（12/23 0042c2b 以前）這些畫面做錯沒記 prev_result，照這張表認
+SCREEN_DOS = {"page": {"call", "close", "back", "cancel", "quit"}, "ask": {"answer", "cancel", "quit"},
+              "confirm": {"yes", "no", "quit"}, "choose_files": {"pick", "cancel", "quit"},
+              "choose_folder": {"pick", "cancel", "quit"}, "menu": {"pick", "cancel", "quit"}}
+
+
+def _wrong_for_screen(r: dict) -> bool:
+    kind, a = (r.get("view") or {}).get("kind"), r["action"]
+    return kind in SCREEN_DOS and a.get("do") not in SCREEN_DOS[kind] and not (kind == "confirm" and "yes" in a)
+
+
 def _was_invalid(r: dict, nxt: dict | None) -> bool:
     """r 這一步 iPLoT 有沒有說「沒有這個動作」。新資料看下一步的 prev_result；舊資料比對訊息裡的動作原文。"""
+    if _wrong_for_screen(r):
+        return True
     if nxt is None:
         return False  # 最後一步沒有下一個畫面，判斷不了
     if nxt.get("prev_result") == "invalid":

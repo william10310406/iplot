@@ -434,3 +434,27 @@ def test_wrong_move_on_a_question_is_recorded_and_still_cancels(tmp_path):
     rec.close()
     rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows[-1]["prev_result"] == "invalid"
+
+
+def test_bad_move_mark_waits_for_the_next_move_not_a_surprise_row(tmp_path):
+    """意外事件（沒有 action 的紀錄）夾在中間時，prev_result 要記在下一個動作步，不然 halluc.py 看不到。"""
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    rec.bad = "invalid"
+    rec.step(screen="variety", what="fail")
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "prev_result" not in rows[0] and rows[1]["prev_result"] == "invalid"
+
+
+def test_method_written_as_a_call_on_a_page_gets_the_right_hint(tmp_path):
+    class Api:
+        def fork(self, how):
+            """分岔"""
+            return {"ok": how}
+
+    view, rec = _view(tmp_path, {"do": "fork(snapshot)"}, {"do": "close"})
+    view.page("版本", "<p>v</p>", Api())
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert '"method": "fork"' in rows[1]["view"]["last_result"]

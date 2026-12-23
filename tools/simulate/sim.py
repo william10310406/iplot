@@ -139,7 +139,7 @@ class Recorder:
 
     def step(self, **kw) -> None:
         rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task"), "sim_run": self.run_id} | kw
-        if self.bad:  # 上一步 iPLoT 沒做（沒有這個動作）：記在這一步，halluc.py／repair.py 照這個認，不必猜畫面上的字
+        if self.bad and "action" in kw:  # 上一步 iPLoT 沒做（沒有這個動作）：記在這一步，halluc.py／repair.py 照這個認，不必猜畫面上的字
             rec["prev_result"], self.bad = self.bad, None
         a = kw.get("action") or {}
         org = "own" if a.get("do") == "create" else self.origin(a.get("module") or kw.get("module"))
@@ -251,7 +251,8 @@ class SimView:
                 self.rec.bad = "invalid"  # 之前別的 do 會直接關掉頁面、什麼都不說，也沒記（12/23 長跑 page 247 步裡 113 步）
                 if do == "call":
                     last = f"（頁面上沒有 {a.get('method')} 這個功能）"
-                elif do in methods:
+                elif str(do).split("(")[0].strip() in methods:  # 把功能名（連括號寫法 fork(snapshot)）當成 do
+                    do = str(do).split("(")[0].strip()
                     last = f'（沒有 {do} 這個動作。要用頁面上的功能請寫 {{"do": "call", "method": "{do}", "args": [...]}}）'
                 else:
                     last = (f"（這是「{title}」的頁面，沒有 {do} 這個動作。用頁面上的功能請寫 do 為 call；"
