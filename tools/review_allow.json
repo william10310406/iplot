@@ -220,5 +220,11 @@
   "file": "modules/核心/core/pipe.py",
   "what": "Pipe.recv: pickle.loads",
   "why": "同一台電腦上 iPLoT 自己開的子程序之間的管線，對方是自己；第 3 階段換成 JSON 信封（分散式設計稿）時拿掉"
+ },
+ {
+  "rule": "S11",
+  "file": "modules/語言模型/iplot.py",
+  "what": "_key: 讀環境變數 IPLOT_LLM_KEY",
+  "why": "William 2026-12-22 指定金鑰從環境變數讀：只讀這一個、只送到他在設定填的那個網址，不存檔不顯示；模組不在發佈的包裡（D202）"
  }
 ]

@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{font:14px -apple-system,sans-serif;margin:16px;color:#222}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+h1{font-size:17px;margin:0}
+button,input,textarea{font:inherit}
+button{padding:4px 12px}
+#talk div{white-space:pre-wrap;overflow-wrap:anywhere;padding:8px 10px;margin:8px 0;border-radius:8px;background:#f3f4f6;user-select:text;-webkit-user-select:text}
+#talk .me{background:#e3efff;margin-left:48px}
+#talk .err,#saved.err{color:#b42318}
+.muted{color:#777}
+#setup{border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:12px}
+#setup label{display:block;margin:6px 0}
+#setup input{width:100%;box-sizing:border-box;padding:4px}
+textarea{width:100%;box-sizing:border-box;padding:6px}
+</style>
+<header><h1>語言模型</h1><span><button id="clear">清空對話</button> <button id="open">設定</button></span></header>
+<section id="setup" hidden>
+  <label>API 網址（伺服器重建後 port 會變，在這裡改）<input id="url" placeholder="結尾通常是 /chat/completions"></label>
+  <label>模型名稱<input id="model"></label>
+  <label>等回答最多幾秒<input id="timeout" inputmode="numeric"></label>
+  <label>context 上限（token）<input id="context" inputmode="numeric"></label>
+  <label>回答長度上限（token，含模型思考的部分）<input id="max_tokens" inputmode="numeric"></label>
+  <p id="key" class="muted"></p>
+  <button id="save">儲存</button> <span id="saved"></span>
+</section>
+<div id="talk"></div>
+<textarea id="text" rows="3" placeholder="想問什麼？"></textarea>
+<p><button id="send">送出</button> <span id="wait" class="muted"></span></p>
+<script>
+const $ = (id) => document.getElementById(id), FIELDS = ["url", "model", "timeout", "context", "max_tokens"];
+const S = __STATE__;
+for (const f of FIELDS) $(f).value = S[f];
+$("key").textContent = S.has_key ? "金鑰：已經從環境變數 IPLOT_LLM_KEY 讀到。"
+  : "金鑰：沒有讀到環境變數 IPLOT_LLM_KEY。請在終端機設定好，再從同一個終端機打開 iPLoT。金鑰不會存在這裡。";
+$("setup").hidden = Boolean(S.url && S.has_key);
+
+function say(text, kind) {
+  const d = document.createElement("div");
+  d.className = kind; d.textContent = text; $("talk").appendChild(d); d.scrollIntoView();
+  return d;
+}
+function free(on) { $("send").disabled = $("clear").disabled = !on; }
+
+$("open").onclick = () => { $("setup").hidden = !$("setup").hidden; };
+$("save").onclick = async () => {
+  const r = await pywebview.api.save(Object.fromEntries(FIELDS.map((f) => [f, $(f).value])));
+  $("saved").className = r.error ? "err" : ""; $("saved").textContent = r.error || "存好了，下一題就用新的設定。";
+};
+$("clear").onclick = async () => { if (!(await pywebview.api.clear()).error) $("talk").replaceChildren(); };
+$("send").onclick = async () => {
+  const text = $("text").value.trim();
+  if (!text) return;
+  free(false);
+  const sent = await pywebview.api.send(text);
+  if (sent.error) { say(sent.error, "err"); free(true); return; }
+  say(text, "me"); $("text").value = "";
+  const start = Date.now();
+  let r;
+  while (!(r = await pywebview.api.poll()).done) {
+    const s = Math.round((Date.now() - start) / 1000);
+    $("wait").textContent = `等回答中，${s} 秒` + (s >= 15 ? "（第一次要等模型載入，或前面還有別的問題在排隊）" : "");
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  $("wait").textContent = "";
+  if (r.error) { say(r.error, "err"); $("text").value = $("text").value || text; }
+  else say(r.text + (r.cut ? "\n\n（寫到長度上限，後面被截斷了。可以問「請繼續」。）" : ""), "it");
+  free(true);
+};
+</script>
