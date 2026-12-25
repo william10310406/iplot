@@ -214,5 +214,11 @@
   "file": "modules/科學計算/hk_tk.py",
   "what": "build: exec(…)",
   "why": "科學計算執行使用者自己寫的作業程式，本來就要執行它"
+ },
+ {
+  "rule": "S11",
+  "file": "modules/語言模型/iplot.py",
+  "what": "_key: 讀環境變數 IPLOT_LLM_KEY",
+  "why": "William 2026-12-22 指定金鑰從環境變數讀：只讀這一個、只送到他在設定填的那個網址，不存檔不顯示；模組不在發佈的包裡（D202）"
  }
 ]
