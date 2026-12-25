@@ -83,3 +83,15 @@ def test_repaired_steps_train_but_never_become_test_items():
     parts, _ = to_train.split(examples, {"e0", "e1", "e2"}, 0.9, 3, 0.0, True, 1)
     assert [e["id"] for e in parts["test"]] == ["e0"]
     assert {"e1", "e2"} <= {e["id"] for e in parts["train"] + parts["valid"]}
+
+
+def test_page_moves_that_were_retargeted_are_not_kept_as_answers(tmp_path):
+    """12/25：format（頁面功能名當 do）、off_page（頁面上做主面板的動作）不算幻覺，但 sim.py 是幫它改寫才做到的；
+    留著當訓練答案，0.5B 就學會在頁面上做做不到的事（qwen 0% 組 8.9% 這種題，Haiku 0.8%）。拿掉、標 edited。"""
+    page = {"kind": "page", "title": "行事曆", "methods": ["add(日期, 事情)"], "logs": []}
+    rows = [_step(0, "press", module="行事曆"), _step(1, "add", view=page), _step(2, "press", module="B", view=page),
+            _step(3, "call", view=page, method="add"), _step(4, "quit")]
+    s = repair.repair(_write(tmp_path, rows), tmp_path / "dst")
+    out = _out(tmp_path)
+    assert [r["id"] for r in out] == ["s0", "s3", "s4"] and {r["repair"] for r in out} == {"edited"}
+    assert s["edited_steps"] == 2
