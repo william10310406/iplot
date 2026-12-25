@@ -382,3 +382,44 @@ def test_wave_that_touched_the_ledger_still_records_its_spend(tmp_path, monkeypa
     assert "被改過" in day.stop
     spent = json.loads((tmp_path / "spend.json").read_text(encoding="utf-8"))["2026-12"]["days"]["2026-12-03"]
     assert spent == pytest.approx(0.10)  # 這一輪 Haiku 一百萬 token 輸入的錢照樣記進帳本
+
+
+def test_api_refusing_mid_day_still_writes_the_report(tmp_path, monkeypatch):
+    """帳戶額度到了（400 usage limits），前面幾輪已經收好的資料要有 day.json 和 report.md，不是整個當掉。"""
+    class Refused(Exception):  # 跟 anthropic.BadRequestError 一樣的樣子；測試環境不一定裝了 anthropic
+        status_code = 400
+        message = "You have reached your specified API usage limits."
+
+    Refused.__module__ = "anthropic._exceptions"
+    meter = {"usd": 0.0}
+    monkeypatch.setattr(daily, "client_with_meter", lambda: (None, meter))
+    args = type("A", (), {"root": tmp_path, "date": "2026-12-03", "budget": 5.0, "month_cap": 175.0, "hours": 1,
+                          "dry_run": False, "sonnet_share": 0.0, "wave": 20, "reserve": 20.0})
+    calls = []
+
+    def wave(self, model):
+        calls.append(1)
+        meter["usd"] += 0.3
+        if len(calls) == 2:
+            raise Refused(Refused.message)
+        return True
+
+    monkeypatch.setattr(daily.Day, "wave", wave)
+    day = daily.Day(args)
+    out = day.run()
+    assert "API" in out["stop"] and "usage limits" in out["stop"]
+    spent = json.loads((tmp_path / "spend.json").read_text(encoding="utf-8"))["2026-12"]["days"]["2026-12-03"]
+    assert spent == 0.6
+    assert json.loads((tmp_path / "daily/2026-12-03/day.json").read_text(encoding="utf-8"))["stop"] == out["stop"]
+    assert (tmp_path / "daily/2026-12-03/report.md").exists()
+
+
+def test_only_anthropic_4xx_ends_the_day_quietly():
+    class E(Exception):
+        pass
+
+    E.__module__ = "anthropic._exceptions"
+    for code, quiet in ((400, True), (403, True), (429, False), (500, False), (None, False)):
+        E.status_code = code
+        assert daily.api_refused(E()) is quiet
+    assert not daily.api_refused(RuntimeError("API 限流"))
