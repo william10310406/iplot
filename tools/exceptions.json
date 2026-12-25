@@ -43,5 +43,12 @@
  {"id": "D196", "where": ["modules/核心/core/guard.py 守門：工作程序裡的 audit hook、NET 申報、誘餌、案例", "modules/核心/core/worker.py serve 在跑從工作坊裝來的模組之前裝上守門", "modules/核心/core/text.py guard_*", "modules/核心/core/app.py call／each 與 core.py action 發 iplot.call 這個 audit 事件（守門看交出去的網址與路徑）", "modules/核心/core/guard.py fd_path 用 /proc、/dev/fd、fcntl 問 fd 在哪，held／stale 用 fcntl 鎖、清守門自己的暫存資料夾（規則 16 的例外，只在這三個函式）"],
   "why": "William 2026-12-03：模組自己長出來的東西不經他批准就能散給別人，只留兩條硬底線：不能動自己以外的東西、不能偷連外網（公開申報，重點是抓表面一套背地一套）。底線要在模組自己的程式跑的同一個程序裡、跑之前裝上，別的模組裝不進去（模組先跑就能拆掉），所以只能在開工作程序、交給 runner 的地方，也就是核心的執行本身",
   "replace_with": "不回收：這是執行的一部分（怎麼跑別人的程式才不會傷到人）；之後換成作業系統的沙盒時，這裡縮成只叫那個沙盒", "remove_by": "不回收",
-  "raises": {"modules/核心/core": 1812}}
+  "raises": {"modules/核心/core": 1812}},
+ {"id": "D201", "where": ["modules/核心/core/pipe.py 管道換成 JSON：pack、unpack、大小上限、BadMessage", "modules/核心/core/worker.py _known 逐格檢查工作程序交回來的、看不懂就停掉它", "modules/核心/core/guard.py asking 連管道繼承來的函式一起看"],
+  "why": "管道原本是 pickle，讀進來就能執行程式；換成只認得列出來的幾種資料（已同意的「跨程序只准 JSON」）。編碼與檢查是管道本身，只有核心在兩頭，放不到模組",
+  "replace_with": "不回收：這就是程序之間說話的格式", "remove_by": "不回收",
+  "raises": {"modules/核心/core": 1994}},
+ {"id": "D201-old", "where": ["modules/核心/core/oldpipe.py", "modules/核心/core/worker.py main 的預設參數 OldPipe"],
+  "why": "從 1.1、1.2 更新之後、重新啟動之前，記憶體裡的舊面板還是說 pickle；新的工作程序聽不懂的話，連「重新啟動」都按不動",
+  "replace_with": "整個檔刪掉，main 的預設改成 Pipe", "remove_by": "2.0.0"}
 ]
