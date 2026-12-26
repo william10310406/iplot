@@ -186,7 +186,7 @@ def fix_run(rows: list[dict], strict: bool = False) -> tuple[list[dict], str, di
     invalid = {i for i in acts if kinds[i] == "invalid" and (cut is None or i < cut)}
     repeat = {i for i in acts if kinds[i] == "repeat" and (cut is None or i < cut)}
     # format／off_page 不算幻覺，但 sim.py 是幫它改寫才做到的，留著當答案模型會學到頁面上做做不到的事（12/25 C3a）
-    nxt = dict(zip(acts, [rows[j] for j in acts[1:]] + [None], strict=True))
+    nxt = {i: rows[j] if j is not None else None for i, j in zip(acts, acts[1:] + [None], strict=False)}
     invalid |= {i for i in acts if i not in repeat and (cut is None or i < cut) and soft_kind(rows[i], nxt[i])}
     out = [_scrub(r) if invalid else r for k, r in enumerate(keep) if k not in invalid | repeat]
     how = "+".join(k for k, on in (("collapsed", bool(repeat)), ("edited", bool(invalid)), ("truncated", cut is not None))

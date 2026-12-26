@@ -95,3 +95,11 @@ def test_page_moves_that_were_retargeted_are_not_kept_as_answers(tmp_path):
     out = _out(tmp_path)
     assert [r["id"] for r in out] == ["s0", "s3", "s4"] and {r["repair"] for r in out} == {"edited"}
     assert s["edited_steps"] == 2
+
+
+def test_run_without_any_action_is_dropped_not_a_crash(tmp_path):
+    """A11 中斷那次有 25 場一步動作都沒有（只有開頭的紀錄）：當成太短丟掉，不能讓整批當掉。"""
+    rows = [{"t": "2026-12-24T10:00:00", "id": "x0", "persona": "p1", "run": "r9", "view": {"kind": "panel", "logs": []}},
+            _step(0, "press", module="A"), _step(1, "press", module="B"), _step(2, "quit")]
+    s = repair.repair(_write(tmp_path, rows), tmp_path / "dst")
+    assert s["too_short"] == 1 and [r["id"] for r in _out(tmp_path)] == ["s0", "s1", "s2"]
