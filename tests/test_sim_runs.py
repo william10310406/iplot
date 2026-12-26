@@ -352,3 +352,132 @@ def test_child_gets_the_secret_on_stdin_intact(tmp_path):
     res = sim._child([sys.executable, str(echo)], input=sent)
     assert res.timed_out is False
     assert res.stdout == sent
+
+
+def test_move_iplot_did_not_do_is_recorded_on_the_next_step(tmp_path):
+    """sim.py 自己記「上一步 iPLoT 沒做」，halluc.py／repair.py 不必從畫面上的字猜。訊息也要說為什麼、可以做什麼。"""
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    view = type("V", (), {"logs": []})()
+    sim._act(None, view, rec, tmp_path, {"do": "fly"}, None)
+    rec.step(action={"do": "quit"})
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["prev_result"] == "invalid" and "prev_result" not in rows[1]
+    assert view.logs[0].startswith('（沒有這個動作：{"do": "fly"}。') and "press" in view.logs[0]
+
+
+def test_sandbox_has_the_real_workshop_address(monkeypatch):
+    """模擬的 iPLoT 沒設工作坊來源時，被派去「從工作坊安裝」的人只會看到「尚未設定」、一直按（第二次試跑）。"""
+    monkeypatch.delenv("SIM_WORKSHOP_URL", raising=False)
+    line = sim._workshop_line()
+    assert line.startswith("WORKSHOP_URL = 'https://") and line.rstrip().endswith("index.json'")
+    monkeypatch.setenv("SIM_WORKSHOP_URL", "")
+    assert sim._workshop_line() == ""  # 比回舊環境
+
+
+def test_pressing_a_module_that_is_not_there_says_so():
+    """按了不存在的模組，訊息要說找不到那個名字，不是「這個畫面能做的是 press…」（他做的就是 press）。"""
+    view = type("V", (), {"logs": []})()
+    rec = type("R", (), {"bad": None})()
+    sim._act(None, view, rec, Path("."), {"do": "press", "module": "calendar_chinese"}, None)
+    assert "找不到叫「calendar_chinese」的模組" in view.logs[0] and rec.bad == "invalid"
+
+
+def test_quitting_on_a_module_page_is_not_a_module_error():
+    """在模組的頁面上結束，核心的 except Exception 不能接住它（不然這一段不會結束）。"""
+    assert not issubclass(sim.SessionOver, Exception)
+    try:
+        try:
+            raise sim.SessionOver
+        except Exception:  # noqa: BLE001  核心、模組裡常見的寫法
+            raise AssertionError("SessionOver 被 except Exception 接住了") from None
+    except sim.SessionOver:
+        pass
+
+
+class _Script:
+    """照順序回動作的假大腦。"""
+
+    def __init__(self, *moves):
+        self.moves = list(moves)
+
+    def decide(self, screen):
+        return self.moves.pop(0)
+
+
+def _view(tmp_path, *moves):
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    return sim.SimView(_Script(*moves), rec, 20), rec
+
+
+def test_wrong_move_on_a_page_is_done_the_way_it_was_meant_and_recorded(tmp_path):
+    """頁面上：功能名直接當 do 就照做（記 format）；做主面板的動作就關頁、回面板照做（記 off_page）；
+    真的沒有的動作留在頁面、說怎麼寫（記 invalid）。12/23 bulk4：只說怎麼寫，56 次裡 34 次照樣寫錯、最久卡 19 步。"""
+    calls = []
+
+    class Api:
+        def start(self, name):
+            """開始寫一篇回報"""
+            calls.append(name)
+            return {"ok": name}
+
+    view, rec = _view(tmp_path, {"do": "start", "args": ["x"]}, {"do": "fly"}, {"do": "press", "module": "A"})
+    view.page("回報與討論", "<p>hi</p>", Api())
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines() if '"action"' in x]
+    assert calls == ["x"] and view.pending == {"do": "press", "module": "A"}
+    assert [r.get("prev_result") for r in rows] == [None, "format", "invalid", "off_page"]
+    assert "close" in rows[2]["view"]["last_result"]
+
+
+def test_wrong_move_on_a_question_is_recorded_and_still_cancels(tmp_path):
+    view, rec = _view(tmp_path, {"do": "press", "module": "A"}, {"do": "quit"})
+    assert view.ask("新名字？") is None
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["prev_result"] == "invalid"
+
+
+def test_bad_move_mark_waits_for_the_next_move_not_a_surprise_row(tmp_path):
+    """意外事件（沒有 action 的紀錄）夾在中間時，prev_result 要記在下一個動作步，不然 halluc.py 看不到。"""
+    rec = sim.Recorder(tmp_path, {"id": "p"}, "r1")
+    rec.bad = "invalid"
+    rec.step(screen="variety", what="fail")
+    rec.step(action={"do": "quit"})
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "prev_result" not in rows[0] and rows[1]["prev_result"] == "invalid"
+
+
+def test_method_written_as_a_call_on_a_page_is_called(tmp_path):
+    calls = []
+
+    class Api:
+        def fork(self, how="snapshot"):
+            """分岔"""
+            calls.append(how)
+            return {"ok": how}
+
+    view, rec = _view(tmp_path, {"do": "fork(snapshot)"}, {"do": "close"})
+    view.page("版本", "<p>v</p>", Api())
+    rec.close()
+    rows = [json.loads(x) for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert calls == ["snapshot"] and rows[1]["prev_result"] == "format"
+
+
+def test_method_as_do_keeps_its_other_fields_as_arguments(tmp_path):
+    calls = []
+
+    class Api:
+        def start(self, name):
+            """開始寫一篇回報"""
+            calls.append(name)
+            return {"ok": name}
+
+    view, rec = _view(tmp_path, {"do": "start", "module": "實驗報告整理"}, {"do": "close"})
+    view.page("回報與討論", "<p>hi</p>", Api())
+    rec.close()
+    assert calls == ["實驗報告整理"]

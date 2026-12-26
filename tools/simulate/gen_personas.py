@@ -25,6 +25,11 @@ MODULES = ("隨附模組：行事曆（月曆、日記、整年、發佈）、�
 def make_client(secret: dict | None = None):
     """模擬用的 Claude：明確用 SIM_ANTHROPIC_API_KEY 和官方網址（雲端的 ANTHROPIC_* 可能指向 Claude Code 自己的代理）。
     secret：父程序從管線交過來的 {"key", "base"}（daily.py 不把金鑰放進子程序的環境變數，見 sim.py 的 _take_secret）。"""
+    from llm_compat import ChatClient, settings  # noqa: PLC0415
+
+    cfg = settings(secret)
+    if cfg:  # 有設 SIM_LLM_URL：改問 OpenAI 相容的伺服器（H200），不用 Claude API
+        return ChatClient(cfg)
     import anthropic  # noqa: PLC0415
 
     secret = secret or {}

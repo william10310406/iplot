@@ -37,8 +37,10 @@ REPO = HERE.parent.parent
 SKIP = {".git", ".local", "logs", "__pycache__", ".pytest_cache", ".ruff_cache", "tests", "docs", "tools"}
 
 
-class SessionOver(Exception):
-    """人物決定結束（或步數用完）。"""
+class SessionOver(BaseException):
+    """人物決定結束（或步數用完）。
+    不是 Exception：在模組的頁面上結束時，核心的 except Exception 會把它當成模組出錯（「工作坊第 48 行出錯：SessionOver」），
+    這一段不會結束，人物還以為工作坊壞了、回去重開（12/23 長跑）。"""
 
 
 def _shape(value) -> dict:
@@ -91,8 +93,19 @@ def make_home(sandbox: Path) -> Path:
     shutil.rmtree(os_mod)
     os_mod.mkdir()
     shutil.copy2(HERE / "sandbox_os.py", os_mod / "iplot.py")
-    (home / "config.py").write_text('ROOTS = ["modules"]\n', encoding="utf-8")  # 不掃 iPLoT 外面（沙盒裡也沒東西）
+    (home / "config.py").write_text('ROOTS = ["modules"]\n' + _workshop_line(), encoding="utf-8")  # 不掃 iPLoT 外面
     return home
+
+
+def _workshop_line() -> str:
+    """工作坊的清單網址照真的 iPLoT 設（沒設的話，被派去「從工作坊安裝」的人只會看到「尚未設定」、一直按）。
+    SIM_WORKSHOP_URL 可以換（設成空字串＝不設，比回舊環境）。只讀清單與下載模組（GET），沙盒照樣擋往外寫。
+    更新（UPDATE_URL）不設：更新會把整份 iPLoT 換掉，不是模擬要看的。"""
+    url = os.environ.get("SIM_WORKSHOP_URL")
+    if url is None:
+        m = re.search(r'^WORKSHOP_URL\s*=\s*"([^"]*)"', (REPO / "config.py").read_text(encoding="utf-8"), re.M)
+        url = m.group(1) if m else ""
+    return f"WORKSHOP_URL = {url!r}\n" if url else ""
 
 
 class Recorder:
@@ -103,6 +116,7 @@ class Recorder:
         self.n_events = 0
         self.own: set[str] = set()  # 這個人自己新增的模組（同一個人的下一段也算，見 _load_own）
         self.edited: set[str] = set()  # 他改過原始碼、但不是他做的模組
+        self.bad: str | None = None  # 上一個動作的結果不正常時是哪一種（invalid），寫進下一步
 
     def origin(self, module) -> str | None:
         """紀錄裡標「這個模組是誰的」：own 他自己做的、edited 別人的但他改過；其餘不標（隨附、工作坊裝的）。"""
@@ -125,6 +139,8 @@ class Recorder:
 
     def step(self, **kw) -> None:
         rec = self._base() | {"persona": self.persona["id"], "task": self.persona.get("task"), "sim_run": self.run_id} | kw
+        if self.bad and "action" in kw:  # 上一步 iPLoT 沒做（沒有這個動作）：記在這一步，halluc.py／repair.py 照這個認，不必猜畫面上的字
+            rec["prev_result"], self.bad = self.bad, None
         a = kw.get("action") or {}
         org = "own" if a.get("do") == "create" else self.origin(a.get("module") or kw.get("module"))
         if org:
@@ -148,6 +164,7 @@ class SimView:
         self.where: list = []  # 面板停在哪一層（ModuleInfo 的清單），面板自己記（D177）
         self.quit = False  # 看了畫面之後選了離開（不是步數用完）
         self.last_event = None
+        self.pending = None  # 在頁面上做了主面板的動作：關頁之後回面板照做（不再問一次）
         self.code = None  # view_code 之後，下一個主面板畫面附上那個模組的原始碼
 
     def pop_code(self):
@@ -174,6 +191,12 @@ class SimView:
     def _recent_logs(self):
         return self.logs[-6:]
 
+    def _expect(self, a: dict, allowed: tuple) -> dict:
+        """這個畫面不收的 do：照原本的行為處理（多半當成取消），但記成 invalid，halluc.py 才算得到（之前只記主面板）。"""
+        if a.get("do") not in allowed:
+            self.rec.bad = "invalid"
+        return a
+
     # ── View 介面 ──
     def show(self, groups):
         self.groups = groups
@@ -185,21 +208,26 @@ class SimView:
         self.logs.append(f"錯誤：{self.core.describe(error) if self.core else error}")
 
     def ask(self, prompt, default=""):
-        a = self.decide({"kind": "ask", "prompt": prompt, "default": default, "logs": self._recent_logs()})
+        a = self._expect(self.decide({"kind": "ask", "prompt": prompt, "default": default, "logs": self._recent_logs()}),
+                         ("answer", "cancel"))
         return None if a.get("do") == "cancel" or a.get("text") is None else str(a.get("text"))
 
     def confirm(self, prompt):
         a = self.decide({"kind": "confirm", "prompt": prompt, "logs": self._recent_logs()})
+        if "yes" not in a:
+            self._expect(a, ("yes", "no"))
         return bool(a.get("yes", a.get("do") == "yes"))
 
     def choose_files(self):
         files = sorted(p for p in (Path.home() / "Documents").rglob("*") if p.is_file())[:30]
-        a = self.decide({"kind": "choose_files", "files": [str(p.relative_to(Path.home())) for p in files]})
+        a = self._expect(self.decide({"kind": "choose_files", "files": [str(p.relative_to(Path.home())) for p in files]}),
+                         ("pick", "cancel"))
         return [Path.home() / f for f in a.get("files", []) if (Path.home() / f).is_file()]
 
     def choose_folder(self):
         dirs = [p for p in Path.home().rglob("*") if p.is_dir() and ".Trash" not in p.parts][:30]
-        a = self.decide({"kind": "choose_folder", "folders": [str(p.relative_to(Path.home())) for p in dirs]})
+        a = self._expect(self.decide({"kind": "choose_folder", "folders": [str(p.relative_to(Path.home())) for p in dirs]}),
+                         ("pick", "cancel"))
         f = a.get("folder")
         return Path.home() / f if f and (Path.home() / f).is_dir() else None
 
@@ -218,10 +246,12 @@ class SimView:
             a = self.decide({"kind": "page", "title": title, "text": text, "methods": list(methods.values()),
                              "last_result": last, "logs": self._recent_logs()})
             if a.get("do") != "call" or a.get("method") not in methods:
-                if a.get("do") == "call":
-                    last = f"（頁面上沒有 {a.get('method')} 這個功能）"
+                a, msg, close = self._page_retarget(a, methods, title)
+                if close:
+                    return None
+                if a is None:
+                    last = msg
                     continue
-                return None
             args = a.get("args") or []
             t0 = time.time()
             try:
@@ -239,6 +269,30 @@ class SimView:
                 handler=a["method"], role=None, caller=None, args=[type(x).__name__ for x in args],
                 result=_shape(value), ms=ms, ok=ok, error=err)
             last = _brief(value) if ok else f"出錯：{err} {_brief(value)}"
+
+    def _page_retarget(self, a: dict, methods: dict, title: str):
+        """頁面上不收的動作怎麼辦：回（要照常執行的 call 或 None, 給人物看的話, 要不要關頁）。
+        12/23 bulk4：只告訴它怎麼寫，它照樣連著寫錯（56 次裡 34 次），卡在頁面上最久 19 步。所以想做的事對、只是格式錯的
+        直接照做；在頁面上做主面板的動作就關頁、回面板做（面板和頁面本來是兩個視窗，真人可以直接去按面板）。
+        兩種都記在 prev_result（format、off_page），跟真正的幻覺（invalid）分開算。"""
+        do = a.get("do")
+        if do in ("close", "back", "cancel"):
+            return None, None, True
+        name = str(do).split("(")[0].strip()
+        if do != "call" and name in methods:  # 把功能名（連括號寫法 fork(snapshot)）當成 do
+            self.rec.bad = "format"
+            args = a.get("args")
+            if args is None:  # {"do": "start", "module": "實驗報告整理"}：別的欄位當參數，不然那個模組名就掉了
+                args = [v for k, v in a.items() if k not in ("do", "think", "wish")]
+            return {"do": "call", "method": name, "args": args if isinstance(args, list) else [args]}, None, False
+        if do in ("press", "enter", *ACTS):
+            self.rec.bad, self.pending = "off_page", a
+            return None, None, True
+        self.rec.bad = "invalid"
+        if do == "call":
+            return None, f"（頁面上沒有 {a.get('method')} 這個功能）", False
+        return None, (f"（這是「{title}」的頁面，沒有 {do} 這個動作。用頁面上的功能請寫 do 為 call；"
+                      '要回主面板請寫 {"do": "close"}）'), False
 
     def paging(self, title, opened):
         pass
@@ -334,6 +388,8 @@ def right_click(core, view: SimView, rec: Recorder, target) -> None:
         return
     a = view.decide({"kind": "menu", "module": target.name, "items": labels, "logs": view._recent_logs()})
     if a.get("do") != "pick" or a.get("item") not in labels:
+        if a.get("do") != "cancel":
+            rec.bad = "invalid"
         return
     provider, handler = picks[labels.index(a["item"])]
     seen = len(_lineage(target.folder))
@@ -486,7 +542,7 @@ def _drop_secrets() -> None:
 def risky(name: str) -> bool:
     """像憑證或 API 網址的環境變數名字（daily.py 給子程序的環境也用這個濾）。"""
     return any(w in name.upper() for w in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "BASE_URL",
-                                           "ANTHROPIC"))
+                                           "ANTHROPIC", "SIM_LLM_URL"))
 
 
 def _load_own(sandbox: Path, rec: Recorder) -> None:
@@ -560,11 +616,30 @@ ACTS = {"back": (False, lambda core, view, *_: view.where and view.where.pop()),
         "trash": (True, _trash)}
 
 
+def _why_not(view: SimView, a: dict, target, fn, need) -> str:
+    """「沒有這個動作」後面那一句：為什麼、可以改做什麼（只說「沒有」，qwen 會一直重試同一個）。"""
+    do = a.get("do")
+    if do in ("press", "enter") and not a.get("module"):
+        return "要寫是哪一個模組（module）"
+    if do in ("press", "enter") and target is None:
+        back = "；它如果在上一層，先 back" if getattr(view, "where", None) else ""
+        return f"這一層找不到叫「{a.get('module')}」的模組，名字要跟畫面上的一字不差{back}"
+    if do == "enter":
+        return f"「{target.name}」底下沒有子模組，要執行它請用 press"
+    if fn is None:
+        return f"這個畫面能做的是 press、enter、{'、'.join(ACTS)}"
+    if need:
+        return f"找不到叫「{a.get('module') or a.get('name') or ''}」的模組，名字要跟畫面上的一字不差"
+    return "create 要附上新模組的 name"
+
+
 def _act(core, view: SimView, rec: Recorder, home: Path, a: dict, target) -> None:
     """主面板上的一個動作（press、enter 以外）。"""
     need, fn = ACTS.get(a.get("do"), (None, None))
     if fn is None or (need and target is None) or (a.get("do") == "create" and not a.get("name")):
-        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}）")
+        # 開頭固定（repair.py、halluc.py 認這幾個字）
+        view.logs.append(f"（沒有這個動作：{_brief(a, 120)}。{_why_not(view, a, target, fn, need)}）")
+        rec.bad = "invalid"
         return
     fn(core, view, rec, home, a, target)
 
@@ -607,7 +682,7 @@ def session(persona: dict, brain, out: Path, steps: int, surprise=None, seed: in
                 var.tick(core, view, rec, home, steps - view.left)
             mods, screen = main_screen(core, view)
             shown = hint.show(mods, screen) if hint and not view.where else None
-            a = view.decide(screen)
+            a, view.pending = view.pending or view.decide(screen), None
             by_name = {m.name: m for m in mods}
             do, target = a.get("do"), by_name.get(a.get("module"))
             if var and do == "press":  # 只有按下會手滑；enter 滑到沒有子模組的會變成模擬器自己的假錯誤
