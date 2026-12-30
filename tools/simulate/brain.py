@@ -13,6 +13,8 @@ import os
 import random
 import re
 
+from repair import _new_logs
+
 RULES = """你在扮演一位真實的 iPLoT 使用者。iPLoT 是一個 macOS 上的小程式：面板上每個按鈕是一個「模組」（資料夾），
 按一下就執行；有子模組的可以進到下一層；每個人都能新增模組、改模組的原始碼（多半請 ChatGPT／Claude 幫忙寫）。
 
@@ -77,7 +79,7 @@ class ClaudeBrain:
         self.tokens = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "calls": 0, "bad_json": 0}
 
     def start(self, persona: dict) -> None:
-        self.persona, self.history = persona, []
+        self.persona, self.history, self.moves = persona, [], []
         # 兩個快取點（只改計價、不改模型看到的字）：RULES 每個人都一樣，單獨快取就能跨人物共用（約 2,200 token，
         # 每段第一步從「寫入」變「讀取」）；人物設定那塊照舊，同一段後面的步數讀它。
         self.system = [{"type": "text", "text": RULES, "cache_control": {"type": "ephemeral"}},
@@ -86,6 +88,11 @@ class ClaudeBrain:
                                                                 ensure_ascii=False, indent=1)}]
 
     def decide(self, screen: dict) -> dict:
+        if os.environ.get("SIM_STRIKE_GOAL") == "1":
+            self._check_goal(screen)
+        if os.environ.get("SIM_HISTORY_OUTCOME") == "1" and self.history:  # 實驗：上一步做完畫面怎麼變，補進歷史
+            self.history[-1] += " ⇒ " + _outcome(getattr(self, "_last_screen", None), screen)
+        self._last_screen = screen
         recent = "\n".join(self.history[-10:]) or "（剛打開 iPLoT）"
         shown = json.dumps(screen, ensure_ascii=False, default=str)
         if self.screen_first:
@@ -93,12 +100,20 @@ class ClaudeBrain:
         else:
             prompt = f"你最近做過的事：\n{recent}\n\n現在的畫面：\n{shown}"
         action = None
-        refused = False
+        refused = nudged = False
         for _ in range(2):
             text, refused = self._ask(prompt)
             if refused:
                 break
             action = _parse(text)
+            if (action is not None and not nudged and os.environ.get("SIM_NUDGE", "1") != "0"
+                    and _same_again(self.moves, action)
+                    and self.tokens.get("repeat_nudge", 0) < 3):  # 有上限：真的一直按同一顆也是一種人
+                nudged = True
+                self.tokens["repeat_nudge"] = self.tokens.get("repeat_nudge", 0) + 1
+                prompt = _more(prompt, "\n\n（你已經連續好幾次做一模一樣的事，畫面也沒變。照你的習慣換個做法：看原始碼、換別的模組、"
+                                       "去回報與討論問，或真的放棄就 {\"do\":\"quit\"}。）")
+                continue
             if action is not None:
                 break
             self.tokens["bad_json"] += 1
@@ -107,9 +122,57 @@ class ClaudeBrain:
         if action is None:  # 兩次都只回 think 沒 do：多半是想走了，保留那句 think
             thought = _think_only(text) if not refused else None
             action = {"do": "quit", "think": thought or "（看不懂，先離開）", "fallback": True}
+        shown_move = _plain(action) if os.environ.get("SIM_HISTORY_PLAIN") == "1" else _move(action)  # 實驗：歷史寫白話
+        if os.environ.get("SIM_HISTORY_MOVE") == "0":  # 對照組 A9（A8 反過來）：歷史只留想法，不放動作
+            shown_move = ""
+        elif os.environ.get("SIM_HISTORY_MOVE") == "done":  # A10：A9 再補一句已做，不寫做了什麼
+            shown_move = DONE_NOTE
         self.history.append(f"[{screen['kind']}{'：' + str(screen.get('title')) if screen.get('title') else ''}] "
-                            f"{action.get('think', '')} → {json.dumps({k: v for k, v in action.items() if k not in ('think', 'code', 'wish')}, ensure_ascii=False)}")
+                            f"{_history_think(action)}{shown_move}")
+        self.moves.append(_move(action))
+        self._last_action = action
         return action
+
+    def _check_goal(self, screen: dict) -> None:
+        """A11：今天的事做完就從提示裡劃掉（why-repeat thread：目標留在提示裡，8B 寫了三次「完成了」還是會再按）。
+        「做完」事先寫死，只看 iPLoT 有沒有收下這一步（畫面沒有冒出「沒有這個動作」）：
+        - 第 1 段（寫模組）：create 或 edit_code 被收下一次。
+        - 第 2 段：today 裡「」括起來、在主面板出現過的模組名，每一個都被 press 過且被收下。
+          「」裡的名字一個都沒在面板出現過，這一段就不會劃掉（分析時另外算）。"""
+        seen = getattr(self, "_goal", None)
+        if seen is None:
+            seen = self._goal = {"names": set(re.findall(r"「(.+?)」", str(self.persona.get("today", "")))),
+                                 "on_panel": set(), "pressed": set(), "struck": None}
+        if seen["struck"] is not None:
+            return
+        if screen.get("kind") == "panel":
+            seen["on_panel"] |= {m.get("name") for m in screen.get("modules") or []} & seen["names"]
+        a = getattr(self, "_last_action", None)
+        # 同一把尺（repair._new_logs）：訊息只看新多出來的，同一句再被拒絕一次也算新的
+        rejected = any("沒有這個動作" in x for x in _new_logs(getattr(self, "_last_screen", None), screen))
+        if a is None or rejected:
+            return
+        if self.persona.get("task", 1) == 0:
+            done = a.get("do") in ("create", "edit_code")
+        else:
+            if a.get("do") == "press" and a.get("module") in seen["names"]:
+                seen["pressed"].add(a["module"])
+            done = bool(seen["on_panel"]) and seen["on_panel"] <= seen["pressed"]
+        if done:
+            seen["struck"] = len(self.moves)
+            self.tokens["goal_struck_at"] = len(self.moves)
+            self._strike()
+
+    def _strike(self) -> None:
+        p = {k: v for k, v in self.persona.items() if k not in ("files", "tasks")}
+        p["today"] = GOAL_DONE
+        if isinstance(p.get("attrs"), dict):
+            p["attrs"] = {k: v for k, v in p["attrs"].items() if k != "今天的目的"}
+        if p.get("who"):
+            p["who"] = re.sub(r"[^。]*今天的目的[^。]*。?", "", str(p["who"]))
+        self.system = [{"type": "text", "text": RULES.replace(RULES_TODAY, RULES_DONE), "cache_control": {"type": "ephemeral"}},
+                       {"type": "text", "cache_control": {"type": "ephemeral"},
+                        "text": "你的人物設定：\n" + json.dumps(p, ensure_ascii=False, indent=1)}]
 
     def _ask(self, prompt: str) -> tuple[str, bool]:
         """問一次，回（文字, 是否拒答）。"""
@@ -126,7 +189,10 @@ class ClaudeBrain:
         return "".join(b.text for b in r.content if b.type == "text"), r.stop_reason == "refusal"
 
     def usage(self) -> dict:
-        return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []))
+        arm = {k: os.environ[k] for k in ("SIM_NUDGE", "SIM_HISTORY_OUTCOME", "SIM_HISTORY_PLAIN", "SIM_HISTORY_THINK",
+                                                 "SIM_HISTORY_MOVE", "SIM_STRIKE_GOAL", "SIM_LLM_THINK", "SIM_LLM_TEMPERATURE")
+               if k in os.environ}  # 對照實驗的設定，留在每段的 summary 裡
+        return dict(self.tokens, model=self.model, bad_samples=getattr(self, "bad_samples", []), **({"arm": arm} if arm else {}))
 
 
 class LocalBrain(ClaudeBrain):
@@ -155,6 +221,50 @@ class LocalBrain(ClaudeBrain):
         self.tokens["input"] += u.get("prompt_tokens", 0)
         self.tokens["output"] += u.get("completion_tokens", 0)
         return out["choices"][0]["message"].get("content") or "", False
+
+
+def _outcome(before: dict | None, after: dict) -> str:
+    """上一步之後的畫面跟之前比：多了哪句訊息、換到哪個畫面，或什麼都沒變。"""
+    if before is None:
+        return "（看不出結果）"
+    old = list(before.get("logs") or [])
+    new = [str(x) for x in (after.get("logs") or []) if x not in old]
+    if new:
+        return "結果：" + new[-1][:80]
+    if (before.get("kind"), before.get("title")) != (after.get("kind"), after.get("title")):
+        return f"換到：{after.get('kind')}{'：' + str(after.get('title')) if after.get('title') else ''}"
+    same = json.dumps(before, ensure_ascii=False, sort_keys=True, default=str) == json.dumps(after, ensure_ascii=False, sort_keys=True, default=str)
+    return "（畫面完全沒變）" if same else "（畫面有變，沒有新訊息）"
+
+
+def _move(action: dict) -> str:
+    return json.dumps({k: v for k, v in action.items() if k not in ("think", "code", "wish")}, ensure_ascii=False)
+
+
+DONE_NOTE = "（這件事已經做了）"
+GOAL_DONE = "（今天要做的事已經做完了）"
+RULES_TODAY = "你今天有一件要做的事（人物設定的 today），朝它前進。"
+RULES_DONE = "你今天要做的事已經做完了；接下來照你的習慣，想做別的就做，沒事就離開。"
+
+
+def _history_think(action: dict) -> str:
+    """歷史裡要不要帶每步的想法。SIM_HISTORY_THINK=0（對照組 A8）只留動作（SIM_HISTORY_OUTCOME=1 才有結果）：驗它是不是照抄自己前幾步的想法
+    （A6 的 n28 連按 20 次「開工」，想法幾乎都是同一句）。"""
+    if os.environ.get("SIM_HISTORY_THINK") == "0":
+        return "→ "
+    return f"{action.get('think', '')} → "
+
+
+def _same_again(moves: list[str], action: dict, n: int = 2) -> bool:
+    """這一步跟前 n 步的動作一字不差（H200 的 qwen3 試跑時 13% 相鄰兩步一樣，有人 10 步都在講同一句）。"""
+    return len(moves) >= n and all(m == _move(action) for m in moves[-n:])
+
+
+def _plain(action: dict) -> str:
+    """動作寫成一句白話，不放 JSON（歷史裡原樣的 JSON 可能讓模型照抄同一個動作）。"""
+    target = action.get("module") or action.get("name") or action.get("button") or action.get("method") or ""
+    extra = "（附程式碼）" if action.get("code") else ""
+    return f"做了 {action.get('do')}{' ' + str(target) if target else ''}{extra}"
 
 
 def _screen_first(shown: str, recent: str) -> list[dict]:

@@ -98,7 +98,7 @@ def build(steps: list[dict], labels: dict | None = None, task: str = "both") -> 
                         f"現在的畫面：\n{view}")
                 answer = json.dumps({**({"think": r["think"]} if r.get("think") else {}), **{k: v for k, v in r["action"].items() if k != "fallback"}}, ensure_ascii=False)
                 examples.append({"id": r["id"], "run": run, "persona": r.get("persona"), "task": "next",
-                                 "source": r["source"],
+                                 "source": r["source"], "repair": r.get("repair", "none"),
                                  "messages": [{"role": "system", "content": SYSTEM},
                                               {"role": "user", "content": user},
                                               {"role": "assistant", "content": answer}]})
@@ -167,8 +167,9 @@ def split(examples: list[dict], reviewed: set[str], max_synth: float, real_weigh
     real = [e for e in examples if e["source"] != "synthetic"]
     synth = [e for e in examples if e["source"] == "synthetic"]
     # 評測：真人題的一部分 + 人工審過的合成題；合成題沒審過的一律不進
-    test = [e for e in synth if e["id"] in reviewed]
-    synth = [e for e in synth if e["id"] not in reviewed]
+    test = [e for e in synth if e["id"] in reviewed and e.get("repair", "none") == "none"]  # 修過的只練不考（repair.py）
+    in_test = {id(e) for e in test}
+    synth = [e for e in synth if id(e) not in in_test]
     real_runs = sorted({e["run"] for e in real})
     rng.shuffle(real_runs)
     test_runs = set(real_runs[: max(1, len(real_runs) // 5)]) if len(real_runs) >= 2 else set()
