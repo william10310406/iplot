@@ -65,10 +65,10 @@ class Person:
     def write(self, version, code="def run(app): pass\n", name="小工具", **more):
         folder = self.modules / name
         folder.mkdir(exist_ok=True)
-        (folder / "iplot.py").write_text(code, encoding="utf-8")
-        (folder / "CHANGELOG.md").write_text(f"# C\n\n## [Unreleased]\n\n## [{version}] - 2026-12-30\n", encoding="utf-8")
+        (folder / "iplot.py").write_text(code, encoding="utf-8", newline="\n")
+        (folder / "CHANGELOG.md").write_text(f"# C\n\n## [Unreleased]\n\n## [{version}] - 2026-12-30\n", encoding="utf-8", newline="\n")
         for rel, text in more.items():
-            (folder / rel).write_text(text, encoding="utf-8")
+            (folder / rel).write_text(text, encoding="utf-8", newline="\n")
         return folder
 
     def pack(self, usb, name="小工具", merge=None):
