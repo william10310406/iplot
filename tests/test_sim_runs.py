@@ -1,6 +1,8 @@
 """sim.py 給每天一批用的部分：run 編號避開考卷來源、trace 每步帶 sim_run、seed 與 --task-start 傳到子程序。"""
 
+import contextlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -42,9 +44,9 @@ def test_seed_task_start_and_exclusions_reach_each_child(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kw):
         seen.append(cmd)
-        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": ""})
+        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": "", "timed_out": False})
 
-    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    monkeypatch.setattr(sim, "_child", fake_run)
     sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--runs", "2", "--task-start", "1",
               "--seed", "7", "--exclude-runs", str(runs), "--brain", "random"])
     got = sorted((c[c.index("--task") + 1], c[c.index("--seed") + 1]) for c in seen)
@@ -138,9 +140,9 @@ def test_keep_home_runs_one_persons_runs_in_order_in_one_folder(tmp_path, monkey
 
     def fake_run(cmd, **kw):
         seen.append((cmd[cmd.index("--one") + 1], cmd[cmd.index("--task") + 1], cmd[cmd.index("--home-dir") + 1]))
-        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": ""})
+        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": "", "timed_out": False})
 
-    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    monkeypatch.setattr(sim, "_child", fake_run)
     sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--runs", "2", "--keep-home",
               "--brain", "random", "--jobs", "2"])
     for pid in ("a", "b"):
@@ -156,7 +158,7 @@ def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kw):
         pid = cmd[cmd.index("--one") + 1]
-        return type("R", (), {"stdout": json.dumps({"persona": pid, "usage": {"input": 1}}), "stderr": ""})
+        return type("R", (), {"stdout": json.dumps({"persona": pid, "usage": {"input": 1}}), "stderr": "", "timed_out": False})
 
     class Slow:  # 每寫一小段就讓出執行緒：沒有鎖的 print（內容和換行分兩次寫）在這裡一定會黏行
         def __init__(self):
@@ -170,7 +172,7 @@ def test_result_lines_stay_whole_when_many_jobs_print(tmp_path, monkeypatch):
             pass
 
     out = Slow()
-    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    monkeypatch.setattr(sim, "_child", fake_run)
     monkeypatch.setattr(sim.sys, "stdout", out)
     sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--brain", "random", "--jobs", "16"])
     lines = [x for x in "".join(out.parts).splitlines() if x.strip()]
@@ -187,9 +189,9 @@ def test_key_file_is_read_once_deleted_and_piped_to_children(tmp_path, monkeypat
 
     def fake_run(cmd, **kw):
         seen.append((cmd, kw.get("input"), kw.get("env")))
-        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": ""})
+        return type("R", (), {"stdout": json.dumps({"persona": "a"}), "stderr": "", "timed_out": False})
 
-    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    monkeypatch.setattr(sim, "_child", fake_run)
     sim.main(["--personas", str(personas), "--out", str(tmp_path / "out"), "--brain", "claude"])
     assert not key.exists() and "SIM_KEY_FILE" not in sim.os.environ  # 讀完就刪，子程序拿不到路徑
     cmd, given, _ = seen[0]
@@ -226,3 +228,127 @@ def test_core_events_get_origin_and_are_merged_only_once(tmp_path):
     assert len(lines) == 3 and rec.n_events == 3 and list(ev.iterdir()) == []
     assert json.loads(lines[0])["tags"]["origin"] == "own" and lines[1] == "{壞掉的行"
     assert "origin" not in json.loads(lines[2])["tags"]
+
+
+def test_one_stuck_person_does_not_lose_the_whole_wave(tmp_path, monkeypatch):
+    """12/06：有人按「重新啟動」後子程序卡住到逾時，整輪 sim.py 跟著當掉、軌跡沒併，58 段白跑。
+    卡住的那個要記成 timeout、它開的程序整組收掉，其他人的軌跡照樣併進 trace.jsonl。"""
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "ok", "today": "t"}, {"id": "stuck", "today": "t"}]), encoding="utf-8")
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    pidfile = tmp_path / "grandchild.pid"
+    (fake / "sim.py").write_text(f"""
+import json, subprocess, sys, time
+from pathlib import Path
+a = sys.argv
+pid, out = a[a.index("--one") + 1], Path(a[a.index("--out") + 1])
+if pid == "stuck":
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    Path({str(pidfile)!r}).write_text(str(g.pid))
+    time.sleep(60)
+(out / "trace.jsonl").write_text(json.dumps({{"persona": pid}}) + "\\n")
+print(json.dumps({{"persona": pid, "status": "done"}}))
+""", encoding="utf-8")
+    monkeypatch.setattr(sim, "HERE", fake)
+    monkeypatch.setattr(sim, "CHILD_TIMEOUT", 3)
+    out = tmp_path / "out"
+    sim.main(["--personas", str(personas), "--out", str(out), "--brain", "random", "--jobs", "2"])
+    summary = {x["persona"]: x for x in json.loads((out / "summary.json").read_text(encoding="utf-8"))}
+    assert summary["ok"]["status"] == "done"
+    assert summary["stuck"]["status"] == "timeout"
+    assert [json.loads(x)["persona"] for x in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()] == ["ok"]
+    if hasattr(os, "killpg"):  # 卡住的人開的程序也一起收掉，不在背後繼續跑（Windows 沒有程序群組）
+        grandchild = int(pidfile.read_text())
+        deadline = time.time() + 5
+        while not _gone(grandchild) and time.time() < deadline:
+            time.sleep(0.1)
+        assert _gone(grandchild)
+
+
+def _gone(pid: int) -> bool:
+    """程序結束了：查不到，或只剩等人收屍的殭屍（容器裡沒人替孤兒收屍）。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    stat = Path(f"/proc/{pid}/stat")
+    return stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def test_a_descendant_that_left_the_group_cannot_hang_the_wave(tmp_path, monkeypatch):
+    """審查機器人指出：殺掉之後收輸出那次也要有期限。後代自己開新 session（例如重新啟動另開一個 iPLoT）
+    又拿著輸出管線時，整輪不能從「當掉」變成「永遠卡住」。"""
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "ok", "today": "t"}, {"id": "escaped", "today": "t"}]), encoding="utf-8")
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    pidfile = tmp_path / "escaped.pid"
+    (fake / "sim.py").write_text(f"""
+import json, subprocess, sys, time
+from pathlib import Path
+a = sys.argv
+pid, out = a[a.index("--one") + 1], Path(a[a.index("--out") + 1])
+if pid == "escaped":
+    g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    Path({str(pidfile)!r}).write_text(str(g.pid))
+    time.sleep(60)
+(out / "trace.jsonl").write_text(json.dumps({{"persona": pid}}) + "\\n")
+print(json.dumps({{"persona": pid, "status": "done"}}))
+""", encoding="utf-8")
+    monkeypatch.setattr(sim, "HERE", fake)
+    monkeypatch.setattr(sim, "CHILD_TIMEOUT", 3)
+    monkeypatch.setattr(sim, "REAP_TIMEOUT", 1)
+    out = tmp_path / "out"
+    t0 = time.time()
+    try:
+        sim.main(["--personas", str(personas), "--out", str(out), "--brain", "random", "--jobs", "2"])
+    finally:
+        with contextlib.suppress(Exception):
+            os.kill(int(pidfile.read_text()), 9)
+    assert time.time() - t0 < 30
+    summary = {x["persona"]: x for x in json.loads((out / "summary.json").read_text(encoding="utf-8"))}
+    assert summary["ok"]["status"] == "done"
+    assert summary["escaped"]["status"] == "timeout"
+    assert [json.loads(x)["persona"] for x in (out / "trace.jsonl").read_text(encoding="utf-8").splitlines()] == ["ok"]
+
+
+def test_what_a_finished_person_left_running_is_cleaned_up(tmp_path, monkeypatch):
+    """子程序正常結束，它開的程序（例如按重新啟動另開的 iPLoT）也要收掉，一輪輪下來才不會累積。"""
+    personas = tmp_path / "p.json"
+    personas.write_text(json.dumps([{"id": "left", "today": "t"}]), encoding="utf-8")
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    pidfile = tmp_path / "left.pid"
+    (fake / "sim.py").write_text(f"""
+import json, subprocess, sys
+from pathlib import Path
+a = sys.argv
+g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path({str(pidfile)!r}).write_text(str(g.pid))
+print(json.dumps({{"persona": "left", "status": "done", "note": "中文"}}))
+""", encoding="utf-8")
+    monkeypatch.setattr(sim, "HERE", fake)
+    out = tmp_path / "out"
+    sim.main(["--personas", str(personas), "--out", str(out), "--brain", "random", "--jobs", "1"])
+    leftover = int(pidfile.read_text())
+    try:
+        assert json.loads((out / "summary.json").read_text(encoding="utf-8"))[0]["status"] == "done"
+        if hasattr(os, "killpg"):  # Windows 沒有程序群組，收不到
+            deadline = time.time() + 5
+            while not _gone(leftover) and time.time() < deadline:
+                time.sleep(0.1)
+            assert _gone(leftover)
+    finally:
+        with contextlib.suppress(Exception):
+            os.kill(leftover, 9)
+
+
+def test_child_gets_the_secret_on_stdin_intact(tmp_path):
+    """金鑰從 stdin 交給人物子程序：要原樣送到（含中文），沒逾時。"""
+    echo = tmp_path / "echo.py"
+    echo.write_text("import sys\nsys.stdout.buffer.write(sys.stdin.buffer.read())\n", encoding="utf-8")
+    sent = json.dumps({"key": "秘密-123"}, ensure_ascii=False)
+    res = sim._child([sys.executable, str(echo)], input=sent)
+    assert res.timed_out is False
+    assert res.stdout == sent

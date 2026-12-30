@@ -9,7 +9,8 @@
 
 會擋合併的只有「嚴重」：明確的資安洞、繞過核心邊界、會讓使用者資料壞掉或外流的錯。其他（建議、小事）只留言。
 誤判時由 William 在 PR 貼「審查-已確認」標籤，再跑一次就放行。
-沒設 ANTHROPIC_API_KEY（例如 fork 來的 PR 拿不到 secret）就跳過 Claude 層，只貼規則層的結果，不會讓 CI 變紅。
+只審別人的程式（D203）：William 自己的 PR（含 Claude 用他的帳號開的）不叫 Claude，只跑規則層與測試守門。
+別人的 PR 沒有金鑰（例如 fork 來的拿不到 secret）就先擋，等 William 看過貼標籤；工作坊收件沒有金鑰就跳過，不擋。
 省錢（D199）：草稿 PR 只跑規則層與測試守門，Claude 層等轉成「可審查」才跑；Claude 看到的內容（diff、規則層結果、PR 標題與說明）指紋一樣、簽章對得上，就沿用上次的結果；
 推 commit 先等一下再叫 Claude（連推幾次只審最後一次）；系統提示與規則放前面、開 prompt 快取；每個 repo 每天有花費上限，
 到了就不叫 Claude、在留言講清楚，這個 PR 先擋著，隔天重跑或 William 貼「審查-已確認」。
@@ -462,16 +463,24 @@ def record(**fields: object) -> None:
     (Path(folder) / "record.json").write_text(json.dumps(_mask(row), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
+def own_pr(pr: dict, repo: str) -> bool:
+    """William 自己的 PR：他的帳號開的，而且分支就在這個庫裡（fork 來的一律當別人的）。"""
+    return (pr.get("user") or {}).get("login") in APPROVERS and pr["head"]["repo"]["full_name"] == repo
+
+
 def claude_layer(event: dict, repo: str, state: dict, content: str, rule_layer: str) -> tuple[dict | None, str, bool, bool]:
     """決定這次要不要叫 Claude（D199）。回 (結果, 留言上的說明, 沒審成而先擋, 這次真的叫了 Claude)。"""
     pr = event["pull_request"]
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return None, "沒有設定 `ANTHROPIC_API_KEY`（或這是 fork 來的 PR），Claude 審查這次跳過。", False, False
+    if own_pr(pr, repo):  # 草稿也不用先紅：轉成可審查也不會叫 Claude
+        return None, "這是 William 自己的 PR，不叫 Claude（D203）；規則層與測試守門照常擋。", False, False
     if not content:
         return None, "這個 PR 沒有可以審的程式變動。", False, False
     if pr.get("draft"):  # 回紅：轉成可審查的那一刻，同一個 commit 上不能留著沒經過 Claude 的綠燈；草稿本來就不能合，紅了不花錢
         return None, ("這是草稿 PR：這次只跑規則層與測試守門，所以這裡先是紅的。轉成「可審查」（Ready for review）時"
                       "Claude 會自動審一次，審過才會變綠；之後每推一版再審。"), True, False
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return None, (f"**這是別人的 PR，這裡沒有設定金鑰，Claude 沒有審。這個 PR 先不合併**：請 William 看過，"
+                      f"沒問題就貼「{OVERRIDE}」放行。"), True, False
     claim = pr_claim(pr)
     old = reusable(state, digest(content, rule_layer, claim))
     if old is not None:
@@ -522,8 +531,8 @@ def main_pr() -> int:
     guarded = review_tests.findings(pr["base"]["sha"])  # 只用 git 與 ast，fork 來的 PR 也照擋
     if pr["head"]["repo"]["full_name"] != repo:
         print(review_tests.markdown(guarded))
-        print("fork 來的 PR 拿不到金鑰、也不能留言：Claude 審查跳過，請人看。")
-        return 1 if guarded and not approved(repo, pr["number"], labels) else 0
+        print(f"fork 來的 PR 拿不到金鑰、也不能留言：Claude 沒有審，先不合併。請 William 看過，沒問題就貼「{OVERRIDE}」放行。")
+        return 0 if approved(repo, pr["number"], labels) else 1
     rule_layer = rule_layer_markdown(pr["base"]["sha"]) + "\n" + review_tests.markdown(guarded)
     chunks = diff_chunks(pr["base"]["sha"])
     content, skipped = pack(chunks, MAX_CHARS - len(_map_text()))

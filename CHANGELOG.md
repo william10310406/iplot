@@ -6,10 +6,11 @@
 
 Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說明，問要不要自動安裝。
 
-### 新增
-- 每個模組自己就是一顆神經元：按完一個模組，它常接著用的在面板上亮起來，偶爾帶 🎲 提一個平常很少用的，訊息區也由它說一句想試什麼。記憶放在每個模組自己的資料夾，沒有誰在替大家猜；不想要就在 `config.py` 寫 `NEURONS = False`（D194）。
+### 安全
+- iPLoT 跟模組的程序之間改用 JSON 傳資料，只收列出來的幾種；模組的程序回了看不懂的東西，iPLoT 會停掉它並告訴你，不會照著執行（D201）。
 
 ### 變更
+- 模組回傳 `datetime`、`Decimal`、numpy 陣列這類東西，現在會說傳不回來；請模組先換成文字或清單。能傳的種類寫在 `docs/api.md`，一次最多 64 MB（D201）。
 - `iPLoT.bat` 改寫。舊的只看「`where py` 找得到就 `py -3`，不然 `python`」：在沒裝過 Python 的 Windows 11 上，`python` 會跑到 WindowsApps 裡的 Microsoft Store 捷徑，什麼都沒印就結束，視窗閃一下就關。
 - 新的依序試 `py -3`、PATH 上的 `python`（WindowsApps 裡的一律跳過）、`%LOCALAPPDATA%\Programs\Python\Python3*\python.exe`（取版本最高的）。標準是「能執行，並印出版本 ≥ 3.10」。
 - 找不到時用中文說明。有 winget 就問要不要自動安裝（Y/N），裝的是 `winget install -e --id Python.Python.3.13 --scope user --accept-package-agreements --accept-source-agreements`；裝完用完整路徑再找一次，找到就接著啟動 iPLoT。沒有 winget、選 N、或裝不起來：印出 https://www.python.org/downloads/ ，提醒安裝時勾「tcl/tk」和「Add python.exe to PATH」，視窗停住。
@@ -19,6 +20,9 @@ Windows：雙擊 `iPLoT.bat` 會找真的 Python；沒有的時候用中文說�
 - `.gitattributes` 加 `*.bat text eol=crlf`：`iPLoT.bat` 是 UTF-8 無 BOM、CRLF，在哪個系統 checkout 都是 CRLF。
 - 在 Windows 11 繁中實機（沒有 Python、有 winget）上用假的 `python.exe` 測過：WindowsApps 跳過、PATH 優先、LOCALAPPDATA 取最高版、3.9 被拒、路徑含中文／空白／括號／`&`、參數照傳、回傳碼 0 不停、非 0 停住、選 N、沒有 winget、全新 950 視窗、結束後字碼頁回到 950。
 - README 的 Windows 安裝與啟動兩條照著改。
+
+### 新增
+- 每個模組自己就是一顆神經元：按完一個模組，它常接著用的在面板上亮起來，偶爾帶 🎲 提一個平常很少用的，訊息區也由它說一句想試什麼。記憶放在每個模組自己的資料夾，沒有誰在替大家猜；不想要就在 `config.py` 寫 `NEURONS = False`（D194）。
 
 ### 維護
 - CI 的 Windows job 加兩項檢查：有 Python 時 `iPLoT.bat --check` 要 exit 0；PATH 只剩 System32、`LOCALAPPDATA` 指到空資料夾時要 exit 1、印出 `PYTHON=none` 與「找不到 Python」，而且不卡住（stdin 接 `nul`，限時 2 分鐘）。

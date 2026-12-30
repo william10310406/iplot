@@ -8,6 +8,8 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -82,8 +84,12 @@ def open_page(monkeypatch, home, owner, during=lambda window: None, api=None):
     fake = FakeWebview()
     fake.start = lambda: during(fake.windows[0])
     monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0)
     app = StubApp(home)
     PAGE.page(app, "頁", "<p>hi</p>", api, owner)
+    for t in threading.enumerate():  # 關視窗是延後在另一條執行緒做的（Discussion #71）：等它做完再看
+        if isinstance(t, threading.Timer):
+            t.join(2)
     return fake.windows[0], app
 
 
@@ -170,6 +176,137 @@ def test_choosing_closes_the_page_and_starts_that_module_keeping_the_first_choic
 
     window, app = open_page(monkeypatch, home, info_of(home, "課程"), choose)
     assert window.destroyed and [i.name for i in app.started] == ["HK2"]  # 另開程序跑，不等它（D161）
+
+
+def test_two_quick_clicks_on_separate_threads_start_the_module_only_once(home, monkeypatch):
+    """pywebview 每一次 JS 呼叫都另開一條執行緒：連按兩下的兩條可能同時過了「還沒選」的檢查。
+    選的模組在按下當下就開（不等舊視窗關），所以檢查和記下要一起做，不然會開兩個程序跑同一個模組。"""
+    tree(home)
+
+    class SlowTargets(list):  # 檢查編號時慢一點，兩條執行緒一定都走到檢查和記下之間
+        def __len__(self):
+            time.sleep(0.05)
+            return super().__len__()
+
+    class SlowBarApp(StubApp):
+        def call(self, role, *args):
+            got = super().call(role, *args)
+            if role == "page.top":
+                got = {**got, "targets": SlowTargets(got["targets"])}
+            return got
+
+    def choose(window):
+        clicks = [threading.Thread(target=window.exposed["_iplot_nav"], args=(1,)) for _ in range(2)]
+        for t in clicks:
+            t.start()
+        for t in clicks:
+            t.join(5)
+
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0)
+    app = SlowBarApp(home)
+    PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    for t in threading.enumerate():
+        if isinstance(t, threading.Timer):
+            t.join(2)
+    assert [m.name for m in app.started] == ["HK1"]
+
+
+def test_choosing_returns_before_the_window_closes_so_pywebview_can_answer_the_page(home, monkeypatch):
+    """pywebview 在 _iplot_nav 回傳之後還要 evaluate_js 把回傳值送回頁面；在裡面直接 destroy()，那條執行緒等不到結果、
+    不是 daemon，舊頁面的程序就不會結束（Discussion #71）。所以回傳的當下視窗還開著，稍後才關。"""
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0.05)
+    tree(home)
+    seen = []
+
+    def choose(window):
+        window.exposed["_iplot_nav"](1)
+        window.evaluate_js("pywebview 把回傳值送回頁面")  # pywebview 在 _iplot_nav 回傳之後做的那一步
+        seen.append(window.destroyed)
+
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    PAGE.page(StubApp(home), "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    window = fake.windows[0]
+    assert seen == [False]
+    deadline = time.monotonic() + 3
+    while not window.destroyed and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert window.destroyed
+
+
+def test_the_chosen_module_starts_right_away_not_after_the_old_window_closes(home, monkeypatch):
+    """舊視窗晚一點關（Discussion #71），但選的模組在按下的當下就開始跑：使用者不必多等那一段。"""
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0.05)
+    tree(home)
+    seen = []
+
+    def choose(window):
+        window.exposed["_iplot_nav"](1)
+        seen.append((window.destroyed, [m.name for m in app.started]))
+
+    app = StubApp(home)
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    assert seen == [(False, ["HK1"])]
+    deadline = time.monotonic() + 3
+    while not fake.windows[0].destroyed and time.monotonic() < deadline:  # 不留計時器給下一個測試
+        time.sleep(0.02)
+    assert fake.windows[0].destroyed
+
+
+def test_a_module_that_cannot_start_says_so_and_the_old_window_still_closes(home, monkeypatch):
+    tree(home)
+
+    def choose(window):
+        def broken(info):
+            raise OSError("開不了程序")
+        app.start = broken
+        window.exposed["_iplot_nav"](1)
+
+    app = StubApp(home)
+    fake = FakeWebview()
+    fake.start = lambda: choose(fake.windows[0])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(PAGE, "CLOSE_AFTER", 0.05)
+    PAGE.page(app, "頁", "<p>hi</p>", None, info_of(home, "課程"))
+    deadline = time.monotonic() + 3
+    while not fake.windows[0].destroyed and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert fake.windows[0].destroyed and app.logs == ["開不了『第一份』：開不了程序。回主控面板再按一次"]
+
+
+def test_a_page_the_user_already_closed_is_not_closed_again(home, monkeypatch):
+    """跳轉之後、計時器到之前，使用者自己按了關閉：計時器不再叫 destroy()（有些後端會在那條執行緒丟例外）。"""
+    tree(home)
+    calls = []
+
+    def choose(window):
+        window.destroy = lambda: calls.append("destroy")
+        for handler in window.events.closed.handlers:  # 計時器到之前使用者自己按了關閉（open_page 把等待設成 0，所以先關）
+            handler()
+        window.exposed["_iplot_nav"](1)
+
+    window, app = open_page(monkeypatch, home, info_of(home, "課程"), choose)
+    assert calls == [] and app.logs == []
+
+
+def test_a_window_that_cannot_be_closed_says_so(home, monkeypatch):
+    tree(home)
+
+    def choose(window):
+        def broken():
+            raise RuntimeError("後端壞了")
+        window.destroy = broken
+        window.exposed["_iplot_nav"](1)
+
+    _, app = open_page(monkeypatch, home, info_of(home, "課程"), choose)
+    assert app.logs == ["關不了舊的頁面視窗：後端壞了。直接按視窗的關閉鈕就好"]
 
 
 def test_choosing_the_panel_only_closes_the_page(home, monkeypatch):

@@ -8,7 +8,8 @@
    "頁面"
   ],
   "users": [
-   "核心"
+   "核心",
+   "語言模型"
   ],
   "why": "pywebview 的 api 物件要在開視窗的那個程序裡被頁面的 JS 呼叫；視窗只能開在使用者眼前那台電腦（設計稿第 1 題，2026-11-30）"
  },
@@ -23,6 +24,16 @@
   "users": [
    "互通"
   ]
+ },
+ "llm.ask": {
+  "version": 1,
+  "shape": "messages",
+  "kind": "value",
+  "meaning": "問語言模型",
+  "providers": [
+   "語言模型"
+  ],
+  "users": []
  },
  "main": {
   "version": 1,
