@@ -915,3 +915,88 @@ def test_a_new_module_map_means_a_new_review(monkeypatch):
     seen = claude.digest("diff", "rules", "claim")
     monkeypatch.setattr(claude, "_map_text", lambda limit=40_000: "地圖改了")
     assert claude.digest("diff", "rules", "claim") != seen
+
+
+# ---------- 用 Claude 訂閱審（D204）：假的 claude 指令，不真的叫 ----------
+
+def _fake_cli(monkeypatch, cr, answer, code=0):
+    seen = {}
+
+    def run(args, **kw):
+        seen.update(args=args, files=sorted(p.name for p in Path(kw["cwd"]).iterdir()),
+                    system=Path(args[args.index("--system-prompt-file") + 1]).read_text(encoding="utf-8"), **kw)
+        return type("R", (), {"stdout": answer if isinstance(answer, str) else json.dumps(answer), "stderr": "",
+                              "returncode": code})()
+
+    monkeypatch.setattr(cr.subprocess, "run", run)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-paid")
+    monkeypatch.setenv("GH_TOKEN", "gh-secret")
+    monkeypatch.setenv("RECEIVE_DEPLOY_KEY", "deploy-secret")
+    return seen
+
+
+CLI_USAGE = {"input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 10_000, "output_tokens": 2000}
+
+
+def test_a_plan_token_reviews_through_claude_code_without_tools_or_other_secrets(monkeypatch):
+    """有訂閱權杖就走 claude -p：沒有工具、不讀別人的設定、在空資料夾跑，環境裡只有權杖，付費金鑰不會跟進去。"""
+    cr = _cr("iplot_cr_plan")
+    seen = _fake_cli(monkeypatch, cr, {"is_error": False, "usage": CLI_USAGE,
+                                       "structured_output": {"summary": "s", "findings": [FINDING]}})
+    result = cr.ask_claude("模組「甲」", "+x", "規則層", "說明")
+    args = seen["args"]
+    assert args[:2] == ["claude", "-p"] and args[args.index("--tools") + 1] == ""
+    assert {"--safe-mode", "--restricted", "--strict-mcp-config", "--no-session-persistence"} <= set(args)
+    assert args[args.index("--model") + 1] == cr.MODEL and args[args.index("--effort") + 1] == "high"
+    assert json.loads(args[args.index("--json-schema") + 1]) == cr.SCHEMA
+    assert seen["system"].startswith(cr.SYSTEM) and "<AGENTS.md>" in seen["system"] and "+x" not in seen["system"]
+    assert "+x" in seen["input"] and "<AGENTS.md>" not in seen["input"]  # 別人寫的字只在 stdin，不進指令列也不進系統提示
+    assert not any("+x" in a for a in args)
+    assert seen["files"] == [] and seen["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+    assert not {"sk-paid", "gh-secret", "deploy-secret"} & set(seen["env"].values())
+    assert result["findings"] == [FINDING] and cr.blocking(result) and "+x" in result["input"]
+    assert result["usage"] == {"input": 1000, "cache_write": 0, "cache_read": 10_000, "output": 2000}
+    assert "算在 Claude 訂閱" in cr.render(result, "規則層", [])
+
+
+def test_a_plan_that_ran_out_is_an_error_not_a_clean_review(monkeypatch, tmp_path):
+    """用量到上限、權杖過期：claude 的 is_error 是 true（subtype 還是 success），不能當成審過沒問題。"""
+    cr = _cr("iplot_cr_plan_limit")
+    _fake_cli(monkeypatch, cr, {"is_error": True, "subtype": "success", "result": "You've hit your session limit"}, code=1)
+    with pytest.raises(RuntimeError, match="session limit"):
+        cr.ask_claude("模組「甲」", "+x", "規則層")
+    (tmp_path / "iplot.py").write_text("x = 1\n", encoding="utf-8")
+    result, _ = cr.review_upload(tmp_path, "規則層")
+    assert result["refused"] and "session limit" in result["summary"]
+    _fake_cli(monkeypatch, cr, "不是 JSON", code=1)
+    with pytest.raises(RuntimeError):
+        cr.ask_claude("模組「甲」", "+x", "規則層")
+
+
+def test_a_plan_answer_without_the_schema_is_refused(monkeypatch):
+    cr = _cr("iplot_cr_plan_refused")
+    _fake_cli(monkeypatch, cr, {"is_error": False, "result": "我不審", "usage": CLI_USAGE})
+    result = cr.ask_claude("模組「甲」", "+x", "規則層")
+    assert result["refused"] and result["findings"] == [] and result["cost"] > 0
+
+
+def test_a_plan_token_alone_counts_as_a_credential(tmp_path, monkeypatch):
+    """只有訂閱權杖、沒有 API 金鑰：別人的 PR 照樣會審，結果用權杖簽。"""
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    code, comments, calls, cr = _main_pr(tmp_path, monkeypatch, "iplot_cr_plan_pr", key="")
+    assert (code, calls) == (0, 1)
+    state = cr.read_state(comments[0])
+    assert cr.reusable(state, state["seen"]) is not None
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "別的權杖")
+    assert cr.reusable(state, state["seen"]) is None
+
+
+def test_the_rule_layer_never_sees_the_plan_token(tmp_path, monkeypatch):
+    cr = _cr("iplot_cr_plan_rules")
+    seen = {}
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    monkeypatch.delenv("IPLOT_REVIEW_SCOPE", raising=False)
+    monkeypatch.setattr(cr.subprocess, "run", lambda args, **kw: seen.update(kw) or type("R", (), {"stdout": "ok"})())
+    cr.rule_layer_markdown("base")
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["env"]
