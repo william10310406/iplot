@@ -525,10 +525,7 @@ def test_a_symlinked_module_folder_is_not_followed(hua, usb, tmp_path):
     file, outside = usb / "x.iplotpkg", tmp_path / "outside"
     file.write_bytes(signed({"iplot.py": b""}))
     outside.mkdir()
-    try:
-        (hua.modules / "小工具").symlink_to(outside, target_is_directory=True)
-    except OSError:
-        pytest.skip("這台電腦不能建捷徑")
+    (hua.modules / "小工具").symlink_to(outside, target_is_directory=True)
     assert "捷徑" in hua.check(file)["error"]
     assert list(outside.iterdir()) == []
 
@@ -641,10 +638,17 @@ def test_private_files_stay_home(ming, usb):
 
 def test_a_symlink_is_not_packed(ming, tmp_path):
     folder = ming.write("1.0.0")
-    try:
-        (folder / "x.txt").symlink_to(tmp_path / "secret")
-    except OSError:
-        pytest.skip("這台電腦不能建捷徑")
+    (folder / "x.txt").symlink_to(tmp_path / "secret")
+    assert "捷徑" in ming.api.plan("小工具")["error"]
+
+
+def test_a_folder_that_leads_outside_is_not_packed(ming, tmp_path, monkeypatch):
+    """Windows 的 junction 不算 symlink：看它實際指到哪裡。"""
+    folder, outside = ming.write("1.0.0"), tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("秘密", encoding="utf-8")
+    (folder / "sub").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(store.Path, "is_symlink", lambda self: False)
     assert "捷徑" in ming.api.plan("小工具")["error"]
 
 

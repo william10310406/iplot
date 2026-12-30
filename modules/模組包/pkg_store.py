@@ -273,7 +273,7 @@ def latest_version(folder):
 
 def collect(folder):
     """要打包的檔（相對路徑 → 內容）。點開頭的、設定.json、.pid 是這台電腦自己的，不放；有捷徑就停下來。"""
-    files, total = {}, 0
+    files, total, root = {}, 0, folder.resolve()
     for top, dirs, names in os.walk(folder):
         here = Path(top)
         dirs[:] = [d for d in dirs if not _private(d)]
@@ -281,7 +281,7 @@ def collect(folder):
             path = here / name
             if _private(name):
                 continue
-            if path.is_symlink():
+            if path.is_symlink() or not path.resolve().is_relative_to(root):  # Windows 的 junction 不算 symlink
                 raise StoreError(f"「{path.relative_to(folder)}」是捷徑，不能打包：捷徑可能指到模組外面的檔。換成真的檔案再打包。")
             if path.is_file():
                 total += path.stat().st_size
