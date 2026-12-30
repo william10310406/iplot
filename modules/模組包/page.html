@@ -1,0 +1,176 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{font:14px/1.6 -apple-system,"Segoe UI",sans-serif;margin:16px;color:#222;max-width:720px}
+h1{font-size:18px;margin:0 0 10px}
+h2{font-size:15px;margin:0 0 6px}
+button,input,select{font:inherit}
+button{padding:4px 12px}
+section{border:1px solid #ddd;border-radius:8px;padding:12px;margin-bottom:12px}
+input,select{padding:4px;max-width:100%;box-sizing:border-box}
+input.wide{width:100%}
+p{margin:6px 0}
+ul{margin:4px 0;padding-left:20px;max-height:180px;overflow:auto}
+label{display:block;margin:6px 0}
+.box{background:#f3f4f6;border-radius:8px;padding:8px 10px;margin-top:8px;overflow-wrap:anywhere}
+.warn{color:#8a4b00}.bad{color:#b42318}.muted{color:#666}
+.key{font:15px/1.9 ui-monospace,Menlo,Consolas,monospace;user-select:text;-webkit-user-select:text}
+</style>
+<h1>模組包</h1>
+<section id="lib" hidden>
+  <h2>先裝檢查簽章用的套件</h2>
+  <p>只要裝一次，要連網。裝好之後斷網也能安裝和打包。</p>
+  <button id="setup">安裝簽章套件</button> <span id="setup_say"></span>
+</section>
+<section>
+  <h2>從檔案安裝</h2>
+  <p class="muted">選別人給你的 .iplotpkg 檔。會先檢查，你按了「安裝」才會裝。</p>
+  <button id="check">選模組包…</button>
+  <div id="report"></div>
+</section>
+<section>
+  <h2>打包我的模組</h2>
+  <p><select id="module"></select> <button id="plan">看看會包進什麼</button></p>
+  <p class="muted">把別人的修改合進自己的程式之後，再按 <button id="merge">選合進來的那一版…</button>，新版就會記住兩邊。</p>
+  <p id="merge_say"></p>
+  <div id="planned"></div>
+</section>
+<section>
+  <h2>我的作者金鑰</h2>
+  <div id="me"></div>
+</section>
+<script>
+const $ = (id) => document.getElementById(id), api = () => window.pywebview.api;
+// 模組包裡的字是別人寫的：一律當文字放進頁面，不當 HTML
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function put(where, ...items) { where.replaceChildren(...items.filter(Boolean)); }
+function list(title, items, cls) {
+  if (!items.length) return null;
+  const d = el("div", title, cls), u = el("ul");
+  for (const i of items) u.append(el("li", i));
+  d.append(u);
+  return d;
+}
+function secret(hint) {
+  const i = el("input");
+  i.type = "password"; i.placeholder = hint; i.autocomplete = "off";
+  return i;
+}
+async function press(button, work) {
+  button.disabled = true;
+  try { await work(); } finally { button.disabled = false; }
+}
+function rights(p, fresh) {
+  const net = Object.entries(p.net).map(([host, what]) => `${host}：${what}`);
+  const all = [list("會連到這些網站：", net), list("要另外裝這些套件：", p.requires),
+    list("會替別的模組做這些事：", p.provides), list("這些看不懂，請問作者：", p.unclear, "warn")].filter(Boolean);
+  if (!all.length) return el("p", fresh ? "跟你裝著的比，沒有多要權限。" : "這個模組沒有說要連網，也不用另外裝套件。");
+  const d = el("div", fresh ? "跟你裝著的比，權限多了這些：" : "這個模組自己說的權限：");
+  d.append(...all);
+  return d;
+}
+
+$("check").onclick = () => press($("check"), async () => {
+  const r = await api().check();
+  if (r.error) return put($("report"), el("p", r.error, "bad"));
+  if (r.none) return;
+  const box = el("div", "", "box");
+  box.append(el("b", `${r.name} ${r.version}`), el("p", `作者 ${r.author}${r.known ? "（你裝過這位作者的模組）" : "（第一次見到這位作者）"}`),
+    el("p", `作者金鑰的指紋：${r.mark}`, "muted"));
+  if (!r.known) box.append(el("p", "簽章只能證明檔案沒有被改過，不能證明作者是誰。用電話或當面跟作者對一次指紋。", "warn"));
+  if (r.alike.length) box.append(el("p", "這位作者的名字跟你認得的作者一樣，但金鑰不同，可能是冒充。先問清楚再裝。", "bad"));
+  if (r.changed_key) box.append(el("p", "作者換過金鑰，而且有復原金鑰簽的證明。", "warn"));
+  box.append(el("p", r.say, r.blocked ? "bad" : r.ask ? "warn" : ""));
+  if (r.merge) box.append(el("p", "這一版是把兩個版本合起來的。"));
+  if (r.credits.length > 1) box.append(el("p", "參與的作者：" + r.credits.join("、")));
+  box.append(rights(r.permissions, r.only_new));
+  const lost = list("裝下去會這樣（換掉的會先存一份）：", r.losses, "warn");
+  if (lost) box.append(lost);
+  if (!r.blocked) {
+    const go = el("button", "安裝"), seen = el("input"), line = el("label");
+    seen.type = "checkbox";
+    if (r.ask) { line.append(seen, " 我看過了，還是要裝"); box.append(line); go.disabled = true; seen.onchange = () => { go.disabled = !seen.checked; }; }
+    go.onclick = async () => {
+      go.disabled = true;
+      const done = await api().install(seen.checked);
+      put($("report"), el("p", done.error || done.text, done.error ? "bad" : ""));
+      refresh();
+    };
+    box.append(go);
+  }
+  put($("report"), box);
+});
+
+$("merge").onclick = () => press($("merge"), async () => {
+  const r = await api().merge();
+  $("merge_say").className = r.error ? "bad" : ""; $("merge_say").textContent = r.error || r.text;
+  put($("planned"));
+});
+$("plan").onclick = () => press($("plan"), async () => {
+  const r = await api().plan($("module").value);
+  if (r.error) return put($("planned"), el("p", r.error, "bad"));
+  const box = el("div", "", "box"), pass = secret("金鑰的密碼"), go = el("button", "簽名並存檔…"), say = el("p");
+  box.append(el("b", `版本 ${r.version}`), el("p", ["這是第一版。", "接在你手上的那一版後面。", "把兩個版本合成一版。"][r.parents]),
+    el("p", "參與的作者：" + r.credits.join("、")), list(`會包進這 ${r.files.length} 個檔，看一下有沒有不該給人的：`, r.files), rights(r.permissions, false), pass, " ", go, say);
+  go.onclick = () => press(go, async () => {
+    const done = await api().pack(pass.value);
+    if (done.none) return;
+    if (done.error) { say.className = "bad"; say.textContent = done.error; return; }
+    put($("planned"), el("p", done.text)); $("merge_say").textContent = "";
+  });
+  put($("planned"), box);
+});
+
+function showRecovery(text) {
+  const typed = el("input"), go = el("button", "我抄好了"), say = el("p", "", "bad");
+  typed.placeholder = "打最後兩組";
+  go.onclick = () => press(go, async () => {
+    const r = await api().keep(typed.value);
+    if (r.error) { say.textContent = r.error; return; }
+    await refresh();
+    $("me").append(el("p", r.text));
+  });
+  put($("me"), el("p", "這是復原金鑰，只會出現這一次。抄在紙上或存進隨身碟，不要放在這台電腦。金鑰被偷、忘記密碼或換電腦時，只有它能證明你還是你。", "warn"),
+    el("p", text, "key"), typed, " ", go, say);
+}
+function keyForm(first) {
+  const who = el("input"), rec = secret("復原金鑰"), pass = secret("新密碼，至少 10 個字"), again = secret("再打一次新密碼");
+  const go = el("button", first ? "做一把作者金鑰" : "換一把新的金鑰"), say = el("p", "", "bad"), d = el("div");
+  who.placeholder = "作者名稱，別人會看到";
+  go.onclick = () => press(go, async () => {
+    if (pass.value !== again.value) { say.textContent = "兩次打的密碼不一樣。"; return; }
+    const r = first ? await api().create(who.value, pass.value) : await api().rotate(rec.value, pass.value);
+    if (r.error) say.textContent = r.error; else showRecovery(r.recovery);
+  });
+  for (const i of [first ? who : rec, pass, again]) { i.classList.add("wide"); const l = el("label"); l.append(i); d.append(l); }
+  d.append(go, say);
+  return d;
+}
+function fold(title, inside) { const d = el("details"); d.append(el("summary", title), inside); return d; }
+
+async function refresh() {
+  const s = await api().state();
+  if (s.error) return put($("me"), el("p", s.error, "bad"));
+  $("lib").hidden = s.ready;
+  const old = $("module").value;
+  put($("module"), ...s.modules.map((m) => { const o = el("option", m); o.value = m; return o; }));
+  if (s.modules.includes(old)) $("module").value = old;
+  const swap = fold("金鑰被偷、忘記密碼或換了電腦", keyForm(false));
+  if (s.me) put($("me"), el("p", `作者 ${s.me.name}`), el("p", `指紋：${s.me.mark}`, "key"),
+    el("p", "把指紋當面或用電話告訴對方，他就能確認檔案真的是你給的。", "muted"), swap);
+  else put($("me"), el("p", "要打包才需要。只安裝別人的模組，不用做這一步。", "muted"), keyForm(true), swap);
+}
+$("setup").onclick = () => press($("setup"), async () => {
+  await api().setup();
+  $("setup_say").textContent = "安裝中，通常不到一分鐘…";
+  let r;
+  while ((r = await api().setup_state()).busy) await new Promise((ok) => setTimeout(ok, 700));
+  $("setup_say").textContent = r.text;
+});
+if (window.pywebview && window.pywebview.api) refresh(); else window.addEventListener("pywebviewready", refresh);
+</script>
