@@ -707,6 +707,14 @@ def test_setup_installs_a_pinned_wheel_into_its_own_folder(hua, monkeypatch, cod
     assert bool(hua.app.logs) == bool(code)
 
 
+@pytest.mark.parametrize("system, machine, version", [
+    ("darwin", "x86_64", "48.0.1"), ("darwin", "arm64", "51.0.1"), ("win32", "AMD64", "51.0.1"), ("linux", "x86_64", "51.0.1")])
+def test_only_intel_macs_get_the_older_library(monkeypatch, system, machine, version):
+    monkeypatch.setattr(page.sys, "platform", system)
+    monkeypatch.setattr(page.platform, "machine", lambda: machine)
+    assert page.wanted() == f"cryptography=={version}"
+
+
 def test_the_page_never_puts_package_text_in_as_html(hua):
     page.run(hua.app)
     (_, html, api), = hua.app.pages

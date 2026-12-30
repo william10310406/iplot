@@ -32,7 +32,8 @@ if LIB.is_dir():
 
 def wanted():
     """釘死版本。Intel 的 Mac 只到 48.0.1，之後的版本沒有給它的檔。"""
-    return "cryptography==48.0.1" if (sys.platform, platform.machine()) == ("darwin", "x86_64") else "cryptography==51.0.1"
+    intel_mac = sys.platform == "darwin" and platform.machine() == "x86_64"  # 先看系統：Windows 上問 machine 會另開程序
+    return "cryptography==48.0.1" if intel_mac else "cryptography==51.0.1"
 
 
 def safely(work):
