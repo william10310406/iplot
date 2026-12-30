@@ -95,7 +95,7 @@ def run(app):
 - 模組改工作目錄、`sys.argv`、`input`、`sys.path`、`sys.modules` 只影響自己的程序。
 - `app.memory` 在程序之間傳的是 JSON 文字，寫檔只在主程序（D181）。兩個程序同時改同一個模組的 memory，後結束的那一個為準。
 - 每按一次、每次角色被叫，核心在 iPLoT 資料夾的 `.local/events/` 記一筆事件（哪個模組、哪一版、誰叫的、傳入與回傳的型別和長度、成不成功、花多久），不記內容，模組不用做任何事（D182）。
-- 模組的回傳值也要能 pickle，傳不回來就當作出錯，錯誤會說是哪個型別。
+- 模組的回傳值、交給 `app.start` 的參數走 JSON（D201），只能放：`None`、真假、數字、文字、bytes、清單、tuple、集合、字典、路徑（`Path`）、內建的例外、核心自己的資料（`ModuleInfo`、`ErrorInfo` 等）。別的（`datetime`、`Decimal`、numpy 陣列、自己的類別、函式、視窗…）傳不回來就當作出錯，錯誤會說是哪個型別；先換成文字或清單再回傳。一次最多 64 MB，更大的寫成檔案、回傳路徑。
 - 程序自己結束了（例如 `os._exit`、C 程式庫當掉）變成一個錯誤，面板照常。
 - 寫到 stdout、stderr 的東西照樣進訊息區；C 程式庫直接寫的進 `logs/worker.log`。
 - `app.run`、`app.call` 在同一個程序裡跑對方；`app.start` 另開一個、不等它。

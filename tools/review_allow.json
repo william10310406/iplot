@@ -216,12 +216,6 @@
   "why": "科學計算執行使用者自己寫的作業程式，本來就要執行它"
  },
  {
-  "rule": "S2",
-  "file": "modules/核心/core/pipe.py",
-  "what": "Pipe.recv: pickle.loads",
-  "why": "同一台電腦上 iPLoT 自己開的子程序之間的管線，對方是自己；第 3 階段換成 JSON 信封（分散式設計稿）時拿掉"
- },
- {
   "rule": "S11",
   "file": "modules/語言模型/iplot.py",
   "what": "_key: 讀環境變數 IPLOT_LLM_KEY",
