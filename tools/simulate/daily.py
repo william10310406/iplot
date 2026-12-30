@@ -61,6 +61,13 @@ def month_spent(ledger: dict, month: str) -> float:
     return float(m.get("before", 0)) + float(m.get("reserve", 0)) + sum(m.get("days", {}).values())
 
 
+def api_refused(e: Exception) -> bool:
+    """Claude API 回 4xx（帳戶額度到了、金鑰被停、請求不對）：再叫也一樣，收工出報告。
+    用類別所在的模組認，不 import anthropic：跑測試的環境不一定裝了它。限流（429）與 5xx 照舊往外丟。"""
+    code = getattr(e, "status_code", None)
+    return type(e).__module__.startswith("anthropic") and isinstance(code, int) and 400 <= code < 500 and code != 429
+
+
 def client_with_meter():
     """這個程序裡的 Claude 呼叫（寫人物、抽查）都算進 meter.usd。"""
     from gen_personas import make_client  # noqa: PLC0415
@@ -273,7 +280,14 @@ class Day:
                 self.stop = "今天的預算用完"
                 return
             before = self.spent()
-            if not self.wave(model):
+            try:
+                ok = self.wave(model)
+            except Exception as e:
+                if not api_refused(e):
+                    raise
+                self.stop = f"Claude API 拒絕了（{e.status_code}）：{getattr(e, 'message', e)}"  # 帳戶額度到了、金鑰被停
+                return
+            if not ok:
                 return
             per_wave[model] = max(per_wave.get(model, 0.0), self.spent() - before)
         self.stop = "時間到"
