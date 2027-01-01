@@ -1,4 +1,4 @@
-"""事件工作台核心邏輯：中性粗型別、多輪廣播、防代寫檢查、交易式套用與復原保護。"""
+"""事件工作台核心邏輯：中性粗型別、多輪串接廣播、防代寫檢查、交易式套用與復原保護。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from typing import Any
 MAX_ROUNDS = 5
 MAX_DEPTH = 6
 ALLOWED_OPS = ("create", "modify")
-# 與守門一致之可執行副檔名集合（不允許透過卡片寫入可直接執行檔）
 EXEC_EXTS = {
     ".command", ".sh", ".bash", ".zsh", ".tool", ".app", ".exe", ".bat", ".cmd", ".com",
     ".ps1", ".vbs", ".js", ".jse", ".wsf", ".msi", ".scr", ".lnk", ".url", ".webloc",
@@ -52,15 +51,13 @@ def _detect_type_and_sig(path: Path) -> tuple[str, list[float], int]:
         or head.startswith(_HEAD_C)
         or (len(head) >= 12 and head[4:12] in _HEAD_D)
     )
-    # 若為一般文字，只計數常見位元組出現頻率（不解析領域格式）
     if is_img:
         kind = "file.image"
     elif b"\x00" in head[:512]:
         kind = "file.binary"
     else:
         kind = "file.text"
-    sig = _byte_signature(head, size)
-    return kind, sig, size
+    return kind, _byte_signature(head, size), size
 
 
 def _byte_signature(head: bytes, size: int) -> list[float]:
@@ -69,21 +66,15 @@ def _byte_signature(head: bytes, size: int) -> list[float]:
     n = float(len(head))
     ascii_cnt = sum(1 for b in head if 32 <= b < 127)
     digit_cnt = sum(1 for b in head if 48 <= b <= 57)
-    nl_cnt = head.count(b"\n")
-    comma_cnt = head.count(b",")
-    tab_cnt = head.count(b"\t")
-    semi_cnt = head.count(b";")
-    hi_cnt = sum(1 for b in head if b >= 128)
-    size_norm = min(1.0, math.log1p(size) / 16.0)
     return [
         round(ascii_cnt / n, 4),
         round(digit_cnt / n, 4),
-        round(min(1.0, nl_cnt / 40.0), 4),
-        round(min(1.0, comma_cnt / 40.0), 4),
-        round(min(1.0, tab_cnt / 40.0), 4),
-        round(min(1.0, semi_cnt / 40.0), 4),
-        round(hi_cnt / n, 4),
-        round(size_norm, 4),
+        round(min(1.0, head.count(b"\n") / 40.0), 4),
+        round(min(1.0, head.count(b",") / 40.0), 4),
+        round(min(1.0, head.count(b"\t") / 40.0), 4),
+        round(min(1.0, head.count(b";") / 40.0), 4),
+        round(sum(1 for b in head if b >= 128) / n, 4),
+        round(min(1.0, math.log1p(size) / 16.0), 4),
     ]
 
 
@@ -108,9 +99,7 @@ def _is_plain_json(value: Any, depth: int = 0) -> bool:
     if isinstance(value, list):
         return all(_is_plain_json(item, depth + 1) for item in value)
     if isinstance(value, dict):
-        return all(
-            isinstance(k, str) and _is_plain_json(v, depth + 1) for k, v in value.items()
-        )
+        return all(isinstance(k, str) and _is_plain_json(v, depth + 1) for k, v in value.items())
     return False
 
 
@@ -122,8 +111,6 @@ def _resolve_target(raw: str) -> Path | None:
     if not p.is_absolute() or ".." in p.parts:
         return None
     if p.exists() or p.is_symlink():
-        if p.is_symlink():
-            return Path(os.path.realpath(p))
         return Path(os.path.realpath(p))
     tail: list[str] = []
     cur = p
@@ -163,21 +150,9 @@ def _write_atomic(target: Path, data: bytes) -> None:
     os.replace(tmp, target)
 
 
-def _valid_stage(res: dict[str, Any], info: Any) -> bool:
-    req = ("emit_type", "path", "summary", "context_key", "details", "accepts", "rejects")
-    if any(k not in res for k in req):
-        return False
-    if not isinstance(res["emit_type"], str) or not isinstance(res["path"], str):
-        return False
-    if not isinstance(res["summary"], str) or not isinstance(res["context_key"], str):
-        return False
-    if not isinstance(res["details"], list) or not all(isinstance(d, str) for d in res["details"]):
-        return False
-    if not _is_nonneg_int(res["accepts"]) or not _is_nonneg_int(res["rejects"]):
-        return False
-    sp = Path(res["path"])
-    stage_root = Path(info.folder, ".local", "stage")
-    return _check_staged_file(sp, stage_root)
+def _save_manifest(undo_dir: Path, manifest: dict[str, Any]) -> None:
+    data = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+    _write_atomic(undo_dir / "manifest.json", data)
 
 
 def _is_nonneg_int(val: Any) -> bool:
@@ -198,14 +173,25 @@ def _check_staged_file(sp: Path, stage_root: Path) -> bool:
     return not _is_runnable(sp)
 
 
+def _valid_stage(res: dict[str, Any], info: Any) -> bool:
+    req = ("emit_type", "path", "summary", "context_key", "details", "accepts", "rejects")
+    if any(k not in res for k in req):
+        return False
+    if not all(isinstance(res[k], str) for k in ("emit_type", "path", "summary", "context_key")):
+        return False
+    if not isinstance(res["details"], list) or not all(isinstance(d, str) for d in res["details"]):
+        return False
+    if not _is_nonneg_int(res["accepts"]) or not _is_nonneg_int(res["rejects"]):
+        return False
+    return _check_staged_file(Path(res["path"]), Path(info.folder, ".local", "stage"))
+
+
 def _valid_hidden(res: dict[str, Any]) -> bool:
     req = ("emit_type", "context_key", "summary", "rejects", "consecutive_rejects")
     if any(k not in res for k in req):
         return False
     return (
-        isinstance(res["emit_type"], str)
-        and isinstance(res["context_key"], str)
-        and isinstance(res["summary"], str)
+        all(isinstance(res[k], str) for k in ("emit_type", "context_key", "summary"))
         and _is_nonneg_int(res["rejects"])
         and _is_nonneg_int(res["consecutive_rejects"])
     )
@@ -215,9 +201,9 @@ def _valid_card_shape(res: dict[str, Any]) -> bool:
     req = ("emit_type", "summary", "details", "context_key", "accepts", "rejects", "changes")
     if any(k not in res for k in req):
         return False
-    if not isinstance(res["emit_type"], str) or not isinstance(res["summary"], str):
+    if not all(isinstance(res[k], str) for k in ("emit_type", "summary", "context_key")):
         return False
-    if not res["summary"].strip() or not isinstance(res["context_key"], str):
+    if not res["summary"].strip():
         return False
     if not isinstance(res["details"], list) or not all(isinstance(d, str) for d in res["details"]):
         return False
@@ -227,11 +213,19 @@ def _valid_card_shape(res: dict[str, Any]) -> bool:
 
 
 def _rank_key(item: dict[str, Any]) -> tuple[float, int, str, str]:
-    acc = item["accepts"]
-    rej = item["rejects"]
+    acc, rej = item["accepts"], item["rejects"]
     score = (acc + 1) / (acc + rej + 2)
     chain = item["chain"]
     return (-score, len(chain), "|".join(chain), item["raw_id"])
+
+
+def _merge_ctx_keys(dst: dict[str, list[str]], src: dict[str, str]) -> None:
+    for mod, ck in src.items():
+        if not ck:
+            continue
+        bucket = dst.setdefault(mod, [])
+        if ck not in bucket:
+            bucket.append(ck)
 
 
 def _safe_remove_empty_parents(folder: Path, stop_at: list[Path]) -> None:
@@ -245,20 +239,29 @@ def _safe_remove_empty_parents(folder: Path, stop_at: list[Path]) -> None:
         cur = cur.parent
 
 
+def _strip_private(obj: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in obj.items() if not k.startswith("_")}
+    if "alternatives" in out:
+        out["alternatives"] = [
+            {k: v for k, v in a.items() if not k.startswith("_")} for a in out["alternatives"]
+        ]
+    return out
+
+
 class Session:
-    """管理單次工作台狀態：投入、防代寫、合併、套用、復原與已藏起。"""
+    """管理單次工作台狀態：投入、防代寫、批次合併、替代做法切換、套用與復原。"""
 
     def __init__(self, app: Any, state_dir: Path | None = None) -> None:
         self.app = app
         self.state_dir = state_dir or Path(app.module.folder, ".local")
         self.undo_root = self.state_dir / "undo"
-        self.allowed_path = self.state_dir / "allowed_dirs.json"
         self._seq = 0
         self._cards: dict[str, dict[str, Any]] = {}
         self._hidden: list[dict[str, Any]] = []
         self._notices: list[str] = []
         self._unknown_items: list[dict[str, str]] = []
         self._blocked_modules: list[str] = []
+        self._module_roots: dict[str, list[str]] = {}
         self._status = "idle"
         self._last_inputs: list[Path] = []
 
@@ -267,43 +270,57 @@ class Session:
         seed = f"{os.getpid()}|{self._seq}|{self.app.module.name}".encode()
         return hashlib.sha256(seed).hexdigest()[:16]
 
-    def _load_allowed(self) -> dict[str, list[str]]:
-        if not self.allowed_path.exists():
-            return {}
-        try:
-            data = json.loads(self.allowed_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    def allow_folder(self, module_name: str, folder: Path) -> None:
-        """記錄使用者親手選取並授權給指定模組的資料夾，並以中性事件通知該模組。"""
-        data = self._load_allowed()
-        real = os.path.realpath(folder)
-        cur = list(data.get(module_name, []))
-        if real not in cur:
-            cur.append(real)
-        data[module_name] = cur
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        self.allowed_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        if not self._check_external_providers():
-            self._safe_call_all({
-                "what": "授權資料夾",
-                "module": module_name,
-                "folder": real,
-            })
+    def _add_notice(self, message: str) -> None:
+        if message and message not in self._notices:
+            self._notices.append(message)
 
     def _check_external_providers(self) -> list[str]:
         providers = self.app.providers("event.happened")
         return [m.name for m in providers if _has_origin(self.app.home, m.folder)]
 
+    def _safe_root_path(self, raw: str) -> str | None:
+        tp = _resolve_target(raw)
+        if tp is None:
+            return None
+        real = os.path.realpath(tp)
+        home_real = os.path.realpath(self.app.home)
+        mods_dir = Path(self.app.home, "modules")
+        if real == os.path.sep or real == home_real:
+            return None
+        if _is_under(tp, mods_dir) or _is_under(mods_dir, tp):
+            return None
+        return real
+
+    def _refresh_module_roots(self) -> None:
+        self._module_roots = {}
+        if self._check_external_providers():
+            return
+        for info, res in self._safe_call_all({"what": "資料位置"}):
+            if res is None:
+                self._add_notice(f"「{info.name}」執行時沒有順利完成（已略過），其他結果不受影響")
+                continue
+            if not isinstance(res, dict) or not _is_plain_json(res):
+                self._add_notice(f"「{info.name}」回傳的資料位置格式不合契約（已略過），其他結果不受影響")
+                continue
+            if res.get("kind") == "pass":
+                continue
+            if res.get("kind") != "roots" or not isinstance(res.get("paths"), list):
+                self._add_notice(f"「{info.name}」回傳的資料位置格式不合契約（已略過），其他結果不受影響")
+                continue
+            if _has_origin(self.app.home, info.folder):
+                continue
+            safe = [r for p in res["paths"] if isinstance(p, str) and (r := self._safe_root_path(p))]
+            if safe:
+                self._module_roots[info.name] = list(dict.fromkeys(safe))
+
     def _target_allowed(self, target: Path, parent_dir: Path, mod_name: str) -> bool:
         if _is_under(target, Path(self.app.home, "modules")):
             return False
+        if os.path.realpath(target) == os.path.realpath(Path(self.app.home, "main.py")):
+            return False
         if _is_under(target, parent_dir):
             return True
-        extra = self._load_allowed().get(mod_name, [])
-        return any(_is_under(target, Path(r)) for r in extra)
+        return any(_is_under(target, Path(r)) for r in self._module_roots.get(mod_name, []))
 
     def _validate_changes(
         self, res: dict[str, Any], info: Any, parent_dir: Path, src_path: Path
@@ -321,7 +338,7 @@ class Session:
             if not _check_staged_file(sp, stage_root):
                 return None
             tp = _resolve_target(raw_t)
-            if tp is None or not self._target_allowed(tp, parent_dir, info.name):
+            if tp is None or tp.is_dir() or not self._target_allowed(tp, parent_dir, info.name):
                 return None
             if _is_runnable(tp):
                 return None
@@ -342,8 +359,23 @@ class Session:
         try:
             return list(self.app.each("event.happened", event))
         except Exception as exc:  # noqa: BLE001  單次廣播例外轉成白話提示
-            self._notices.append(f"這次執行時發生錯誤（{type(exc).__name__}），其他結果不受影響")
+            self._add_notice(f"這次執行時發生錯誤（{type(exc).__name__}），其他結果不受影響")
             return []
+
+    def _expand_inputs(self, raw_paths: list[Path]) -> list[Path]:
+        expanded: list[Path] = []
+        for p in raw_paths:
+            if not p.exists():
+                self._add_notice(f"找不到檔案：{p.name}（已略過）")
+                continue
+            if p.is_dir():
+                children = sorted(c for c in p.iterdir() if c.is_file() and not c.name.startswith("."))
+                if not children:
+                    self._add_notice(f"資料夾是空的：{p.name}")
+                expanded.extend(children)
+            else:
+                expanded.append(p)
+        return expanded
 
     def _process_one_input(
         self, src: Path, event_id: str
@@ -394,11 +426,14 @@ class Session:
         send_ev = {k: v for k, v in ev.items() if k != "context_keys"}
         for info, res in self._safe_call_all(send_ev):
             if res is None:
+                self._add_notice(f"「{info.name}」執行時沒有順利完成（已略過），其他結果不受影響")
                 continue
             if not isinstance(res, dict) or not _is_plain_json(res):
-                self._notices.append(f"「{info.name}」回傳的資料格式不合契約（已略過），其他結果不受影響")
+                self._add_notice(f"「{info.name}」回傳的資料格式不合契約（已略過），其他結果不受影響")
                 continue
             kind = res.get("kind")
+            if kind == "pass":
+                continue
             if kind == "hidden":
                 self._handle_hidden(info, res, hidden)
             elif kind == "stage":
@@ -406,12 +441,12 @@ class Session:
             elif kind == "card":
                 self._handle_card(info, res, ev, src, parent_dir, proposals)
             else:
-                self._notices.append(f"「{info.name}」回傳了看不懂的種類（已略過），其他結果不受影響")
+                self._add_notice(f"「{info.name}」回傳了看不懂的種類（已略過），其他結果不受影響")
         return proposals, hidden, next_ev
 
     def _handle_hidden(self, info: Any, res: dict[str, Any], hidden: list[dict[str, Any]]) -> None:
         if not _valid_hidden(res):
-            self._notices.append(f"「{info.name}」的隱藏項目格式不對（已略過），其他結果不受影響")
+            self._add_notice(f"「{info.name}」的隱藏項目格式不對（已略過），其他結果不受影響")
             return
         hidden.append({
             "module": info.name,
@@ -431,7 +466,7 @@ class Session:
         next_ev: list[dict[str, Any]],
     ) -> None:
         if info.name in ev["chain"] or not _valid_stage(res, info):
-            self._notices.append(f"「{info.name}」的中間產物格式或位置不合規定（已略過），其他結果不受影響")
+            self._add_notice(f"「{info.name}」的中間產物格式或位置不合規定（已略過），其他結果不受影響")
             return
         chain = [*ev["chain"], info.name]
         key = (res["emit_type"], tuple(chain))
@@ -459,11 +494,11 @@ class Session:
         proposals: list[dict[str, Any]],
     ) -> None:
         if info.name in ev["chain"] or not _valid_card_shape(res):
-            self._notices.append(f"「{info.name}」的卡片格式不合契約（已略過），其他結果不受影響")
+            self._add_notice(f"「{info.name}」的卡片格式不合契約（已略過），其他結果不受影響")
             return
         parsed = self._validate_changes(res, info, parent_dir, src)
         if parsed is None:
-            self._notices.append(f"「{info.name}」想動到不允許的位置（已拒絕寫入），其他結果不受影響")
+            self._add_notice(f"「{info.name}」想動到不允許的位置或資料夾（已拒絕寫入），其他結果不受影響")
             return
         chain = [*ev["chain"], info.name]
         ctx_map = {**ev["context_keys"], info.name: res["context_key"]}
@@ -481,101 +516,119 @@ class Session:
             "input_path": str(src),
         })
 
+    def _build_batch_alts(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        grouped: dict[tuple[tuple[str, ...], str], dict[int, dict[str, Any]]] = {}
+        for idx, slot in enumerate(items):
+            for alt in sorted(slot["alts"], key=_rank_key):
+                sig = (tuple(alt["chain"]), alt["emit_type"])
+                grouped.setdefault(sig, {}).setdefault(idx, alt)
+        n = len(items)
+        out: list[dict[str, Any]] = []
+        for sig in sorted(grouped):
+            picked_map = grouped[sig]
+            ordered = [picked_map[i] for i in sorted(picked_map)]
+            first = ordered[0]
+            k = len(ordered)
+            changes = [ch for a in ordered for ch in a["changes"]]
+            if k == n:
+                summary = f"{first['summary']}（共 {len(changes)} 個檔案）" if len(changes) > 1 else first["summary"]
+            else:
+                summary = f"{first['summary']}（僅適用其中 {k}/{n} 個檔案，其餘 {n - k} 個保留原本做法）"
+            out.append({
+                "alt_id": self._next_id(),
+                "chain": list(first["chain"]),
+                "summary": summary,
+                "details": [d for a in ordered for d in a["details"]],
+                "context_key": first["context_key"],
+                "context_keys": dict(first["context_keys"]),
+                "changes": changes,
+                "inputs": [a["input_path"] for a in ordered],
+                "emit_type": first["emit_type"],
+                "file_count": len(changes),
+                "total_size": sum(c["size"] for c in changes),
+                "_alt_map": picked_map,
+            })
+        return out
+
+    def _materialize_card(self, items: list[dict[str, Any]], reuse_id: str | None = None) -> dict[str, Any]:
+        winners = [slot["winner"] for slot in items]
+        first = winners[0]
+        changes = [ch for w in winners for ch in w["changes"]]
+        ctx_all: dict[str, list[str]] = {}
+        for w in winners:
+            _merge_ctx_keys(ctx_all, w["context_keys"])
+        summary = f"{first['summary']}（共 {len(changes)} 個檔案）" if len(changes) > 1 else first["summary"]
+        return {
+            "card_id": reuse_id or self._next_id(),
+            "emit_type": first["emit_type"],
+            "chain": list(first["chain"]),
+            "summary": summary,
+            "details": [d for w in winners for d in w["details"]],
+            "context_key": first["context_key"],
+            "context_keys": dict(first["context_keys"]),
+            "context_keys_all": ctx_all,
+            "changes": changes,
+            "inputs": [w["input_path"] for w in winners],
+            "file_count": len(changes),
+            "total_size": sum(c["size"] for c in changes),
+            "alternatives": self._build_batch_alts(items),
+            "status": "proposed",
+            "message": "",
+            "_items": items,
+        }
+
+    def _group_slots(self, slots: list[dict[str, Any]], reuse_id: str | None = None) -> list[dict[str, Any]]:
+        ordered = sorted(slots, key=lambda s: _rank_key(s["winner"]))
+        buckets: list[tuple[dict[str, Any], set[str], list[dict[str, Any]]]] = []
+        for slot in ordered:
+            w = slot["winner"]
+            w_targets = {c["target"] for c in w["changes"]}
+            placed = False
+            for head, targets, grp in buckets:
+                same_sig = tuple(head["chain"]) == tuple(w["chain"]) and head["emit_type"] == w["emit_type"]
+                if same_sig and not (targets & w_targets):
+                    grp.append(slot)
+                    targets.update(w_targets)
+                    placed = True
+                    break
+            if not placed:
+                buckets.append((w, set(w_targets), [slot]))
+        only_id = reuse_id if len(buckets) == 1 else None
+        return [self._materialize_card(grp, reuse_id=only_id) for _, _, grp in buckets]
+
     def _group_proposals(self, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """確定性排序、同輸入同型別留替代方案、同模組鏈無目標衝突時合併為批次卡。"""
         by_slot: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for p in proposals:
             by_slot.setdefault((p["input_path"], p["emit_type"]), []).append(p)
-
-        winners: list[dict[str, Any]] = []
-        alts_by_win: dict[str, list[dict[str, Any]]] = {}
+        slots: list[dict[str, Any]] = []
         for items in by_slot.values():
             ordered = sorted(items, key=_rank_key)
-            top = ordered[0]
-            winners.append(top)
-            if len(ordered) > 1:
-                alts_by_win[top["raw_id"]] = ordered[1:]
-
-        buckets: list[dict[str, Any]] = []
-        for w in sorted(winners, key=_rank_key):
-            w_targets = {c["target"] for c in w["changes"]}
-            placed = False
-            for b in buckets:
-                same_sig = tuple(b["chain"]) == tuple(w["chain"]) and b["emit_type"] == w["emit_type"]
-                if same_sig and not (b["_targets"] & w_targets):
-                    b["changes"].extend(w["changes"])
-                    b["details"].extend(w["details"])
-                    b["inputs"].append(w["input_path"])
-                    b["alternatives"].extend(
-                        self._pack_alt(a) for a in alts_by_win.get(w["raw_id"], [])
-                    )
-                    b["_targets"].update(w_targets)
-                    placed = True
-                    break
-            if not placed:
-                buckets.append({
-                    "card_id": self._next_id(),
-                    "emit_type": w["emit_type"],
-                    "chain": list(w["chain"]),
-                    "summary": w["summary"],
-                    "details": list(w["details"]),
-                    "context_key": w["context_key"],
-                    "context_keys": dict(w["context_keys"]),
-                    "changes": list(w["changes"]),
-                    "inputs": [w["input_path"]],
-                    "alternatives": [self._pack_alt(a) for a in alts_by_win.get(w["raw_id"], [])],
-                    "status": "proposed",
-                    "message": "",
-                    "_targets": set(w_targets),
-                })
-
-        for b in buckets:
-            b.pop("_targets", None)
-            b["file_count"] = len(b["changes"])
-            b["total_size"] = sum(c["size"] for c in b["changes"])
-            if b["file_count"] > 1:
-                b["summary"] = f"{b['summary']}（共 {b['file_count']} 個檔案）"
-        return buckets
-
-    def _pack_alt(self, item: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "alt_id": self._next_id(),
-            "chain": list(item["chain"]),
-            "summary": item["summary"],
-            "details": list(item["details"]),
-            "context_key": item["context_key"],
-            "context_keys": dict(item["context_keys"]),
-            "changes": list(item["changes"]),
-            "inputs": [item["input_path"]],
-            "emit_type": item["emit_type"],
-            "file_count": len(item["changes"]),
-            "total_size": sum(c["size"] for c in item["changes"]),
-        }
+            slots.append({"winner": ordered[0], "alts": ordered[1:]})
+        return self._group_slots(slots)
 
     def ingest(self, paths: list[Path]) -> dict[str, Any]:
+        kept_applied = {cid: c for cid, c in self._cards.items() if c["status"] == "applied"}
         self._notices = []
         self._unknown_items = []
-        self._cards = {}
         self._hidden = []
         self._blocked_modules = []
         self._last_inputs = [Path(p) for p in paths]
 
         blocked = self._check_external_providers()
         if blocked:
+            self._cards = kept_applied
             self._blocked_modules = blocked
             self._status = "blocked_external"
-            names = "、".join(blocked)
-            self._notices.append(f"有從外面裝來的模組想參與，這一版還不支援：{names}")
+            self._add_notice(f"有從外面裝來的模組想參與，這一版還不支援：{'、'.join(blocked)}")
             return self.snapshot()
 
+        self._refresh_module_roots()
+        expanded = self._expand_inputs(self._last_inputs)
         all_props: list[dict[str, Any]] = []
         seen_hidden: dict[tuple[str, str], dict[str, Any]] = {}
-        for p in self._last_inputs:
-            if not p.exists():
-                self._notices.append(f"找不到檔案：{p.name}（已略過）")
-                continue
-            eid = self._next_id()
-            props, hid = self._process_one_input(p, eid)
+        for p in expanded:
+            props, hid = self._process_one_input(p, self._next_id())
             all_props.extend(props)
             for h in hid:
                 seen_hidden[(h["module"], h["context_key"])] = h
@@ -583,42 +636,55 @@ class Session:
                 ftype, _, _ = _detect_type_and_sig(p)
                 self._unknown_items.append({"name": p.name, "type": ftype})
 
-        for card in self._group_proposals(all_props):
-            self._cards[card["card_id"]] = card
+        new_cards = {card["card_id"]: card for card in self._group_proposals(all_props)}
+        self._cards = {**new_cards, **kept_applied}
         self._hidden = list(seen_hidden.values())
+        if self._unknown_items and (self._cards or self._hidden):
+            names = "、".join(f"{x['name']}（{x['type']}）" for x in self._unknown_items)
+            self._add_notice(f"這個還沒人會：{names}")
         self._refresh_status()
         return self.snapshot()
 
     def _refresh_status(self) -> None:
+        has_proposed = any(c["status"] == "proposed" for c in self._cards.values())
         if self._blocked_modules:
             self._status = "blocked_external"
-        elif self._cards:
+        elif has_proposed:
             self._status = "cards"
         elif self._hidden:
             self._status = "hidden_only"
         elif self._unknown_items:
             self._status = "unknown"
+        elif self._cards:
+            self._status = "cards"
         else:
             self._status = "idle"
 
     def _send_feedback(self, card: dict[str, Any], action: str) -> None:
         if self._check_external_providers():
             return
-        self._safe_call_all({
-            "what": "回饋",
-            "action": action,
-            "context_keys": dict(card["context_keys"]),
-            "chain": list(card["chain"]),
-            "card_id": card["card_id"],
-        })
+        all_map: dict[str, list[str]] = card.get("context_keys_all") or {
+            k: [v] for k, v in card["context_keys"].items()
+        }
+        rounds = max((len(vs) for vs in all_map.values()), default=0)
+        for idx in range(rounds):
+            round_map = {m: vs[idx] for m, vs in all_map.items() if idx < len(vs)}
+            self._safe_call_all({
+                "what": "回饋",
+                "action": action,
+                "context_keys": round_map,
+                "chain": list(card["chain"]),
+                "card_id": card["card_id"],
+            })
 
     def _check_apply_fresh(self, card: dict[str, Any]) -> str:
         for ch in card["changes"]:
-            sp = Path(ch["staged"])
-            if sha256_file(sp) != ch["staged_sha256"]:
+            if sha256_file(Path(ch["staged"])) != ch["staged_sha256"]:
                 return "tampered"
         for ch in card["changes"]:
             tp = Path(ch["target"])
+            if tp.exists() and tp.is_dir():
+                return "dir_target"
             ip = Path(ch["input_path"])
             if sha256_file(tp) != ch["before_sha256"] or sha256_file(ip) != ch["input_sha256"]:
                 return "expired"
@@ -627,12 +693,15 @@ class Session:
     def _rebuild_expired(self, card: dict[str, Any]) -> None:
         inp_paths = [Path(p) for p in dict.fromkeys(card["inputs"])]
         self._cards.pop(card["card_id"], None)
+        self._refresh_module_roots()
+        all_props: list[dict[str, Any]] = []
         for ip in inp_paths:
             if ip.exists():
                 props, _ = self._process_one_input(ip, self._next_id())
-                for rebuilt in self._group_proposals(props):
-                    self._cards[rebuilt["card_id"]] = rebuilt
-        self._notices.append("預覽已過期，已重新產生")
+                all_props.extend(props)
+        rebuilt_map = {c["card_id"]: c for c in self._group_proposals(all_props)}
+        self._cards = {**rebuilt_map, **self._cards}
+        self._add_notice("預覽已過期，已重新產生")
         self._refresh_status()
 
     def _write_undo_and_apply(self, card: dict[str, Any]) -> bool:
@@ -647,6 +716,11 @@ class Session:
             if existed:
                 backup_name = f"bak_{idx}"
                 shutil.copy2(tp, undo_dir / backup_name)
+            parent = tp.parent
+            while not parent.exists() and parent.parent != parent:
+                if str(parent) not in created_dirs:
+                    created_dirs.append(str(parent))
+                parent = parent.parent
             entries.append({
                 "target": str(tp),
                 "parent_dir": ch["parent_dir"],
@@ -654,29 +728,32 @@ class Session:
                 "before_sha256": ch["before_sha256"],
                 "backup": backup_name,
                 "after_sha256": None,
+                "applied": False,
+                "reverted": False,
             })
+
+        manifest = {"card_id": card["card_id"], "state": "applying", "entries": entries, "created_dirs": created_dirs}
+        _save_manifest(undo_dir, manifest)
 
         applied_idx: list[int] = []
         try:
             for idx, ch in enumerate(card["changes"]):
                 tp = Path(ch["target"])
-                parent = tp.parent
-                while not parent.exists() and parent.parent != parent:
-                    created_dirs.append(str(parent))
-                    parent = parent.parent
                 data = Path(ch["staged"]).read_bytes()
                 _write_atomic(tp, data)
+                entries[idx]["applied"] = True
                 entries[idx]["after_sha256"] = sha256_file(tp)
                 applied_idx.append(idx)
+                _save_manifest(undo_dir, manifest)
         except OSError as exc:
             self._rollback_entries(undo_dir, entries, applied_idx)
-            self._notices.append(f"寫入時發生問題（{type(exc).__name__}），已全部復原")
+            manifest["state"] = "rolled_back"
+            _save_manifest(undo_dir, manifest)
+            self._add_notice(f"寫入時發生問題（{type(exc).__name__}），已全部復原")
             return False
 
-        manifest = {"card_id": card["card_id"], "entries": entries, "created_dirs": created_dirs}
-        (undo_dir / "manifest.json").write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        manifest["state"] = "applied"
+        _save_manifest(undo_dir, manifest)
         return True
 
     def _rollback_entries(self, undo_dir: Path, entries: list[dict[str, Any]], idxs: list[int]) -> None:
@@ -687,6 +764,7 @@ class Session:
                 shutil.copy2(undo_dir / ent["backup"], tp)
             else:
                 tp.unlink(missing_ok=True)
+            ent["reverted"] = True
 
     def use(self, card_id: str) -> dict[str, Any]:
         card = self._cards.get(card_id)
@@ -694,14 +772,15 @@ class Session:
             return self.snapshot()
         blocked = self._check_external_providers()
         if blocked:
-            self._notices.append(f"有從外面裝來的模組想參與，這一版還不支援：{'、'.join(blocked)}")
+            self._add_notice(f"有從外面裝來的模組想參與，這一版還不支援：{'、'.join(blocked)}")
             return self.snapshot()
 
         fresh = self._check_apply_fresh(card)
-        if fresh == "tampered":
+        if fresh in ("tampered", "dir_target"):
+            msg = "目標位置已變成資料夾，已拒絕寫入" if fresh == "dir_target" else "暫存檔內容已變動，已拒絕寫入"
             card["status"] = "rejected_unsafe"
-            card["message"] = "暫存檔內容已變動，已拒絕寫入"
-            self._notices.append(card["message"])
+            card["message"] = msg
+            self._add_notice(msg)
             return self.snapshot()
         if fresh == "expired":
             self._rebuild_expired(card)
@@ -731,34 +810,38 @@ class Session:
 
     def revert(self, card_id: str) -> dict[str, Any]:
         card = self._cards.get(card_id)
-        if not card or card["status"] != "applied":
+        if not card or card["status"] not in ("applied", "partial_reverted"):
             return self.snapshot()
         undo_dir = self.undo_root / card_id
         manifest_path = undo_dir / "manifest.json"
         if not manifest_path.exists():
             card["message"] = "找不到復原紀錄，沒有動任何檔案"
-            self._notices.append(card["message"])
+            self._add_notice(card["message"])
             return self.snapshot()
 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         kept_msgs: list[str] = []
         for ent in reversed(manifest["entries"]):
+            if not ent.get("applied", True) or ent.get("reverted", False):
+                continue
             tp = Path(ent["target"])
-            cur_hash = sha256_file(tp)
-            if cur_hash != ent["after_sha256"]:
+            if sha256_file(tp) != ent["after_sha256"]:
                 kept_msgs.append(f"這個檔你後來改過，沒有動它：{tp.name}")
                 continue
             if ent["existed"] and ent["backup"]:
-                bak = undo_dir / ent["backup"]
-                _write_atomic(tp, bak.read_bytes())
+                _write_atomic(tp, (undo_dir / ent["backup"]).read_bytes())
             else:
                 tp.unlink(missing_ok=True)
                 _safe_remove_empty_parents(tp.parent, [Path(ent["parent_dir"])])
+            ent["reverted"] = True
 
+        manifest["state"] = "partial_reverted" if kept_msgs else "reverted"
+        _save_manifest(undo_dir, manifest)
         if kept_msgs:
             msg = "；".join(kept_msgs)
+            card["status"] = "partial_reverted"
             card["message"] = msg
-            self._notices.append(msg)
+            self._add_notice(msg)
         else:
             card["status"] = "reverted"
             card["message"] = "已復原到套用前的樣子"
@@ -768,38 +851,34 @@ class Session:
         card = self._cards.get(card_id)
         if not card or card["status"] != "proposed":
             return self.snapshot()
-        idx = next((i for i, a in enumerate(card["alternatives"]) if a["alt_id"] == alt_id), None)
-        if idx is None:
+        picked = next((a for a in card["alternatives"] if a["alt_id"] == alt_id), None)
+        if picked is None:
             return self.snapshot()
-        picked = card["alternatives"].pop(idx)
-        old_alt = {
-            "alt_id": self._next_id(),
-            "chain": card["chain"],
-            "summary": card["summary"],
-            "details": card["details"],
-            "context_key": card["context_key"],
-            "context_keys": card["context_keys"],
-            "changes": card["changes"],
-            "inputs": card["inputs"],
-            "emit_type": card["emit_type"],
-            "file_count": card["file_count"],
-            "total_size": card["total_size"],
-        }
-        card["alternatives"].append(old_alt)
-        for k in ("chain", "summary", "details", "context_key", "context_keys", "changes", "inputs", "file_count", "total_size"):
-            card[k] = picked[k]
+        alt_map: dict[int, dict[str, Any]] = picked["_alt_map"]
+        switched_slots: list[dict[str, Any]] = []
+        stayed_slots: list[dict[str, Any]] = []
+        for idx, slot in enumerate(card["_items"]):
+            if idx in alt_map:
+                chosen = alt_map[idx]
+                rest = [a for a in slot["alts"] if a["raw_id"] != chosen["raw_id"]]
+                rest.append(slot["winner"])
+                switched_slots.append({"winner": chosen, "alts": rest})
+            else:
+                stayed_slots.append(slot)
+
+        self._cards.pop(card_id, None)
+        reuse = card_id if not stayed_slots else None
+        created = self._group_slots(switched_slots, reuse_id=reuse) + self._group_slots(stayed_slots)
+        self._cards = {**{c["card_id"]: c for c in created}, **self._cards}
+        self._refresh_status()
         return self.snapshot()
 
     def restore_hidden(self, module_name: str, context_key: str) -> dict[str, Any]:
         blocked = self._check_external_providers()
         if blocked:
-            self._notices.append(f"有從外面裝來的模組想參與，這一版還不支援：{'、'.join(blocked)}")
+            self._add_notice(f"有從外面裝來的模組想參與，這一版還不支援：{'、'.join(blocked)}")
             return self.snapshot()
-        self._safe_call_all({
-            "what": "喚回",
-            "context_key": context_key,
-            "module": module_name,
-        })
+        self._safe_call_all({"what": "喚回", "context_key": context_key, "module": module_name})
         if self._last_inputs:
             return self.ingest(self._last_inputs)
         self._hidden = [
@@ -818,14 +897,11 @@ class Session:
         elif self._status == "hidden_only":
             notice_text = f"目前沒有主動建議，「已藏起（{len(self._hidden)}）」內有可叫回的項目"
 
-        cards_out = [
-            {k: v for k, v in c.items() if k != "_targets"} for c in self._cards.values()
-        ]
         return {
             "status": self._status,
             "notice_text": notice_text,
             "notices": list(self._notices),
-            "cards": cards_out,
+            "cards": [_strip_private(c) for c in self._cards.values()],
             "hidden": list(self._hidden),
             "unknown_items": list(self._unknown_items),
             "blocked_modules": list(self._blocked_modules),

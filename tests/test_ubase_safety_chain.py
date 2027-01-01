@@ -48,7 +48,7 @@ NET = {{}}
 
 def happened(app, event):
     if event.get("what") != "輸入" or event.get("type") != "file.text":
-        return None
+        return {{"kind": "pass"}}
     sd = Path(app.module.folder, ".local", "stage", "s")
     sd.mkdir(parents=True, exist_ok=True)
     sp = sd / "out.txt"
@@ -178,7 +178,8 @@ def happened(app, event):
     inp.write_text("hello", encoding="utf-8")
     snap = session.ingest([inp])
     assert len(snap["cards"]) == 1 and snap["cards"][0]["chain"] == ["正常檔"]
-    assert len(snap["notices"]) >= 2
+    assert any("壞例外" in n and "沒有順利完成" in n for n in snap["notices"])
+    assert any("壞格式" in n for n in snap["notices"])
 
     # 預覽過期：套用前從外部建立／改寫目標檔，點用不得覆蓋並重產卡片
     target = box / "normal.txt"
@@ -232,7 +233,7 @@ def happened(app, event):
                 _rw(app, st)
         return None
     if w != "輸入" or event.get("type") != "file.text" or app.module.name in event.get("chain", []):
-        return None
+        return {"kind": "pass"}
     sd = Path(app.module.folder, ".local", "stage", "mid")
     sd.mkdir(parents=True, exist_ok=True)
     mp = sd / "tok.txt"
@@ -281,7 +282,7 @@ def happened(app, event):
                 _rw(app, st)
         return None
     if w != "產物" or event.get("type") != "mid.tokens" or app.module.name in event.get("chain", []):
-        return None
+        return {"kind": "pass"}
     sd = Path(app.module.folder, ".local", "stage", "fin")
     sd.mkdir(parents=True, exist_ok=True)
     out = sd / "wrapped.txt"

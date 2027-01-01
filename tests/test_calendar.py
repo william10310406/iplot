@@ -1218,9 +1218,9 @@ def test_page_html_turns_off_the_module_nav_bar_because_it_has_its_own():
     assert head.count('<meta name="iplot-nav" content="off">') == 1
 
 
-def test_calendar_changelog_top_section_is_0_2_0():
+def test_calendar_changelog_top_section_is_0_2_1():
     top = re.search(r"^## \[(\d+(?:\.\d+)*)\]", (CALENDAR / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)
-    assert top.group(1) == "0.2.0"
+    assert top.group(1) == "0.2.1"
 
 
 def test_page_html_calls_exactly_the_api_methods():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import shutil
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ MODULES_SRC = ROOT / "modules"
 def _init_bench(tmp_path: Path):
     home = tmp_path / "iPLoT"
     (home / "modules").mkdir(parents=True)
-    for name in ("事件工作台", "量測統計", "照片清理", "行事曆歸檔"):
+    for name in ("事件工作台", "量測統計", "照片清理", "行事曆"):
         shutil.copytree(MODULES_SRC / name, home / "modules" / name)
     view = FakeView()
     core = Core(home, Config(roots=("modules",), editor=None, history_keep=20, neurons=False), view)
@@ -49,13 +50,19 @@ def _tiny_jpeg(path: Path, color: tuple[int, int, int]) -> None:
     img.save(path, format="JPEG", exif=exif.tobytes())
 
 
+def _set_cal_root(home: Path, cal_dir: Path) -> None:
+    (home / "modules" / "行事曆" / "設定.json").write_text(
+        json.dumps({"資料夾": str(cal_dir)}, ensure_ascii=False), encoding="utf-8"
+    )
+
+
 def test_u3_preview_no_touch_dismiss_isolated_and_full_revert(tmp_path):
-    _, view, session = _init_bench(tmp_path)
+    home, view, session = _init_bench(tmp_path)
     box = tmp_path / "box"
     box.mkdir()
     cal_dir = tmp_path / "cal"
     cal_dir.mkdir()
-    session.allow_folder("行事曆歸檔", cal_dir)
+    _set_cal_root(home, cal_dir)
 
     day_file = cal_dir / "2027" / "05" / "10" / "行程.txt"
     day_file.parent.mkdir(parents=True)
@@ -85,7 +92,7 @@ def test_u3_preview_no_touch_dismiss_isolated_and_full_revert(tmp_path):
 
     # 套用另外兩張，再復原
     meas_card = next(c for c in snap["cards"] if c["chain"] == ["量測統計"])
-    cal_card = next(c for c in snap["cards"] if c["chain"] == ["行事曆歸檔"])
+    cal_card = next(c for c in snap["cards"] if c["chain"] == ["行事曆"])
     session.use(meas_card["card_id"])
     session.use(cal_card["card_id"])
     assert Path(meas_card["changes"][0]["target"]).exists()
@@ -100,12 +107,12 @@ def test_u3_preview_no_touch_dismiss_isolated_and_full_revert(tmp_path):
 
 
 def test_u3_same_target_conflict_splits_and_keeps_both_contents(tmp_path):
-    _, _, session = _init_bench(tmp_path)
+    home, _, session = _init_bench(tmp_path)
     box = tmp_path / "box"
     box.mkdir()
     cal_dir = tmp_path / "cal"
     cal_dir.mkdir()
-    session.allow_folder("行事曆歸檔", cal_dir)
+    _set_cal_root(home, cal_dir)
 
     f1 = box / "a.txt"
     f2 = box / "b.txt"

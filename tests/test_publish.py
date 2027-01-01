@@ -525,7 +525,7 @@ def test_core_zip_top_level_is_printed(publish, repo, capsys):
 EXPORT_IGNORE = ["tests/", "docs/plans/", "docs/original/", "docs/00_*", "docs/01_*", "docs/04_*", "tools/", ".github/",
                  "requirements-dev.txt", "pyproject.toml", ".gitignore", ".gitattributes", "modules/科學計算/", "modules/課程作業/",
                  ".claude/", "docs/日誌/", "docs/11_*", "docs/想法清單.md", "modules/Lean/", "modules/語言模型/",
-                 "modules/事件工作台/", "modules/量測統計/", "modules/照片清理/", "modules/行事曆歸檔/"]
+                 "modules/事件工作台/", "modules/量測統計/", "modules/照片清理/"]
 
 
 def test_gitattributes_lists_exactly_the_design_paths():
@@ -541,7 +541,7 @@ def test_real_gitattributes_keeps_the_ignored_paths_out_of_the_core_zip(publish,
              ".github/workflows/ci.yml", "requirements-dev.txt", "pyproject.toml", "modules/科學計算/iplot.py",
              "modules/課程作業/iplot.py", ".claude/commands/日誌.md", "docs/日誌/README.md",
              "docs/11_體驗打磨.md", "docs/11_體驗打磨-清單.md", "docs/想法清單.md", "modules/Lean/iplot.py", "modules/語言模型/iplot.py",
-             "modules/事件工作台/iplot.py", "modules/量測統計/iplot.py", "modules/照片清理/iplot.py", "modules/行事曆歸檔/iplot.py"]
+             "modules/事件工作台/iplot.py", "modules/量測統計/iplot.py", "modules/照片清理/iplot.py"]
     for name in files:
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text("x\n", encoding="utf-8")

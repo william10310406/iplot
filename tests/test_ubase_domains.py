@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import json
 import shutil
 import struct
 import zlib
@@ -18,7 +19,7 @@ from core.types import Config
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES_SRC = ROOT / "modules"
-DOMAIN_NAMES = ("事件工作台", "量測統計", "照片清理", "行事曆歸檔")
+DOMAIN_NAMES = ("事件工作台", "量測統計", "照片清理", "行事曆")
 
 
 def _boot(tmp_path: Path):
@@ -89,13 +90,19 @@ def _png_chunk_types(data: bytes) -> list[bytes]:
     return out
 
 
+def _set_cal_root(home: Path, cal_dir: Path) -> None:
+    (home / "modules" / "行事曆" / "設定.json").write_text(
+        json.dumps({"資料夾": str(cal_dir)}, ensure_ascii=False), encoding="utf-8"
+    )
+
+
 def test_u2_three_unrelated_domains_on_same_base(tmp_path):
     home, view, session = _boot(tmp_path)
     box = tmp_path / "box"
     box.mkdir()
     cal_dir = tmp_path / "fake_calendar"
     cal_dir.mkdir()
-    session.allow_folder("行事曆歸檔", cal_dir)
+    _set_cal_root(home, cal_dir)
 
     # 1. 量測檔（含缺值與離群值）
     meas = box / "assay.csv"
@@ -126,8 +133,10 @@ def test_u2_three_unrelated_domains_on_same_base(tmp_path):
     _make_jpeg_with_exif(jpg, orientation=6)
     _make_png_with_text(png)
     s_p = session.ingest([jpg, png])
-    assert len(s_p["cards"]) == 1
-    cp = s_p["cards"][0]
+    proposed_p = [c for c in s_p["cards"] if c["status"] == "proposed"]
+    assert len(proposed_p) == 1
+    assert any(c["card_id"] == cm["card_id"] and c["status"] == "applied" for c in s_p["cards"])
+    cp = proposed_p[0]
     assert cp["chain"] == ["照片清理"]
     assert "原檔未動" in "\n".join(cp["details"])
     session.use(cp["card_id"])
@@ -148,9 +157,10 @@ def test_u2_three_unrelated_domains_on_same_base(tmp_path):
     day_file.parent.mkdir(parents=True, exist_ok=True)
     day_file.write_text("既有：早會 09:00\n", encoding="utf-8")
     s_c = session.ingest([ev1])
-    assert len(s_c["cards"]) == 1
-    cc = s_c["cards"][0]
-    assert cc["chain"] == ["行事曆歸檔"]
+    proposed_c = [c for c in s_c["cards"] if c["status"] == "proposed"]
+    assert len(proposed_c) == 1
+    cc = proposed_c[0]
+    assert cc["chain"] == ["行事曆"]
     session.use(cc["card_id"])
     text = day_file.read_text(encoding="utf-8")
     assert "既有：早會 09:00" in text and "和實驗室討論進度" in text
@@ -158,19 +168,20 @@ def test_u2_three_unrelated_domains_on_same_base(tmp_path):
     ev2 = box / "trip2.txt"
     ev2.write_text("2027-03-01 交期中報告\n", encoding="utf-8")
     s_c2 = session.ingest([ev2])
-    session.use(s_c2["cards"][0]["card_id"])
+    cc2 = next(c for c in s_c2["cards"] if c["status"] == "proposed")
+    session.use(cc2["card_id"])
     day_file2 = cal_dir / "2027" / "03" / "01" / "行程.txt"
     assert "交期中報告" in day_file2.read_text(encoding="utf-8")
     assert view.asks == [] and view.confirmed == [] and view.reports == []
 
 
 def test_u5_unknown_inputs_and_false_positive_decoys(tmp_path):
-    _, view, session = _boot(tmp_path)
+    home, view, session = _boot(tmp_path)
     box = tmp_path / "box"
     box.mkdir()
     cal_dir = tmp_path / "fake_calendar"
     cal_dir.mkdir()
-    session.allow_folder("行事曆歸檔", cal_dir)
+    _set_cal_root(home, cal_dir)
 
     unknowns = [
         ("mystery.xyz", b"\x00\x01\x02\x03CUSTOMBIN\x00\xff" * 4),

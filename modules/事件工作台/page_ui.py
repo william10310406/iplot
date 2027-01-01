@@ -20,16 +20,7 @@ class WorkbenchApi:
 
     def pick_folder(self) -> dict[str, Any]:
         folder = self._app.choose_folder()
-        if not folder:
-            return self._session.snapshot()
-        items = sorted(p for p in Path(folder).iterdir() if p.is_file() and not p.name.startswith("."))
-        return self._session.ingest(items)
-
-    def authorize_folder(self, module_name: str) -> dict[str, Any]:
-        folder = self._app.choose_folder()
-        if folder:
-            self._session.allow_folder(str(module_name), Path(folder))
-        return self._session.snapshot()
+        return self._session.ingest([Path(folder)]) if folder else self._session.snapshot()
 
     def use_card(self, card_id: str) -> dict[str, Any]:
         return self._session.use(str(card_id))
@@ -170,6 +161,11 @@ function renderCard(c) {
     const rv = el("button", "復原");
     rv.onclick = () => callApi("revert_card", c.card_id);
     row.appendChild(op);
+    row.appendChild(rv);
+  } else if (c.status === "partial_reverted") {
+    const rv = el("button", "再試一次復原");
+    rv.onclick = () => callApi("revert_card", c.card_id);
+    row.appendChild(el("span", "部分復原（其餘檔案已由你修改，沒有動它）", "meta"));
     row.appendChild(rv);
   } else {
     row.appendChild(el("span", c.status === "reverted" ? "已復原" : "這次已略過", "meta"));

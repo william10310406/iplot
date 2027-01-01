@@ -198,21 +198,21 @@ def happened(app, event):
         _apply_feedback(folder, app.module.name, event)
         return None
     if what != "輸入" or event.get("type") not in ACCEPTS:
-        return None
+        return {"kind": "pass"}
     if app.module.name in event.get("chain", []):
-        return None
+        return {"kind": "pass"}
 
     src = Path(event["path"])
     try:
         text = src.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
+        return {"kind": "pass"}
     parsed = _parse_delimited(text) or _parse_kv_blocks(text)
     if not parsed:
-        return None
+        return {"kind": "pass"}
     rows, excluded = _drop_outliers(*parsed)
     if not rows:
-        return None
+        return {"kind": "pass"}
 
     ctx = event.get("ext") or "table"
     rec = _read_counts(folder)["contexts"].get(

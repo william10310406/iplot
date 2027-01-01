@@ -80,6 +80,7 @@ def _clean_jpeg(raw: bytes) -> tuple[bytes, int]:
     pos, n = 2, len(raw)
     kept = bytearray(b"\xff\xd8")
     orient = None
+    kept_min_orient = False
     removed = 0
     while pos + 1 < n and raw[pos] == 0xFF:
         while pos < n and raw[pos] == 0xFF:
@@ -109,6 +110,10 @@ def _clean_jpeg(raw: bytes) -> tuple[bytes, int]:
             found = _extract_orientation(seg_data)
             if found is not None and orient is None:
                 orient = found
+                if found != 1 and full == _minimal_orientation_app1(found):
+                    kept.extend(full)
+                    kept_min_orient = True
+                    continue
             removed += 1
         elif marker in _JPG_TABLES or (marker == 0xE0 and seg_data.startswith((b"JFIF\x00", b"JFXX\x00"))) or (
             marker == 0xE2 and seg_data.startswith(b"ICC_PROFILE\x00")
@@ -117,7 +122,7 @@ def _clean_jpeg(raw: bytes) -> tuple[bytes, int]:
         else:
             removed += 1
 
-    if orient is not None and orient != 1:
+    if orient is not None and orient != 1 and not kept_min_orient:
         seg = _minimal_orientation_app1(orient)
         out = bytes(kept[:2]) + seg + bytes(kept[2:])
     else:
@@ -180,15 +185,15 @@ def happened(app, event):
         _update_counter(base, app.module.name, event)
         return None
     if what != "輸入" or event.get("type") not in ACCEPTS:
-        return None
+        return {"kind": "pass"}
     if app.module.name in event.get("chain", []):
-        return None
+        return {"kind": "pass"}
 
     src = Path(event["path"])
     try:
         raw = src.read_bytes()
     except OSError:
-        return None
+        return {"kind": "pass"}
     if raw.startswith(b"\xff\xd8"):
         cleaned, removed = _clean_jpeg(raw)
         ctx = "img.jpg"
@@ -196,7 +201,10 @@ def happened(app, event):
         cleaned, removed = _clean_png(raw)
         ctx = "img.png"
     else:
-        return None
+        return {"kind": "pass"}
+
+    if removed == 0 or cleaned == raw:
+        return {"kind": "pass"}
 
     item = _load_mem(base)["contexts"].get(
         ctx, {"accepts": 0, "rejects": 0, "consecutive_rejects": 0}

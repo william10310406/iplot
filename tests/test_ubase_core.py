@@ -93,7 +93,7 @@ def happened(app, event):
                 _save(app, st)
         return None
     if what != "輸入" or event.get("type") != "file.text":
-        return None
+        return {{"kind": "pass"}}
     st = _mind(app)
     rec = st["contexts"].setdefault("txt", {{"accepts": {initial_accepts}, "rejects": 0, "consecutive_rejects": 0}})
     if rec["consecutive_rejects"] >= 3:

@@ -36,13 +36,17 @@ if __name__ == "__main__" and "core.runner" not in sys.modules:
 import threading
 import unicodedata
 
+import cal_events
 import diary
 import pages
 import photos
 
 ICON = "📅"
 NEEDS = ("os.activate",)  # 已經開著時叫它到最前面（D164）
-PROVIDES = {"home": "run"}  # 在面板外跑完一個模組，小視窗的回去鈕回到這裡（D93；以前看名字，1.0 起看這個角色）
+PROVIDES = {"home": "run", "event.happened": "happened"}  # 回到這裡（D93）＋接收通用事件工作台廣播
+ACCEPTS = ("file.text",)
+EMITS = cal_events.EMITS
+NET = {}
 MIN_API = 7  # app.top_modules、每按一次在自己的程序裡跑（D161、D164）
 OPEN = (".local", "開著")  # 頁面開著的那個程序拿著這個檔的鎖、寫著它的 pid；每台電腦自己的，不進上傳的包（規則 9）
 SETTINGS = "設定.json"
@@ -328,4 +332,9 @@ class Api:
 def run(app):
     """打開行事曆，或叫到最前面。"""
     open_or_focus(app, HERE)
+
+
+def happened(app, event):
+    """接收通用事件工作台廣播：回應資料位置查詢、辨識行程文字並預覽附加到每日行程檔。"""
+    return cal_events.happened(app, event, SETTINGS)
 
