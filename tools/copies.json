@@ -243,6 +243,22 @@
  },
  {
   "places": [
+   "modules/事件工作台/iplot.py:hold",
+   "modules/行事曆/iplot.py:hold"
+  ],
+  "same": true,
+  "why": "單一實例檔案鎖（macOS／Linux 的 flock、Windows 的 msvcrt）；兩個模組各自獨立、不互相 import（規則 7／D164），所以各抄一份"
+ },
+ {
+  "places": [
+   "modules/事件工作台/iplot.py:open_pid",
+   "modules/行事曆/iplot.py:open_pid"
+  ],
+  "same": true,
+  "why": "讀單一實例鎖檔裡的 pid；兩個模組各自獨立、不互相 import（規則 7／D164），所以各抄一份"
+ },
+ {
+  "places": [
    "modules/主控面板/panel_web.py:is_module",
    "modules/回報與討論/report.py:is_module"
   ],

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
+
+BEHIND_MSG = "工作台在主面板後面，請把主面板移開"
 
 
 class WorkbenchApi:
@@ -14,12 +17,24 @@ class WorkbenchApi:
         self._app = app
         self._session = session
 
+    def _focus_self(self) -> bool:
+        """把工作台視窗叫回最前面；Windows 與 Linux 會回 False（Windows 未經實機驗證），失敗時於主面板訊息區提示。"""
+        try:
+            ok = bool(self._app.call("os.activate", os.getpid()))
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            self._app.log(BEHIND_MSG)
+        return ok
+
     def pick_files(self) -> dict[str, Any]:
         paths = self._app.choose_files()
+        self._focus_self()
         return self._session.ingest([Path(p) for p in paths]) if paths else self._session.snapshot()
 
     def pick_folder(self) -> dict[str, Any]:
         folder = self._app.choose_folder()
+        self._focus_self()
         return self._session.ingest([Path(folder)]) if folder else self._session.snapshot()
 
     def expand_card(self, card_id: str) -> dict[str, Any]:
