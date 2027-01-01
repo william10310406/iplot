@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2027-01-01
+
+模組多、出現橫向捲軸時，導覽列的字不再被上緣切掉，也不再露出粗黑捲軸壓住按鈕；`flex`／`grid` 頁面的頂部讓位會跟著導覽列高度變化自動同步。
+
+### 修正
+- 容器由固定 `height: 32px` 改為 `min-height: 32px` 搭配 `padding: 4px 6px`、`overflow-y: hidden` 與細捲軸樣式（`color-scheme: light dark`、`scrollbar-width: thin`、`::-webkit-scrollbar` 高度 `6px`）。
+- 按鈕加上 `scroll-margin-inline: 12px`，以鍵盤 Tab 移到邊緣項目時會完整捲入可視範圍。
+- `body` 為 `flex`／`grid` 時改用 `ResizeObserver`（先檢查環境支援）同步更新 `body.style.paddingTop`，確保捲軸出現或視窗縮窄時不蓋住頁面內容。
+
 ## [0.2.1] - 2026-12-01
 
 頁面本身最上面有一排按鈕的（例如 linebot行事曆的年／月／日、今天、發佈），不會再被導覽列蓋住一半。

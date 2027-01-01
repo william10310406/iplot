@@ -11,10 +11,16 @@
   const root = bar.attachShadow({mode: "closed"});
   const style = document.createElement("style");
   style.textContent = `
-    div { display: flex; align-items: center; gap: 2px; height: 32px; box-sizing: border-box; padding: 0 6px;
-          overflow-x: auto; white-space: nowrap; background: #f3f3f5; color: #222; border-bottom: 1px solid #d4d4da;
+    div { display: flex; align-items: center; gap: 2px; min-height: 32px; box-sizing: border-box; padding: 4px 6px;
+          overflow-x: auto; overflow-y: hidden; white-space: nowrap; background: #f3f3f5; color: #222;
+          border-bottom: 1px solid #d4d4da; color-scheme: light dark; scrollbar-width: thin;
+          scrollbar-color: rgba(128, 128, 128, 0.45) transparent;
           font: 13px/1 -apple-system, "Segoe UI", system-ui, sans-serif; }
-    button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; flex: none; }
+    div::-webkit-scrollbar { height: 6px; }
+    div::-webkit-scrollbar-track { background: transparent; }
+    div::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.45); border-radius: 3px; }
+    button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; padding: 5px 8px;
+             cursor: pointer; flex: none; scroll-margin-inline: 12px; }
     button:hover, button:focus-visible { background: rgba(128, 128, 128, 0.22); outline: none; }
     .parent { color: #b3261e; }
     i { width: 1px; height: 16px; margin: 0 4px; background: rgba(128, 128, 128, 0.4); flex: none; }
@@ -36,9 +42,11 @@
   });
   root.append(style, row);
   document.body.prepend(bar);
-  if (fixed) {  // 貼在頂端就不占位子：body 上緣讓出那一排的高度，頁面原本最上面的東西才不會被蓋住（linebot行事曆）
+  if (fixed) {  // 貼在頂端就不占位子：body 上緣讓出那一排的高度，高度隨捲軸或視窗寬度變化時一併同步
     const body = document.body, pad = window.getComputedStyle(body).paddingTop || "0px";
+    const sync = () => { body.style.paddingTop = `calc(${pad} + ${bar.getBoundingClientRect().height}px)`; };
     body.style.boxSizing = "border-box";  // 頁面設了 height: 100% 或 100vh 的，讓出來的高度從裡面扣，不多出捲軸
-    body.style.paddingTop = `calc(${pad} + ${bar.getBoundingClientRect().height}px)`;
+    sync();
+    if (typeof ResizeObserver === "function") new ResizeObserver(sync).observe(bar);
   }
 }

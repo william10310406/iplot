@@ -397,3 +397,17 @@ def test_the_page_window_asks_for_the_owners_name_in_the_dock(monkeypatch, home)
     from core.scan import module_info
     open_page(monkeypatch, home, module_info(owner, (home / "modules").resolve(), "here"))
     assert (home / "named.txt").read_text(encoding="utf-8") == "我的行事曆"
+
+
+def test_nav_js_avoids_fixed_height_clipping_and_syncs_fixed_padding():
+    """模組多出現橫向捲軸時不可被固定 32px 切字；flex/grid 頁面須隨導覽列高度同步 paddingTop。"""
+    import re
+
+    text = (NAV / "nav.js").read_text(encoding="utf-8")
+    assert not re.search(r"(?<!min-)height:\s*32px", text)
+    assert "min-height: 32px;" in text
+    assert "overflow-x: auto;" in text
+    assert "::-webkit-scrollbar" in text and "scrollbar-width" in text
+    assert "color-scheme: light dark" in text
+    assert "scroll-margin" in text and "button:focus-visible" in text
+    assert 'typeof ResizeObserver === "function"' in text and "new ResizeObserver" in text
