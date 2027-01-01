@@ -13,9 +13,22 @@ BEHIND_MSG = "工作台在主面板後面，請把主面板移開"
 class WorkbenchApi:
     """提供頁面按鈕呼叫的方法（純點擊操作）。"""
 
-    def __init__(self, app: Any, session: Any) -> None:
+    def __init__(self, app: Any, session: Any, *, parent_pid: Any = os.getppid) -> None:
         self._app = app
         self._session = session
+        self._parent_pid = parent_pid
+
+    def _focus_panel(self) -> bool:
+        """開原生對話框前把主面板叫到前景；Windows 與 Linux 會回 False（Windows 未經實機驗證），失敗略過。"""
+        if not self._app.panel:
+            return False
+        ppid = self._parent_pid()
+        if not isinstance(ppid, int) or ppid <= 1 or ppid == os.getpid():
+            return False
+        try:
+            return bool(self._app.call("os.activate", ppid))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _focus_self(self) -> bool:
         """把工作台視窗叫回最前面；Windows 與 Linux 會回 False（Windows 未經實機驗證），失敗時於主面板訊息區提示。"""
@@ -28,11 +41,13 @@ class WorkbenchApi:
         return ok
 
     def pick_files(self) -> dict[str, Any]:
+        self._focus_panel()
         paths = self._app.choose_files()
         self._focus_self()
         return self._session.ingest([Path(p) for p in paths]) if paths else self._session.snapshot()
 
     def pick_folder(self) -> dict[str, Any]:
+        self._focus_panel()
         folder = self._app.choose_folder()
         self._focus_self()
         return self._session.ingest([Path(folder)]) if folder else self._session.snapshot()
@@ -68,7 +83,8 @@ _TEMPLATE = """<!doctype html>
 <meta charset="utf-8">
 <title>事件工作台</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 16px; color: #1d1d1f; background: #f6f6f8; }
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; color: #1d1d1f; background: #f6f6f8; }
+  .wrap { padding: 14px 16px 16px; }
   header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; }
   .btns { display: flex; gap: 8px; flex-wrap: wrap; }
   button { border: 1px solid #c7c7cc; background: #fff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
@@ -84,6 +100,7 @@ _TEMPLATE = """<!doctype html>
 </style>
 </head>
 <body>
+<div class="wrap">
 <header>
   <div class="btns">
     <button class="primary" onclick="callApi('pick_files')">選檔案</button>
@@ -94,6 +111,7 @@ _TEMPLATE = """<!doctype html>
 <div id="drawer" class="drawer" hidden></div>
 <div id="notices"></div>
 <main id="main"></main>
+</div>
 <script>
 let STATE = __PAYLOAD__;
 let DRAWER_OPEN = false;
