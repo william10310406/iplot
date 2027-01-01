@@ -20,5 +20,9 @@ docs/11_* export-ignore
 docs/想法清單.md export-ignore
 modules/Lean/ export-ignore
 modules/語言模型/ export-ignore
+modules/事件工作台/ export-ignore
+modules/量測統計/ export-ignore
+modules/照片清理/ export-ignore
+modules/行事曆歸檔/ export-ignore
 # 凍結的開機程式（D167）：每台電腦上都要跟 tools/frozen_boot.sha256 一模一樣，不讓 Windows 換成 CRLF
 /main.py text eol=lf
