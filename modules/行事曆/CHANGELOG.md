@@ -10,6 +10,7 @@
 
 ### 新增
 - 新增 `cal_events.py` 與 `happened(app, event)` 入口：回應中性 `"資料位置"` 查詢、保留未辨識行於 `details`、既有非 UTF-8 `行程.txt` 不覆寫。
+- 依契約 v3 回報 `confident`：所有日期皆為今天或之後且每筆有效行皆有 `HH:MM` 才算有把握，其餘有日期行程收成小字；支援 `today` 參數與環境變數 `IPLOT_CALENDAR_TODAY` 供測試注入。
 
 ## [0.2.0] - 2026-11-25
 

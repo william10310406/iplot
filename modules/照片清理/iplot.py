@@ -74,13 +74,14 @@ def _minimal_orientation_app1(orient: int) -> bytes:
     return b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body
 
 
-def _clean_jpeg(raw: bytes) -> tuple[bytes, int]:
+def _clean_jpeg(raw: bytes) -> tuple[bytes, int, bool]:
     if not raw.startswith(b"\xff\xd8"):
-        return raw, 0
+        return raw, 0, False
     pos, n = 2, len(raw)
     kept = bytearray(b"\xff\xd8")
     orient = None
     kept_min_orient = False
+    complete = False
     removed = 0
     while pos + 1 < n and raw[pos] == 0xFF:
         while pos < n and raw[pos] == 0xFF:
@@ -91,11 +92,16 @@ def _clean_jpeg(raw: bytes) -> tuple[bytes, int]:
         pos += 1
         if marker == 0xD9:
             kept.extend(b"\xff\xd9")
+            complete = True
             break
         if marker == 0xDA:
             # 掃描影像資料區原封不動保留，至 EOI 為止
             eoi = raw.rfind(b"\xff\xd9")
-            kept.extend(b"\xff\xda" + (raw[pos : eoi + 2] if eoi >= pos else raw[pos:]))
+            if eoi >= pos:
+                kept.extend(b"\xff\xda" + raw[pos : eoi + 2])
+                complete = True
+            else:
+                kept.extend(b"\xff\xda" + raw[pos:])
             break
         if marker == 0x01 or 0xD0 <= marker <= 0xD7:
             kept.extend(bytes((0xFF, marker)))
@@ -127,14 +133,14 @@ def _clean_jpeg(raw: bytes) -> tuple[bytes, int]:
         out = bytes(kept[:2]) + seg + bytes(kept[2:])
     else:
         out = bytes(kept)
-    return out, removed
+    return out, removed, complete
 
 
-def _clean_png(raw: bytes) -> tuple[bytes, int]:
+def _clean_png(raw: bytes) -> tuple[bytes, int, bool]:
     if not raw.startswith(_PNG_SIG):
-        return raw, 0
+        return raw, 0, False
     out = bytearray(_PNG_SIG)
-    pos, n, removed = 8, len(raw), 0
+    pos, n, removed, complete = 8, len(raw), 0, False
     while pos + 8 <= n:
         length = struct.unpack(">I", raw[pos : pos + 4])[0]
         kind = raw[pos + 4 : pos + 8]
@@ -147,8 +153,9 @@ def _clean_png(raw: bytes) -> tuple[bytes, int]:
             removed += 1
         pos = end
         if kind == b"IEND":
+            complete = True
             break
-    return bytes(out), removed
+    return bytes(out), removed, complete
 
 
 def _update_counter(base: Path, mod_name: str, ev: dict) -> None:
@@ -195,10 +202,10 @@ def happened(app, event):
     except OSError:
         return {"kind": "pass"}
     if raw.startswith(b"\xff\xd8"):
-        cleaned, removed = _clean_jpeg(raw)
+        cleaned, removed, complete = _clean_jpeg(raw)
         ctx = "img.jpg"
     elif raw.startswith(_PNG_SIG):
-        cleaned, removed = _clean_png(raw)
+        cleaned, removed, complete = _clean_png(raw)
         ctx = "img.png"
     else:
         return {"kind": "pass"}
@@ -238,5 +245,6 @@ def happened(app, event):
         "context_key": ctx,
         "accepts": item["accepts"],
         "rejects": item["rejects"],
+        "confident": bool(complete and removed >= 1),
         "changes": [{"op": "create", "target": str(target), "staged": str(staged), "size": len(cleaned)}],
     }

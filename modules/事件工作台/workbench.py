@@ -213,12 +213,12 @@ def _valid_card_shape(res: dict[str, Any]) -> bool:
     return isinstance(res["changes"], list) and len(res["changes"]) > 0
 
 
-def _rank_key(item: dict[str, Any]) -> tuple[float, int, str, str, str, str]:
+def _rank_key(item: dict[str, Any]) -> tuple[bool, float, int, str, str, str, str]:
     acc, rej = item["accepts"], item["rejects"]
     score = (acc + 1) / (acc + rej + 2)
     chain = item["chain"]
     targets = "|".join(c["target"] for c in item["changes"])
-    return (-score, len(chain), "|".join(chain), item["emit_type"], item["input_path"], targets)
+    return (not item["confident"], -score, len(chain), "|".join(chain), item["emit_type"], item["input_path"], targets)
 
 
 def _merge_ctx_keys(dst: dict[str, list[str]], src: dict[str, str]) -> None:
@@ -401,6 +401,7 @@ class Session:
             "chain": [],
             "prev_module": "<input>",
             "context_keys": {},
+            "confident": True,
         }]
         proposals: list[dict[str, Any]] = []
         hidden: list[dict[str, Any]] = []
@@ -479,6 +480,7 @@ class Session:
             return
         seen_stage.add(key)
         ctx_map = {**ev["context_keys"], info.name: res["context_key"]}
+        stage_conf = bool(ev.get("confident", True)) and (res.get("confident") is True)
         next_ev.append({
             **ev,
             "what": "產物",
@@ -487,6 +489,7 @@ class Session:
             "chain": chain,
             "prev_module": info.name,
             "context_keys": ctx_map,
+            "confident": stage_conf,
         })
 
     def _handle_card(
@@ -517,15 +520,16 @@ class Session:
             "context_keys": ctx_map,
             "accepts": res["accepts"],
             "rejects": res["rejects"],
+            "confident": bool(ev.get("confident", True)) and (res.get("confident") is True),
             "changes": parsed,
             "input_path": str(src),
         })
 
     def _build_batch_alts(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        grouped: dict[tuple[tuple[str, ...], str], dict[int, dict[str, Any]]] = {}
+        grouped: dict[tuple[tuple[str, ...], str, bool], dict[int, dict[str, Any]]] = {}
         for idx, slot in enumerate(items):
             for alt in sorted(slot["alts"], key=_rank_key):
-                sig = (tuple(alt["chain"]), alt["emit_type"])
+                sig = (tuple(alt["chain"]), alt["emit_type"], bool(alt["confident"]))
                 grouped.setdefault(sig, {}).setdefault(idx, alt)
         n = len(items)
         out: list[dict[str, Any]] = []
@@ -546,6 +550,7 @@ class Session:
                 "details": [d for a in ordered for d in a["details"]],
                 "context_key": first["context_key"],
                 "context_keys": dict(first["context_keys"]),
+                "confident": bool(first["confident"]),
                 "changes": changes,
                 "inputs": [a["input_path"] for a in ordered],
                 "emit_type": first["emit_type"],
@@ -555,13 +560,16 @@ class Session:
             })
         return out
 
-    def _materialize_card(self, items: list[dict[str, Any]], reuse_id: str | None = None) -> dict[str, Any]:
+    def _materialize_card(
+        self, items: list[dict[str, Any]], reuse_id: str | None = None, force_expand: bool = False
+    ) -> dict[str, Any]:
         winners = [slot["winner"] for slot in items]
         first = winners[0]
         changes = [ch for w in winners for ch in w["changes"]]
         ctx_all: dict[str, list[str]] = {}
         for w in winners:
             _merge_ctx_keys(ctx_all, w["context_keys"])
+        conf = bool(first["confident"])
         summary = f"{first['summary']}（共 {len(changes)} 個檔案）" if len(changes) > 1 else first["summary"]
         return {
             "card_id": reuse_id or self._unique_card_id(),
@@ -572,6 +580,8 @@ class Session:
             "context_key": first["context_key"],
             "context_keys": dict(first["context_keys"]),
             "context_keys_all": ctx_all,
+            "confident": conf,
+            "expanded": conf or force_expand,
             "changes": changes,
             "inputs": [w["input_path"] for w in winners],
             "file_count": len(changes),
@@ -582,7 +592,9 @@ class Session:
             "_items": items,
         }
 
-    def _group_slots(self, slots: list[dict[str, Any]], reuse_id: str | None = None) -> list[dict[str, Any]]:
+    def _group_slots(
+        self, slots: list[dict[str, Any]], reuse_id: str | None = None, force_expand: bool = False
+    ) -> list[dict[str, Any]]:
         ordered = sorted(slots, key=lambda s: _rank_key(s["winner"]))
         buckets: list[tuple[dict[str, Any], set[str], list[dict[str, Any]]]] = []
         for slot in ordered:
@@ -590,7 +602,11 @@ class Session:
             w_targets = {c["target"] for c in w["changes"]}
             placed = False
             for head, targets, grp in buckets:
-                same_sig = tuple(head["chain"]) == tuple(w["chain"]) and head["emit_type"] == w["emit_type"]
+                same_sig = (
+                    tuple(head["chain"]) == tuple(w["chain"])
+                    and head["emit_type"] == w["emit_type"]
+                    and head["confident"] == w["confident"]
+                )
                 if same_sig and not (targets & w_targets):
                     grp.append(slot)
                     targets.update(w_targets)
@@ -599,10 +615,14 @@ class Session:
             if not placed:
                 buckets.append((w, set(w_targets), [slot]))
         only_id = reuse_id if len(buckets) == 1 else None
-        return [self._materialize_card(grp, reuse_id=only_id) for _, _, grp in buckets]
+        return [
+            self._materialize_card(grp, reuse_id=only_id, force_expand=force_expand) for _, _, grp in buckets
+        ]
 
-    def _group_proposals(self, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """確定性排序、同輸入同型別留替代方案、同模組鏈無目標衝突時合併為批次卡。"""
+    def _group_proposals(
+        self, proposals: list[dict[str, Any]], force_expand: bool = False
+    ) -> list[dict[str, Any]]:
+        """確定性排序、同輸入同型別留替代方案、同模組鏈與把握度無目標衝突時合併為批次卡。"""
         by_slot: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for p in proposals:
             by_slot.setdefault((p["input_path"], p["emit_type"]), []).append(p)
@@ -610,9 +630,11 @@ class Session:
         for items in by_slot.values():
             ordered = sorted(items, key=_rank_key)
             slots.append({"winner": ordered[0], "alts": ordered[1:]})
-        return self._group_slots(slots)
+        return self._group_slots(slots, force_expand=force_expand)
 
-    def ingest(self, paths: list[Path]) -> dict[str, Any]:
+    def ingest(
+        self, paths: list[Path], *, expand_match: set[tuple[str, str]] | None = None
+    ) -> dict[str, Any]:
         kept_applied = {
             cid: c for cid, c in self._cards.items() if c["status"] in ("applied", "partial_reverted")
         }
@@ -644,6 +666,14 @@ class Session:
                 self._unknown_items.append({"name": p.name, "type": ftype})
 
         new_cards = {card["card_id"]: card for card in self._group_proposals(all_props)}
+        if expand_match:
+            for card in new_cards.values():
+                hit_top = any(ck in card["context_keys_all"].get(mod, []) for mod, ck in expand_match)
+                hit_alt = any(
+                    ck == alt["context_keys"].get(mod) for alt in card["alternatives"] for mod, ck in expand_match
+                )
+                if hit_top or hit_alt:
+                    card["expanded"] = True
         self._cards = {**new_cards, **kept_applied}
         self._hidden = list(seen_hidden.values())
         if self._unknown_items and (self._cards or self._hidden):
@@ -698,6 +728,7 @@ class Session:
         return "ok"
 
     def _rebuild_expired(self, card: dict[str, Any]) -> None:
+        was_expanded = bool(card.get("expanded", False))
         inp_paths = [Path(p) for p in dict.fromkeys(card["inputs"])]
         self._cards.pop(card["card_id"], None)
         self._refresh_module_roots()
@@ -706,7 +737,9 @@ class Session:
             if ip.exists():
                 props, _ = self._process_one_input(ip, self._next_id())
                 all_props.extend(props)
-        rebuilt_map = {c["card_id"]: c for c in self._group_proposals(all_props)}
+        rebuilt_map = {
+            c["card_id"]: c for c in self._group_proposals(all_props, force_expand=was_expanded)
+        }
         self._cards = {**rebuilt_map, **self._cards}
         self._add_notice("預覽已過期，已重新產生")
         self._refresh_status()
@@ -874,6 +907,12 @@ class Session:
             card["message"] = "已復原到套用前的樣子"
         return self.snapshot()
 
+    def expand(self, card_id: str) -> dict[str, Any]:
+        card = self._cards.get(card_id)
+        if card and card["status"] == "proposed":
+            card["expanded"] = True
+        return self.snapshot()
+
     def choose_alt(self, card_id: str, alt_id: str) -> dict[str, Any]:
         card = self._cards.get(card_id)
         if not card or card["status"] != "proposed":
@@ -881,6 +920,7 @@ class Session:
         picked = next((a for a in card["alternatives"] if a["alt_id"] == alt_id), None)
         if picked is None:
             return self.snapshot()
+        was_expanded = bool(card.get("expanded", False))
         alt_map: dict[int, dict[str, Any]] = picked["_alt_map"]
         switched_slots: list[dict[str, Any]] = []
         stayed_slots: list[dict[str, Any]] = []
@@ -895,7 +935,10 @@ class Session:
 
         self._cards.pop(card_id, None)
         reuse = card_id if not stayed_slots else None
-        created = self._group_slots(switched_slots, reuse_id=reuse) + self._group_slots(stayed_slots)
+        created = (
+            self._group_slots(switched_slots, reuse_id=reuse, force_expand=was_expanded)
+            + self._group_slots(stayed_slots, force_expand=was_expanded)
+        )
         self._cards = {**{c["card_id"]: c for c in created}, **self._cards}
         self._refresh_status()
         return self.snapshot()
@@ -907,7 +950,7 @@ class Session:
             return self.snapshot()
         self._safe_call_all({"what": "喚回", "context_key": context_key, "module": module_name})
         if self._last_inputs:
-            return self.ingest(self._last_inputs)
+            return self.ingest(self._last_inputs, expand_match={(module_name, context_key)})
         self._hidden = [
             h for h in self._hidden if not (h["module"] == module_name and h["context_key"] == context_key)
         ]

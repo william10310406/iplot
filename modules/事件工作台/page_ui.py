@@ -22,6 +22,9 @@ class WorkbenchApi:
         folder = self._app.choose_folder()
         return self._session.ingest([Path(folder)]) if folder else self._session.snapshot()
 
+    def expand_card(self, card_id: str) -> dict[str, Any]:
+        return self._session.expand(str(card_id))
+
     def use_card(self, card_id: str) -> dict[str, Any]:
         return self._session.use(str(card_id))
 
@@ -57,6 +60,7 @@ _TEMPLATE = """<!doctype html>
   button.primary { background: #0a66c2; color: #fff; border-color: #0a66c2; }
   .notice { background: #fff4e5; border: 1px solid #f0c36d; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; }
   .card { background: #fff; border: 1px solid #e0e0e5; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+  .subtle { background: #f9f9fb; border: 1px solid #e5e5ea; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #3a3a3c; }
   .meta { color: #636366; font-size: 12px; margin: 4px 0 8px; }
   .empty { background: #fff; border: 1px dashed #c7c7cc; border-radius: 10px; padding: 24px; text-align: center; color: #636366; }
   .drawer { background: #fff; border: 1px solid #d1d1d6; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
@@ -119,6 +123,14 @@ function renderDrawer() {
 }
 
 function renderCard(c) {
+  if (c.status === "proposed" && !c.expanded) {
+    const line = el("section", "", "subtle");
+    line.appendChild(el("span", "也可以：" + c.summary));
+    const ex = el("button", "展開");
+    ex.onclick = () => callApi("expand_card", c.card_id);
+    line.appendChild(ex);
+    return line;
+  }
   const box = el("section", "", "card");
   box.appendChild(el("div", c.summary));
   box.appendChild(el("div", "執行順序：" + (c.chain || []).join(" → ") + " ｜ 影響 " + (c.file_count || 0) + " 個檔案（" + (c.total_size || 0) + " bytes）", "meta"));

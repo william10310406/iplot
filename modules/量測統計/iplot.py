@@ -97,6 +97,7 @@ def _extract_columns(body, ncol: int):
     num_cands.sort(key=lambda t: (-t[0], t[1]))
     cc, vc = cat_cands[0][1], num_cands[0][1]
     rows, excluded = [], []
+    has_decimal = False
     for idx, cols in body:
         c, v = cols[cc].strip(), cols[vc].strip()
         if c.lower() in _MISSING or v.lower() in _MISSING:
@@ -104,8 +105,11 @@ def _extract_columns(body, ncol: int):
         elif not _NUM.match(v):
             excluded.append(f"第 {idx} 列非數值：{v}")
         else:
+            if "." in v:
+                has_decimal = True
             rows.append((idx, c, float(v)))
-    return _validate_groups(rows, excluded)
+    valid = _validate_groups(rows, excluded)
+    return (*valid, has_decimal) if valid else None
 
 
 def _is_code_or_id_column(num_strs: list[str], vals: list[float], has_other_unique: bool) -> bool:
@@ -142,13 +146,17 @@ def _validate_groups(rows, excluded):
 
 def _parse_kv_blocks(text: str):
     rows, excluded, cur = [], [], None
+    has_decimal = False
     for idx, raw in enumerate(text.splitlines(), 1):
         ln = raw.strip()
         if not ln or ln.startswith("#"):
             continue
         m_kv = _KV.match(ln)
         if m_kv and cur is not None:
-            rows.append((idx, cur, float(m_kv.group(1))))
+            raw_num = m_kv.group(1)
+            if "." in raw_num:
+                has_decimal = True
+            rows.append((idx, cur, float(raw_num)))
             continue
         if "=" in ln and cur is not None and ln.split("=", 1)[1].strip().lower() in _MISSING:
             excluded.append(f"第 {idx} 列缺值：{ln}")
@@ -156,7 +164,8 @@ def _parse_kv_blocks(text: str):
         m_g = _GRP.match(ln)
         if m_g and not ln.lower().startswith(("http", "note", "date")):
             cur = m_g.group(1).strip()
-    return _validate_groups(rows, excluded)
+    valid = _validate_groups(rows, excluded)
+    return (*valid, has_decimal) if valid else None
 
 
 def _drop_outliers(rows, excluded):
@@ -229,7 +238,8 @@ def happened(app, event):
     parsed = _parse_delimited(text) or _parse_kv_blocks(text)
     if not parsed:
         return {"kind": "pass"}
-    rows, excluded = _drop_outliers(*parsed)
+    raw_rows, raw_excl, has_decimal = parsed
+    rows, excluded = _drop_outliers(raw_rows, raw_excl)
     if not rows:
         return {"kind": "pass"}
 
@@ -250,6 +260,7 @@ def happened(app, event):
     groups = {}
     for c, v in rows:
         groups.setdefault(c, []).append(v)
+    confident = len(groups) >= 2 and all(len(vs) >= 3 for vs in groups.values()) and has_decimal
     cid = hashlib.sha1(f"{src}|{ctx}".encode()).hexdigest()[:12]
     sd = folder / ".local" / "stage" / cid
     sd.mkdir(parents=True, exist_ok=True)
@@ -275,5 +286,6 @@ def happened(app, event):
         "context_key": ctx,
         "accepts": rec["accepts"],
         "rejects": rec["rejects"],
+        "confident": confident,
         "changes": [{"op": "create", "target": str(target), "staged": str(staged), "size": staged.stat().st_size}],
     }

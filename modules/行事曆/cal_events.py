@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -13,8 +14,9 @@ import diary
 EMITS = "calendar.entry"
 _LIST_PREFIX = re.compile(r"^(?:[-*•・]|\d+[.)、])\s*")
 _LEADING_DATE = re.compile(
-    r"^(\d{4})[-/](\d{2})[-/](\d{2})(?![-/\d]|:\d{2})(?:[\s,、:：-]+)(.+)$"
+    r"^(\d{4})(?:[-/](\d{1,2})[-/](\d{1,2})|年(\d{1,2})月(\d{1,2})日)(?![-/\d]|:\d{2})(?:[\s,、:：-]+)(.+)$"
 )
+_HAS_HHMM = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!:\d|\d)")
 _LOG_TS = re.compile(r"\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}")
 _LOG_LEVEL_BRACKET = re.compile(r"\[(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL|CRITICAL)\]", re.I)
 _LOG_LEVEL_TIME = re.compile(r"\b(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL|CRITICAL)\b")
@@ -91,14 +93,36 @@ def _is_amount_or_fee_note(note: str) -> bool:
     return bool(_MONEY_INDICATOR.search(body) and re.search(r"\d", body))
 
 
+def _match_leading_date(line: str) -> tuple[datetime.date | None, str] | None:
+    m = _LEADING_DATE.match(line)
+    if not m:
+        return None
+    y = int(m.group(1))
+    mo = int(m.group(2) or m.group(4))
+    d = int(m.group(3) or m.group(5))
+    return _safe_date(y, mo, d), m.group(6)
+
+
+def _resolve_today(today: datetime.date | None = None) -> datetime.date:
+    if isinstance(today, datetime.date):
+        return today
+    raw = os.environ.get("IPLOT_CALENDAR_TODAY", "").strip()
+    if raw:
+        try:
+            return diary.parse_date(raw)
+        except ValueError:
+            return datetime.date.today()
+    return datetime.date.today()
+
+
 def _is_profile_pair(lines: list[str]) -> bool:
     if len(lines) != 2:
         return False
-    has_attr = any(_SPACE_KV_ZH.match(ln) and not re.match(r"^\d{4}[-/]", ln) for ln in lines)
+    has_attr = any(_SPACE_KV_ZH.match(ln) and not re.match(r"^\d{4}[-/年]", ln) for ln in lines)
     short_date = any(
-        (m := _LEADING_DATE.match(_LIST_PREFIX.sub("", ln)))
-        and 1 <= len(m.group(4).strip(" ,、:：-")) <= 3
-        and re.fullmatch(r"[\u4e00-\u9fff]{2,3}", m.group(4).strip(" ,、:：-"))
+        (got := _match_leading_date(_LIST_PREFIX.sub("", ln))) is not None
+        and 1 <= len(got[1].strip(" ,、:：-")) <= 3
+        and re.fullmatch(r"[\u4e00-\u9fff]{2,3}", got[1].strip(" ,、:：-"))
         for ln in lines
     )
     return has_attr and short_date
@@ -121,8 +145,10 @@ def _looks_non_event(text: str, lines: list[str]) -> bool:
     return any(w in text for w in _AUX_WORDS)
 
 
-def _parse_entries(raw_lines: list[str]) -> tuple[dict[datetime.date, list[str]], list[str]]:
-    today_year = datetime.date.today().year
+def _parse_entries(
+    raw_lines: list[str], today: datetime.date
+) -> tuple[dict[datetime.date, list[str]], list[str]]:
+    today_year = today.year
     grouped: dict[datetime.date, list[str]] = {}
     unrecognized: list[str] = []
     for idx, raw in enumerate(raw_lines, 1):
@@ -130,12 +156,12 @@ def _parse_entries(raw_lines: list[str]) -> tuple[dict[datetime.date, list[str]]
         if not clean:
             continue
         stripped = _LIST_PREFIX.sub("", clean)
-        m = _LEADING_DATE.match(stripped)
-        if not m:
+        matched = _match_leading_date(stripped)
+        if matched is None:
             unrecognized.append(f"第 {idx} 行未能辨識：{clean}")
             continue
-        date = _safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        note = m.group(4).strip(" ,、:：-")
+        date, raw_note = matched
+        note = raw_note.strip(" ,、:：-")
         bad_note = (
             date is None
             or not (today_year - 5 <= date.year <= today_year + 10)
@@ -212,7 +238,7 @@ def data_root(base: Path, settings_name: str) -> Path:
     return diary.load_root(base / settings_name, Path.home() / "Documents" / "行事曆")
 
 
-def happened(app, event: dict, settings_name: str):
+def happened(app, event: dict, settings_name: str, today: datetime.date | None = None):
     what = event.get("what")
     base = Path(app.module.folder)
     if what in ("回饋", "喚回"):
@@ -238,10 +264,16 @@ def happened(app, event: dict, settings_name: str):
     if not non_empty or _looks_non_event(text, non_empty):
         return {"kind": "pass"}
 
-    grouped, unrecognized = _parse_entries(raw_lines)
+    ref_today = _resolve_today(today)
+    grouped, unrecognized = _parse_entries(raw_lines, ref_today)
     entry_count = sum(len(v) for v in grouped.values())
-    if entry_count == 0 or (len(non_empty) >= 3 and entry_count / len(non_empty) < 0.5):
+    if entry_count == 0 or (len(non_empty) >= 4 and entry_count / len(non_empty) < 0.35):
         return {"kind": "pass"}
+
+    confident = (
+        all(d >= ref_today for d in grouped)
+        and all(_HAS_HHMM.search(n) for ns in grouped.values() for n in ns)
+    )
 
     ctx = "calendar.text"
     rec = _load_mind(base)["contexts"].get(
@@ -276,5 +308,6 @@ def happened(app, event: dict, settings_name: str):
         "context_key": ctx,
         "accepts": rec["accepts"],
         "rejects": rec["rejects"],
+        "confident": confident,
         "changes": changes,
     }
