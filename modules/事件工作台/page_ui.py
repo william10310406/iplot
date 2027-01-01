@@ -92,6 +92,7 @@ _TEMPLATE = """<!doctype html>
   .notice { background: #fff4e5; border: 1px solid #f0c36d; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; }
   .card { background: #fff; border: 1px solid #e0e0e5; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
   .subtle { background: #f9f9fb; border: 1px solid #e5e5ea; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #3a3a3c; }
+  .done-line { color: #636366; font-size: 13px; padding: 6px 2px; border-bottom: 1px solid #ececf0; }
   .meta { color: #636366; font-size: 12px; margin: 4px 0 8px; }
   .empty { background: #fff; border: 1px dashed #c7c7cc; border-radius: 10px; padding: 24px; text-align: center; color: #636366; }
   .drawer { background: #fff; border: 1px solid #d1d1d6; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
@@ -227,7 +228,9 @@ function render() {
   const main = document.getElementById("main");
   main.textContent = "";
   const cards = STATE.cards || [];
-  if (cards.length) {
+  const done = STATE.done_items || [];
+  if (cards.length || done.length) {
+    done.forEach((d) => main.appendChild(el("div", d.name + "：" + d.message, "done-line")));
     cards.forEach((c) => main.appendChild(renderCard(c)));
   } else if (STATE.notice_text) {
     main.appendChild(el("div", STATE.notice_text, "empty"));

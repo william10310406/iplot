@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_ROUNDS = 5
+MAX_DONE_MESSAGE = 200
 MAX_DEPTH = 6
 ALLOWED_OPS = ("create", "modify")
 EXEC_EXTS = {
@@ -239,6 +240,16 @@ def _remove_created_empty_dirs(created_dirs: list[str]) -> None:
                 folder.rmdir()
 
 
+def _clean_done_message(res: dict[str, Any]) -> str | None:
+    raw = res.get("message")
+    if not isinstance(raw, str):
+        return None
+    msg = " ".join(raw.split())
+    if not msg:
+        return None
+    return f"{msg[:MAX_DONE_MESSAGE]}…" if len(msg) > MAX_DONE_MESSAGE else msg
+
+
 def _strip_private(obj: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in obj.items() if not k.startswith("_")}
     if "alternatives" in out:
@@ -260,6 +271,7 @@ class Session:
         self._hidden: list[dict[str, Any]] = []
         self._notices: list[str] = []
         self._unknown_items: list[dict[str, str]] = []
+        self._done_items: list[dict[str, str]] = []
         self._blocked_modules: list[str] = []
         self._module_roots: dict[str, list[str]] = {}
         self._status = "idle"
@@ -384,7 +396,7 @@ class Session:
 
     def _process_one_input(
         self, src: Path, event_id: str
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
         ftype, sig, size = _detect_type_and_sig(src)
         parent_dir = Path(os.path.realpath(src.parent))
         frontier: list[dict[str, Any]] = [{
@@ -405,19 +417,30 @@ class Session:
         }]
         proposals: list[dict[str, Any]] = []
         hidden: list[dict[str, Any]] = []
+        done_items: list[dict[str, str]] = []
         seen_stage: set[tuple[str, tuple[str, ...]]] = set()
 
         for _ in range(MAX_ROUNDS):
             next_frontier: list[dict[str, Any]] = []
             for ev in frontier:
-                p_sub, h_sub, st_sub = self._broadcast_step(ev, src, parent_dir, seen_stage)
+                p_sub, h_sub, d_sub, st_sub = self._broadcast_step(ev, src, parent_dir, seen_stage)
                 proposals.extend(p_sub)
                 hidden.extend(h_sub)
+                self._merge_done_items(done_items, d_sub)
                 next_frontier.extend(st_sub)
             if not next_frontier:
                 break
             frontier = next_frontier
-        return proposals, hidden
+        return proposals, hidden, done_items
+
+    @staticmethod
+    def _merge_done_items(dst: list[dict[str, str]], src: list[dict[str, str]]) -> None:
+        seen = {(d["path"], d["module"], d["message"]) for d in dst}
+        for item in src:
+            key = (item["path"], item["module"], item["message"])
+            if key not in seen:
+                seen.add(key)
+                dst.append(item)
 
     def _broadcast_step(
         self,
@@ -425,9 +448,10 @@ class Session:
         src: Path,
         parent_dir: Path,
         seen_stage: set[tuple[str, tuple[str, ...]]],
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]], list[dict[str, Any]]]:
         proposals: list[dict[str, Any]] = []
         hidden: list[dict[str, Any]] = []
+        done_items: list[dict[str, str]] = []
         next_ev: list[dict[str, Any]] = []
         send_ev = {k: v for k, v in ev.items() if k != "context_keys"}
         for info, res in self._safe_call_all(send_ev):
@@ -440,7 +464,9 @@ class Session:
             kind = res.get("kind")
             if kind == "pass":
                 continue
-            if kind == "hidden":
+            if kind == "done":
+                self._handle_done(info, res, src, done_items)
+            elif kind == "hidden":
                 self._handle_hidden(info, res, hidden)
             elif kind == "stage":
                 self._handle_stage(info, res, ev, seen_stage, next_ev)
@@ -448,7 +474,16 @@ class Session:
                 self._handle_card(info, res, ev, src, parent_dir, proposals)
             else:
                 self._add_notice(f"「{info.name}」回傳了看不懂的種類（已略過），其他結果不受影響")
-        return proposals, hidden, next_ev
+        return proposals, hidden, done_items, next_ev
+
+    def _handle_done(
+        self, info: Any, res: dict[str, Any], src: Path, done_items: list[dict[str, str]]
+    ) -> None:
+        msg = _clean_done_message(res)
+        if msg is None:
+            self._add_notice(f"「{info.name}」的完成說明格式不合契約（已略過），其他結果不受影響")
+            return
+        done_items.append({"name": src.name, "path": str(src), "module": info.name, "message": msg})
 
     def _handle_hidden(self, info: Any, res: dict[str, Any], hidden: list[dict[str, Any]]) -> None:
         if not _valid_hidden(res):
@@ -640,6 +675,7 @@ class Session:
         }
         self._notices = []
         self._unknown_items = []
+        self._done_items = []
         self._hidden = []
         self._blocked_modules = []
         self._last_inputs = [Path(p) for p in paths]
@@ -657,11 +693,12 @@ class Session:
         all_props: list[dict[str, Any]] = []
         seen_hidden: dict[tuple[str, str], dict[str, Any]] = {}
         for p in expanded:
-            props, hid = self._process_one_input(p, self._next_id())
+            props, hid, done_list = self._process_one_input(p, self._next_id())
             all_props.extend(props)
+            self._merge_done_items(self._done_items, done_list)
             for h in hid:
                 seen_hidden[(h["module"], h["context_key"])] = h
-            if not props and not hid:
+            if not props and not hid and not done_list:
                 ftype, _, _ = _detect_type_and_sig(p)
                 self._unknown_items.append({"name": p.name, "type": ftype})
 
@@ -676,7 +713,7 @@ class Session:
                     card["expanded"] = True
         self._cards = {**new_cards, **kept_applied}
         self._hidden = list(seen_hidden.values())
-        if self._unknown_items and (self._cards or self._hidden):
+        if self._unknown_items and (self._cards or self._hidden or self._done_items):
             names = "、".join(f"{x['name']}（{x['type']}）" for x in self._unknown_items)
             self._add_notice(f"這個還沒人會：{names}")
         self._refresh_status()
@@ -684,18 +721,18 @@ class Session:
 
     def _refresh_status(self) -> None:
         has_proposed = any(c["status"] == "proposed" for c in self._cards.values())
-        if self._blocked_modules:
-            self._status = "blocked_external"
-        elif has_proposed:
-            self._status = "cards"
-        elif self._hidden:
-            self._status = "hidden_only"
-        elif self._unknown_items:
-            self._status = "unknown"
-        elif self._cards:
-            self._status = "cards"
-        else:
-            self._status = "idle"
+        for cond, status in (
+            (self._blocked_modules, "blocked_external"),
+            (has_proposed, "cards"),
+            (self._hidden, "hidden_only"),
+            (self._unknown_items, "unknown"),
+            (self._done_items, "done"),
+            (self._cards, "cards"),
+        ):
+            if cond:
+                self._status = status
+                return
+        self._status = "idle"
 
     def _send_feedback(self, card: dict[str, Any], action: str) -> None:
         if self._check_external_providers():
@@ -735,8 +772,9 @@ class Session:
         all_props: list[dict[str, Any]] = []
         for ip in inp_paths:
             if ip.exists():
-                props, _ = self._process_one_input(ip, self._next_id())
+                props, _, done_list = self._process_one_input(ip, self._next_id())
                 all_props.extend(props)
+                self._merge_done_items(self._done_items, done_list)
         rebuilt_map = {
             c["card_id"]: c for c in self._group_proposals(all_props, force_expand=was_expanded)
         }
@@ -973,6 +1011,7 @@ class Session:
             "notices": list(self._notices),
             "cards": [_strip_private(c) for c in self._cards.values()],
             "hidden": list(self._hidden),
+            "done_items": list(self._done_items),
             "unknown_items": list(self._unknown_items),
             "blocked_modules": list(self._blocked_modules),
         }

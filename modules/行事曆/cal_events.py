@@ -148,12 +148,15 @@ def _build_changes(base: Path, cal_root: Path, src: Path, grouped: dict[datetime
     changes: list[dict] = []
     details: list[str] = []
     added_by_date: dict[datetime.date, list[str]] = {}
+    skipped_existing_count = 0
+    non_utf8_days = 0
     for date in sorted(grouped):
         notes = grouped[date]
         iso = date.isoformat()
         target = diary.day_folder(cal_root, iso) / "行程.txt"
         got = _read_exact_utf8(target)
         if got is None:
+            non_utf8_days += 1
             details.append(f"略過 {iso}：既有 行程.txt 不是 UTF-8，沒有動它")
             continue
         raw, old_text = got
@@ -188,10 +191,11 @@ def _build_changes(base: Path, cal_root: Path, src: Path, grouped: dict[datetime
             staged.write_bytes(data)
             changes.append({"op": op, "target": str(target), "staged": str(staged), "size": len(data)})
         if skipped_existing:
+            skipped_existing_count += len(skipped_existing)
             details.append(f"{iso} 略過 {len(skipped_existing)} 筆（行事曆裡已經有了）：{'、'.join(skipped_existing)}")
         if skipped_dup:
             details.append(f"{iso} 略過 {len(skipped_dup)} 筆（檔案內重複）：{'、'.join(skipped_dup)}")
-    return cid, changes, details, added_by_date
+    return cid, changes, details, added_by_date, skipped_existing_count, non_utf8_days
 
 
 def _update_counter(base: Path, mod_name: str, ev: dict) -> None:
@@ -271,8 +275,12 @@ def happened(app, event: dict, settings_name: str, today: datetime.date | None =
         }
 
     cal_root = data_root(base, settings_name)
-    cid, changes, details, added_by_date = _build_changes(base, cal_root, src, grouped)
+    cid, changes, details, added_by_date, skipped_existing_count, non_utf8_days = _build_changes(
+        base, cal_root, src, grouped
+    )
     if not changes:
+        if non_utf8_days == 0 and skipped_existing_count > 0:
+            return {"kind": "done", "message": "這些行程已經在行事曆裡"}
         return {"kind": "pass"}
     confident = (
         all(d >= ref_today for d in added_by_date)
