@@ -128,35 +128,70 @@ def _parse_entries(
     return grouped, unrecognized
 
 
+def _read_exact_utf8(path: Path) -> tuple[bytes, str] | None:
+    """讀取既有檔原始位元組並做嚴格 UTF-8 解碼；不存在回 (b"", "")，非 UTF-8 或讀不到回 None。"""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return b"", ""
+    except OSError:
+        return None
+    try:
+        return raw, raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def _build_changes(base: Path, cal_root: Path, src: Path, grouped: dict[datetime.date, list[str]]):
     cid = hashlib.sha256(f"{src}|{sorted(d.isoformat() for d in grouped)}".encode()).hexdigest()[:12]
     stage_dir = base / ".local" / "stage" / cid
     changes: list[dict] = []
     details: list[str] = []
+    added_by_date: dict[datetime.date, list[str]] = {}
     for date in sorted(grouped):
         notes = grouped[date]
         iso = date.isoformat()
         target = diary.day_folder(cal_root, iso) / "行程.txt"
-        old = diary.read_text(target)
-        if old is None:
+        got = _read_exact_utf8(target)
+        if got is None:
             details.append(f"略過 {iso}：既有 行程.txt 不是 UTF-8，沒有動它")
             continue
-        joined = "\n".join(notes)
-        if target.is_file():
-            sep = "" if (not old or old.endswith("\n")) else "\n"
-            new_text = f"{old}{sep}{joined}\n"
-            op = "modify"
-            details.append(f"{iso} 保留既有內容並附加 {len(notes)} 筆：{'、'.join(notes)}")
-        else:
-            new_text = f"{joined}\n"
-            op = "create"
-            details.append(f"{iso} 新增 {len(notes)} 筆：{'、'.join(notes)}")
-        stage_dir.mkdir(parents=True, exist_ok=True)
-        staged = stage_dir / f"{iso}_行程.txt"
-        data = new_text.encode("utf-8")
-        staged.write_bytes(data)
-        changes.append({"op": op, "target": str(target), "staged": str(staged), "size": len(data)})
-    return cid, changes, details
+        raw, old_text = got
+        existing = {ln.strip() for ln in old_text.splitlines() if ln.strip()}
+        seen = set(existing)
+        to_add: list[str] = []
+        skipped_existing: list[str] = []
+        skipped_dup: list[str] = []
+        for note in notes:
+            key = note.strip()
+            if key in existing:
+                skipped_existing.append(note)
+            elif key in seen:
+                skipped_dup.append(note)
+            else:
+                seen.add(key)
+                to_add.append(note)
+        if to_add:
+            added_by_date[date] = to_add
+            payload = ("\n".join(to_add) + "\n").encode("utf-8")
+            if target.is_file():
+                sep = b"" if (not raw or raw.endswith((b"\n", b"\r"))) else b"\n"
+                data = raw + sep + payload
+                op = "modify"
+                details.append(f"{iso} 保留既有內容並附加 {len(to_add)} 筆：{'、'.join(to_add)}")
+            else:
+                data = payload
+                op = "create"
+                details.append(f"{iso} 新增 {len(to_add)} 筆：{'、'.join(to_add)}")
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            staged = stage_dir / f"{iso}_行程.txt"
+            staged.write_bytes(data)
+            changes.append({"op": op, "target": str(target), "staged": str(staged), "size": len(data)})
+        if skipped_existing:
+            details.append(f"{iso} 略過 {len(skipped_existing)} 筆（行事曆裡已經有了）：{'、'.join(skipped_existing)}")
+        if skipped_dup:
+            details.append(f"{iso} 略過 {len(skipped_dup)} 筆（檔案內重複）：{'、'.join(skipped_dup)}")
+    return cid, changes, details, added_by_date
 
 
 def _update_counter(base: Path, mod_name: str, ev: dict) -> None:
@@ -221,11 +256,6 @@ def happened(app, event: dict, settings_name: str, today: datetime.date | None =
     if entry_count == 0 or (len(non_empty) >= 4 and entry_count / len(non_empty) < 0.35):
         return {"kind": "pass"}
 
-    confident = (
-        all(d >= ref_today for d in grouped)
-        and all(_HAS_HHMM.search(n) for ns in grouped.values() for n in ns)
-    )
-
     ctx = "calendar.text"
     rec = _load_mind(base)["contexts"].get(
         ctx, {"accepts": 0, "rejects": 0, "consecutive_rejects": 0}
@@ -241,14 +271,18 @@ def happened(app, event: dict, settings_name: str, today: datetime.date | None =
         }
 
     cal_root = data_root(base, settings_name)
-    cid, changes, details = _build_changes(base, cal_root, src, grouped)
+    cid, changes, details, added_by_date = _build_changes(base, cal_root, src, grouped)
     if not changes:
         return {"kind": "pass"}
+    confident = (
+        all(d >= ref_today for d in added_by_date)
+        and all(_HAS_HHMM.search(n) for ns in added_by_date.values() for n in ns)
+    )
     details.extend(unrecognized)
     summary = (
-        f"將 {next(iter(sorted(grouped))).isoformat()} 的行程記到行事曆"
-        if len(grouped) == 1
-        else f"將 {len(grouped)} 天的行程記到行事曆"
+        f"將 {next(iter(sorted(added_by_date))).isoformat()} 的行程記到行事曆"
+        if len(added_by_date) == 1
+        else f"將 {len(added_by_date)} 天的行程記到行事曆"
     )
     return {
         "kind": "card",
