@@ -135,7 +135,7 @@ def test_partial_duplicate_same_day_and_cross_day_skips_existing_and_reports_det
     snap2 = session.ingest([src2])
     card2 = _proposed(snap2)[0]
     assert len(card2["changes"]) == 1
-    assert card2["changes"][0]["target"].endswith("2027/03/07/行程.txt")
+    assert Path(card2["changes"][0]["target"]).as_posix().endswith("2027/03/07/行程.txt")
     assert "2027-03-07" in card2["summary"]
     assert "10:00 論文口試" in "\n".join(card2["details"]) and "略過" in "\n".join(card2["details"])
 
