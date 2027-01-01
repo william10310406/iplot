@@ -18,22 +18,10 @@ _LEADING_DATE = re.compile(
 )
 _HAS_HHMM = re.compile(r"(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!:\d|\d)")
 _LOG_TS = re.compile(r"\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}")
+_LOG_TIME = re.compile(r"\d{2}:\d{2}:\d{2}")
 _LOG_LEVEL_BRACKET = re.compile(r"\[(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL|CRITICAL)\]", re.I)
 _LOG_LEVEL_TIME = re.compile(r"\b(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL|CRITICAL)\b")
-_CURRENCY = re.compile(r"(?:NT\$|TWD|USD|JPY|EUR|RMB|HKD|[$¥€£]\s*\d)", re.I)
-_AMOUNT_ZH = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:元|圓|塊)")
-_ACCOUNT = re.compile(r"\b\d{3,4}-\d{5,}\b")
-_LONG_DIGITS = re.compile(r"\b\d{10,}\b")
 _KV_LINE = re.compile(r"^[^\s:：]{1,12}\s*[:：]\s*\S+")
-_LEADING_TIME = re.compile(r"^\d{1,2}:\d{2}\s+")
-_DAEMON_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*(?:\s+[A-Za-z][A-Za-z0-9_.-]*(?:\[\d+\])?)?:\s+")
-_SEMVER = re.compile(r"\bv?\d+\.\d+(?:\.\d+)?\b")
-_KV_EQ = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*=\S+")
-_THOUSANDS = re.compile(r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b")
-_TRAILING_NUM = re.compile(r"\s+\d+(?:\.\d+)?$")
-_MONEY_INDICATOR = re.compile(r"(?:(?<!免)費(?:用)?|金額|餘額|總計|合計|應付|實付|轉帳|匯款)")
-_SPACE_KV_ZH = re.compile(r"^[\u4e00-\u9fff]{2,4}\s+\S+$")
-_AUX_WORDS = ("帳單", "繳費", "發票", "收據", "應繳", "課表", "會議記錄")
 
 
 def _mind_path(base: Path) -> Path:
@@ -77,20 +65,8 @@ def _is_table(lines: list[str]) -> bool:
     return False
 
 
-def _is_log_or_code_note(note: str) -> bool:
-    body = _LEADING_TIME.sub("", note).strip()
-    if not body:
-        return True
-    if _DAEMON_PREFIX.match(body) or _SEMVER.search(body) or _KV_EQ.search(body):
-        return True
-    return body.isascii() and not any(ch.isupper() for ch in body)
-
-
-def _is_amount_or_fee_note(note: str) -> bool:
-    body = _LEADING_TIME.sub("", note).strip()
-    if _THOUSANDS.search(body) or _TRAILING_NUM.search(body):
-        return True
-    return bool(_MONEY_INDICATOR.search(body) and re.search(r"\d", body))
+def _is_c5_log_line(line: str) -> bool:
+    return bool(_LOG_LEVEL_BRACKET.search(line) or (_LOG_TIME.search(line) and _LOG_LEVEL_TIME.search(line)))
 
 
 def _match_leading_date(line: str) -> tuple[datetime.date | None, str] | None:
@@ -115,40 +91,23 @@ def _resolve_today(today: datetime.date | None = None) -> datetime.date:
     return datetime.date.today()
 
 
-def _is_profile_pair(lines: list[str]) -> bool:
-    if len(lines) != 2:
-        return False
-    has_attr = any(_SPACE_KV_ZH.match(ln) and not re.match(r"^\d{4}[-/年]", ln) for ln in lines)
-    short_date = any(
-        (got := _match_leading_date(_LIST_PREFIX.sub("", ln))) is not None
-        and 1 <= len(got[1].strip(" ,、:：-")) <= 3
-        and re.fullmatch(r"[\u4e00-\u9fff]{2,3}", got[1].strip(" ,、:：-"))
-        for ln in lines
-    )
-    return has_attr and short_date
-
-
 def _looks_non_event(text: str, lines: list[str]) -> bool:
-    if _LOG_TS.search(text) or _LOG_LEVEL_BRACKET.search(text) or "Traceback (" in text or "pid=" in text:
+    if _LOG_LEVEL_BRACKET.search(text) or "Traceback (" in text:
         return True
-    if _LOG_LEVEL_TIME.search(text) and re.search(r"\d{2}:\d{2}:\d{2}", text):
+    if _LOG_TS.search(text) and _LOG_LEVEL_TIME.search(text):
         return True
-    if _is_table(lines) or _is_profile_pair(lines):
-        return True
-    if _CURRENCY.search(text) or _AMOUNT_ZH.search(text) or _ACCOUNT.search(text) or _LONG_DIGITS.search(text):
+    if _is_table(lines):
         return True
     kv_hits = sum(
         1 for ln in lines if _KV_LINE.match(ln) and not re.match(r"^\d{4}[-/]\d{2}[-/]\d{2}", ln)
     )
-    if kv_hits >= 2:
-        return True
-    return any(w in text for w in _AUX_WORDS)
+    return kv_hits >= 2
 
 
 def _parse_entries(
     raw_lines: list[str], today: datetime.date
 ) -> tuple[dict[datetime.date, list[str]], list[str]]:
-    today_year = today.year
+    del today
     grouped: dict[datetime.date, list[str]] = {}
     unrecognized: list[str] = []
     for idx, raw in enumerate(raw_lines, 1):
@@ -162,15 +121,7 @@ def _parse_entries(
             continue
         date, raw_note = matched
         note = raw_note.strip(" ,、:：-")
-        bad_note = (
-            date is None
-            or not (today_year - 5 <= date.year <= today_year + 10)
-            or len(note) < 2
-            or bool(re.search(r"\d{2}:\d{2}:\d{2}", note))
-            or _is_log_or_code_note(note)
-            or _is_amount_or_fee_note(note)
-        )
-        if bad_note:
+        if date is None or len(note) < 2 or _is_c5_log_line(clean):
             unrecognized.append(f"第 {idx} 行未能辨識：{clean}")
             continue
         grouped.setdefault(date, []).append(note)

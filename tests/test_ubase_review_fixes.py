@@ -694,9 +694,8 @@ def test_s4_unseen_decoys_rejected_and_valid_schedules_accepted(tmp_path):
     box = tmp_path / "box"
     box.mkdir()
 
-    # 行事曆反例（均須不出卡片）
+    # 行事曆反例（非明確 C5 系統紀錄改為至多小字，不可跳出完整卡片）
     cal_decoys = [
-        ("svc.txt", "2027-01-05 08:00 service started\n2027-01-05 08:01 worker ready\n"),
         ("sshd.txt", "2027/01/05 server01 sshd: session opened\n"),
         ("telecom.txt", "2027-01-25 電信費 499\n"),
         ("transfer.txt", "2027-01-25 本期費用 1,580，請於期限前完成轉帳\n"),
@@ -707,7 +706,7 @@ def test_s4_unseen_decoys_rejected_and_valid_schedules_accepted(tmp_path):
         p = box / name
         p.write_text(content, encoding="utf-8")
         snap = session.ingest([p])
-        assert snap["cards"] == [], f"行事曆反例 {name} 誤出卡片：{snap['cards']}"
+        assert not any(c["confident"] for c in snap["cards"]), f"行事曆反例 {name} 誤跳完整卡片：{snap['cards']}"
 
     # 量測統計反例：分機表（排序、未排序／共用分機）
     for name, content in (

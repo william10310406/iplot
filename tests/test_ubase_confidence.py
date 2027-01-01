@@ -506,3 +506,113 @@ def test_c5_obvious_unrelated_decoys_zero_noise(tmp_path):
         assert snap["cards"] == [], f"明顯無關反例 {p.name} 誤出卡片或小字：{snap['cards']}"
         assert snap["status"] == "unknown"
         assert "這個還沒人會" in snap["notice_text"]
+
+
+def test_c4_calendar_does_not_drop_lowercase_english_or_general_dated_entries(tmp_path, monkeypatch):
+    monkeypatch.setenv("IPLOT_CALENDAR_TODAY", "2027-03-01")
+    home, _, _, _, session, _ = _boot(tmp_path, bundled=("事件工作台", "行事曆"))
+    cal_root = tmp_path / "cal"
+    cal_root.mkdir()
+    _set_cal_root(home, cal_root)
+    box = tmp_path / "box"
+    box.mkdir()
+
+    # 有合法日期、今天或之後且有 HH:MM（含全小寫英文與冒號／版本號／數字）→ confident=True
+    for name, content in (
+        ("en_lower.txt", "2027-03-05 14:00 dentist appointment\n"),
+        ("room.txt", "2027-03-05 14:00 room 301\n"),
+        ("spec.txt", "2027-03-05 14:00 review v2.0 spec\n"),
+        ("zoom.txt", "2027-03-05 14:00 zoom: team sync\n"),
+    ):
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        cards = session.ingest([p])["cards"]
+        assert len(cards) == 1, f"{name} 不應被丟棄：{cards}"
+        assert cards[0]["confident"] is True and cards[0]["expanded"] is True, name
+
+    # 有合法日期但缺 HH:MM 或過去日期 → 至少收成小字，不誤跳大卡
+    for name, content in (
+        ("en_notime.txt", "2027-03-05 dentist appointment\n"),
+        ("fee_line.txt", "2027-03-05 電信費 499\n"),
+        ("birth.txt", "2001-03-04 出生\n"),
+    ):
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        cards = session.ingest([p])["cards"]
+        assert len(cards) == 1, f"{name} 應至少收成小字：{cards}"
+        assert cards[0]["confident"] is False and cards[0]["expanded"] is False, name
+
+    # C5 明確系統紀錄（HH:MM:SS + 等級標記）→ 完全不出
+    sys_log = box / "sys_c5.log"
+    sys_log.write_text(
+        "2027-03-05 08:15:23 [INFO] started\n2027-03-05 08:15:24 ERROR timeout\n",
+        encoding="utf-8",
+    )
+    assert session.ingest([sys_log])["cards"] == []
+
+
+def test_c4_measurement_supports_numeric_group_and_blocks_id_seat_yearmonth(tmp_path):
+    _, _, _, _, session, _ = _boot(tmp_path, bundled=("事件工作台", "量測統計"))
+    box = tmp_path / "box"
+    box.mkdir()
+
+    # 正例：數字分組 + >=2 組 + 每組 >=3 筆 + 小數點 → confident=True
+    for name, content in (
+        (
+            "temp_yield.csv",
+            "temp_c,yield\n25,10.1\n25,10.3\n25,10.2\n40,14.8\n40,15.1\n40,14.9\n",
+        ),
+        (
+            "sample_temp.csv",
+            "sample_id,temp_c,yield\nS1,25,10.1\nS2,25,10.3\nS3,25,10.2\nS4,40,14.8\nS5,40,15.1\nS6,40,14.9\n",
+        ),
+        (
+            "conc_abs.csv",
+            "conc_M,absorbance\n0.1,0.12\n0.1,0.14\n0.1,0.13\n0.5,0.61\n0.5,0.59\n0.5,0.60\n",
+        ),
+    ):
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        cards = session.ingest([p])["cards"]
+        assert len(cards) == 1, f"{name} 應辨識為量測表：{cards}"
+        assert cards[0]["confident"] is True and cards[0]["expanded"] is True, name
+
+    # 小字：每組 2 筆，或純整數重複值
+    for name, content in (
+        ("temp_two.csv", "temp_c,yield\n25,10.1\n25,10.3\n40,14.8\n40,15.1\n"),
+        ("temp_count.csv", "temp_c,count\n25,12\n25,15\n25,12\n25,14\n40,28\n40,31\n40,28\n40,30\n"),
+    ):
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        cards = session.ingest([p])["cards"]
+        assert len(cards) == 1, f"{name} 應收成小字：{cards}"
+        assert cards[0]["confident"] is False and cards[0]["expanded"] is False, name
+
+    # 拒絕：編號表、座位表、年月表（含帶小數業績欄）
+    for name, content in (
+        (
+            "batch_id.csv",
+            "batch,item_id\n1,1001\n1,1002\n1,1003\n2,2001\n2,2002\n2,2003\n",
+        ),
+        (
+            "seat.csv",
+            "row,seat\n1,1\n1,2\n1,3\n1,4\n1,5\n1,6\n2,1\n2,2\n2,3\n2,4\n2,5\n2,6\n",
+        ),
+        (
+            "ym.csv",
+            "year,month\n2025,1\n2025,2\n2025,3\n2025,4\n2025,5\n2025,6\n2026,1\n2026,2\n2026,3\n2026,4\n2026,5\n2026,6\n",
+        ),
+        (
+            "ym_sales.csv",
+            "year,month,sales\n2025,1,12.5\n2025,2,13.1\n2025,3,11.9\n2025,4,14.2\n2025,5,13.8\n2025,6,15.0\n"
+            "2026,1,15.2\n2026,2,16.1\n2026,3,14.8\n2026,4,17.0\n2026,5,16.5\n2026,6,18.2\n",
+        ),
+        (
+            "ym_sales_3y2m.csv",
+            "year,month,sales\n2024,1,10.5\n2024,2,11.1\n2025,1,12.2\n2025,2,13.0\n2026,1,14.1\n2026,2,14.9\n",
+        ),
+    ):
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        cards = session.ingest([p])["cards"]
+        assert cards == [], f"{name} 不應出卡片或小字：{cards}"

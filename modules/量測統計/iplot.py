@@ -78,30 +78,45 @@ def _extract_columns(body, ncol: int):
             unique_entity_cols.add(j)
         col_stats.append((j, non_miss, num_strs, vals, frac))
 
-    cat_cands, num_cands = [], []
+    text_cat_cands, num_group_cands, num_cands = [], [], []
     for j, non_miss, num_strs, vals, frac in col_stats:
         if frac < 0.2:
             uniq = len(set(non_miss))
             if 2 <= uniq < len(non_miss):
-                cat_cands.append((uniq / len(non_miss), j))
+                text_cat_cands.append((uniq / len(non_miss), j))
         elif frac >= 0.7:
+            g_counts = {}
+            for v in vals:
+                g_counts[v] = g_counts.get(v, 0) + 1
+            if 2 <= len(g_counts) < len(vals) and all(cnt >= 2 for cnt in g_counts.values()):
+                num_group_cands.append((len(g_counts) / len(vals), j))
             has_other_unique = any(k != j for k in unique_entity_cols)
             if _is_code_or_id_column(num_strs, vals, has_other_unique):
                 continue
             dec_frac = sum(1 for x in num_strs if "." in x) / len(non_miss)
             score = dec_frac * 2.0 + len(set(vals)) / len(vals)
             num_cands.append((score, j))
+    use_num_group = not text_cat_cands
+    cat_cands = num_group_cands if use_num_group else text_cat_cands
     if not cat_cands or not num_cands:
         return None
     cat_cands.sort(key=lambda t: (t[0], t[1]))
     num_cands.sort(key=lambda t: (-t[0], t[1]))
-    cc, vc = cat_cands[0][1], num_cands[0][1]
+    cc = cat_cands[0][1]
+    val_cands = [t for t in num_cands if t[1] != cc]
+    if not val_cands:
+        return None
+    vc = val_cands[0][1]
+    if use_num_group and _is_year_month_table(col_stats, cc):
+        return None
     rows, excluded = [], []
     has_decimal = False
     for idx, cols in body:
         c, v = cols[cc].strip(), cols[vc].strip()
         if c.lower() in _MISSING or v.lower() in _MISSING:
             excluded.append(f"第 {idx} 列缺值：{v or '空白'}")
+        elif use_num_group and not _NUM.match(c):
+            excluded.append(f"第 {idx} 列分組非數值：{c}")
         elif not _NUM.match(v):
             excluded.append(f"第 {idx} 列非數值：{v}")
         else:
@@ -109,7 +124,42 @@ def _extract_columns(body, ncol: int):
                 has_decimal = True
             rows.append((idx, c, float(v)))
     valid = _validate_groups(rows, excluded)
-    return (*valid, has_decimal) if valid else None
+    if not valid:
+        return None
+    if use_num_group and _is_grid_or_seq_per_group(rows, has_decimal):
+        return None
+    return (*valid, has_decimal)
+
+
+def _is_year_month_table(col_stats, cc: int) -> bool:
+    year_cols = {
+        j for j, _, _, vals, frac in col_stats
+        if frac >= 0.7 and vals and all(v.is_integer() and 1900 <= int(v) <= 2100 for v in vals)
+    }
+    month_cols = {
+        j for j, _, _, vals, frac in col_stats
+        if frac >= 0.7 and vals and all(v.is_integer() and 1 <= int(v) <= 12 for v in vals)
+    }
+    if cc in year_cols and any(m != cc for m in month_cols):
+        return True
+    return cc in month_cols and any(y != cc for y in year_cols)
+
+
+def _is_grid_or_seq_per_group(rows, has_decimal: bool) -> bool:
+    if has_decimal:
+        return False
+    grouped = {}
+    for _, c, v in rows:
+        if not v.is_integer():
+            return False
+        grouped.setdefault(c, []).append(int(v))
+    if not grouped:
+        return False
+    for vs in grouped.values():
+        sv = sorted(vs)
+        if len(sv) < 2 or any(sv[i + 1] - sv[i] != 1 for i in range(len(sv) - 1)):
+            return False
+    return True
 
 
 def _is_code_or_id_column(num_strs: list[str], vals: list[float], has_other_unique: bool) -> bool:
