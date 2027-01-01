@@ -199,3 +199,37 @@ def test_a_real_session_logs_one_row_per_main_panel_decision(tmp_path):
     for r in rows:
         assert r["n_before"] == n
         n += 1 if r["pressed"] else 0
+
+
+def test_sim_view_has_panel_name_and_does_not_spawn_main_panel(tmp_path):
+    """SimView 代表已開在模擬面板內：app.panel 不可為 None，按到主控面板時不可另開脫離的 main.py。"""
+    import importlib.util
+
+    from conftest import make_module
+
+    from core.app import App
+    from core.core import Core
+    from core.types import Config
+
+    home = tmp_path / "iPLoT"
+    (home / "modules").mkdir(parents=True)
+    root = Path(__file__).resolve().parents[1]
+    panel_dir = make_module(home / "modules", "主控面板", (root / "modules" / "主控面板" / "iplot.py").read_text(encoding="utf-8"))
+    rec = sim.Recorder(tmp_path, {"id": "t"}, "r1")
+    try:
+        view = sim.SimView(brain=None, rec=rec, steps=0)
+        core = Core(home, Config(roots=("modules",), editor=None, history_keep=5, neurons=False), view)
+        core.rescan()
+        panel_info = next(m for g in core.top() for m in g.modules if m.name == "主控面板")
+        app = App(core, panel_info)
+        assert app.panel is not None
+
+        spec = importlib.util.spec_from_file_location("test_panel_mod", panel_dir / "iplot.py")
+        panel_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(panel_mod)
+        spawned = []
+        panel_mod.open_panel(app, home, popen=lambda *a, **kw: spawned.append(a))
+        assert spawned == []
+        assert any("主控面板已經開著" in line for line in view.logs)
+    finally:
+        rec.close()

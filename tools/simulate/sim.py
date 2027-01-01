@@ -142,6 +142,7 @@ class SimView:
 
     def __init__(self, brain, rec: Recorder, steps: int):
         self.brain, self.rec, self.left = brain, rec, steps
+        self.name = "模擬"
         self.core = None
         self.logs: list[str] = []
         self.groups = ()
