@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import secrets
 import shutil
 import stat
 from pathlib import Path
@@ -212,11 +213,12 @@ def _valid_card_shape(res: dict[str, Any]) -> bool:
     return isinstance(res["changes"], list) and len(res["changes"]) > 0
 
 
-def _rank_key(item: dict[str, Any]) -> tuple[float, int, str, str]:
+def _rank_key(item: dict[str, Any]) -> tuple[float, int, str, str, str, str]:
     acc, rej = item["accepts"], item["rejects"]
     score = (acc + 1) / (acc + rej + 2)
     chain = item["chain"]
-    return (-score, len(chain), "|".join(chain), item["raw_id"])
+    targets = "|".join(c["target"] for c in item["changes"])
+    return (-score, len(chain), "|".join(chain), item["emit_type"], item["input_path"], targets)
 
 
 def _merge_ctx_keys(dst: dict[str, list[str]], src: dict[str, str]) -> None:
@@ -228,15 +230,13 @@ def _merge_ctx_keys(dst: dict[str, list[str]], src: dict[str, str]) -> None:
             bucket.append(ck)
 
 
-def _safe_remove_empty_parents(folder: Path, stop_at: list[Path]) -> None:
-    cur = folder
-    stops = {os.path.realpath(s) for s in stop_at}
-    while os.path.realpath(cur) not in stops and cur.parent != cur:
-        try:
-            cur.rmdir()
-        except OSError:
-            break
-        cur = cur.parent
+def _remove_created_empty_dirs(created_dirs: list[str]) -> None:
+    """只移除 manifest 記錄之本次新建資料夾（由深到淺且必須為空），絕不碰原本就存在的空資料夾。"""
+    for raw in sorted(set(created_dirs), key=lambda p: len(Path(p).parts), reverse=True):
+        folder = Path(raw)
+        if folder.is_dir() and not folder.is_symlink():
+            with contextlib.suppress(OSError):
+                folder.rmdir()
 
 
 def _strip_private(obj: dict[str, Any]) -> dict[str, Any]:
@@ -267,8 +267,13 @@ class Session:
 
     def _next_id(self) -> str:
         self._seq += 1
-        seed = f"{os.getpid()}|{self._seq}|{self.app.module.name}".encode()
-        return hashlib.sha256(seed).hexdigest()[:16]
+        return secrets.token_hex(8)
+
+    def _unique_card_id(self) -> str:
+        cid = self._next_id()
+        while cid in self._cards or (self.undo_root / cid).exists():
+            cid = self._next_id()
+        return cid
 
     def _add_notice(self, message: str) -> None:
         if message and message not in self._notices:
@@ -559,7 +564,7 @@ class Session:
             _merge_ctx_keys(ctx_all, w["context_keys"])
         summary = f"{first['summary']}（共 {len(changes)} 個檔案）" if len(changes) > 1 else first["summary"]
         return {
-            "card_id": reuse_id or self._next_id(),
+            "card_id": reuse_id or self._unique_card_id(),
             "emit_type": first["emit_type"],
             "chain": list(first["chain"]),
             "summary": summary,
@@ -608,7 +613,9 @@ class Session:
         return self._group_slots(slots)
 
     def ingest(self, paths: list[Path]) -> dict[str, Any]:
-        kept_applied = {cid: c for cid, c in self._cards.items() if c["status"] == "applied"}
+        kept_applied = {
+            cid: c for cid, c in self._cards.items() if c["status"] in ("applied", "partial_reverted")
+        }
         self._notices = []
         self._unknown_items = []
         self._hidden = []
@@ -704,9 +711,20 @@ class Session:
         self._add_notice("預覽已過期，已重新產生")
         self._refresh_status()
 
+    def _allocate_undo_dir(self, preferred_id: str) -> tuple[str, Path]:
+        self.undo_root.mkdir(parents=True, exist_ok=True)
+        undo_id = preferred_id
+        while True:
+            candidate = self.undo_root / undo_id
+            try:
+                candidate.mkdir(parents=False, exist_ok=False)
+                return undo_id, candidate
+            except FileExistsError:
+                undo_id = self._unique_card_id()
+
     def _write_undo_and_apply(self, card: dict[str, Any]) -> bool:
-        undo_dir = self.undo_root / card["card_id"]
-        undo_dir.mkdir(parents=True, exist_ok=True)
+        undo_id, undo_dir = self._allocate_undo_dir(card["card_id"])
+        card["_undo_id"] = undo_id
         entries: list[dict[str, Any]] = []
         created_dirs: list[str] = []
         for idx, ch in enumerate(card["changes"]):
@@ -732,7 +750,13 @@ class Session:
                 "reverted": False,
             })
 
-        manifest = {"card_id": card["card_id"], "state": "applying", "entries": entries, "created_dirs": created_dirs}
+        manifest = {
+            "card_id": card["card_id"],
+            "undo_id": undo_id,
+            "state": "applying",
+            "entries": entries,
+            "created_dirs": created_dirs,
+        }
         _save_manifest(undo_dir, manifest)
 
         applied_idx: list[int] = []
@@ -746,7 +770,7 @@ class Session:
                 applied_idx.append(idx)
                 _save_manifest(undo_dir, manifest)
         except OSError as exc:
-            self._rollback_entries(undo_dir, entries, applied_idx)
+            self._rollback_entries(undo_dir, entries, applied_idx, created_dirs)
             manifest["state"] = "rolled_back"
             _save_manifest(undo_dir, manifest)
             self._add_notice(f"寫入時發生問題（{type(exc).__name__}），已全部復原")
@@ -756,7 +780,9 @@ class Session:
         _save_manifest(undo_dir, manifest)
         return True
 
-    def _rollback_entries(self, undo_dir: Path, entries: list[dict[str, Any]], idxs: list[int]) -> None:
+    def _rollback_entries(
+        self, undo_dir: Path, entries: list[dict[str, Any]], idxs: list[int], created_dirs: list[str]
+    ) -> None:
         for idx in reversed(idxs):
             ent = entries[idx]
             tp = Path(ent["target"])
@@ -765,6 +791,7 @@ class Session:
             else:
                 tp.unlink(missing_ok=True)
             ent["reverted"] = True
+        _remove_created_empty_dirs(created_dirs)
 
     def use(self, card_id: str) -> dict[str, Any]:
         card = self._cards.get(card_id)
@@ -812,7 +839,7 @@ class Session:
         card = self._cards.get(card_id)
         if not card or card["status"] not in ("applied", "partial_reverted"):
             return self.snapshot()
-        undo_dir = self.undo_root / card_id
+        undo_dir = self.undo_root / (card.get("_undo_id") or card_id)
         manifest_path = undo_dir / "manifest.json"
         if not manifest_path.exists():
             card["message"] = "找不到復原紀錄，沒有動任何檔案"
@@ -832,9 +859,9 @@ class Session:
                 _write_atomic(tp, (undo_dir / ent["backup"]).read_bytes())
             else:
                 tp.unlink(missing_ok=True)
-                _safe_remove_empty_parents(tp.parent, [Path(ent["parent_dir"])])
             ent["reverted"] = True
 
+        _remove_created_empty_dirs(manifest.get("created_dirs", []))
         manifest["state"] = "partial_reverted" if kept_msgs else "reverted"
         _save_manifest(undo_dir, manifest)
         if kept_msgs:

@@ -65,21 +65,30 @@ def _parse_delimited(text: str):
 
 
 def _extract_columns(body, ncol: int):
-    cat_cands, num_cands = [], []
+    col_stats = []
+    unique_entity_cols = set()
     for j in range(ncol):
         non_miss = [cols[j] for _, cols in body if cols[j].lower() not in _MISSING]
         if not non_miss:
             continue
-        vals = [float(x) for x in non_miss if _NUM.match(x)]
+        num_strs = [x for x in non_miss if _NUM.match(x)]
+        vals = [float(x) for x in num_strs]
         frac = len(vals) / len(non_miss)
+        if frac < 0.2 and len(non_miss) >= 3 and len(set(non_miss)) == len(non_miss):
+            unique_entity_cols.add(j)
+        col_stats.append((j, non_miss, num_strs, vals, frac))
+
+    cat_cands, num_cands = [], []
+    for j, non_miss, num_strs, vals, frac in col_stats:
         if frac < 0.2:
             uniq = len(set(non_miss))
             if 2 <= uniq < len(non_miss):
                 cat_cands.append((uniq / len(non_miss), j))
         elif frac >= 0.7:
-            if _is_monotonic_or_small_setting(vals):
+            has_other_unique = any(k != j for k in unique_entity_cols)
+            if _is_code_or_id_column(num_strs, vals, has_other_unique):
                 continue
-            dec_frac = sum(1 for x in non_miss if _NUM.match(x) and "." in x) / len(non_miss)
+            dec_frac = sum(1 for x in num_strs if "." in x) / len(non_miss)
             score = dec_frac * 2.0 + len(set(vals)) / len(vals)
             num_cands.append((score, j))
     if not cat_cands or not num_cands:
@@ -99,12 +108,22 @@ def _extract_columns(body, ncol: int):
     return _validate_groups(rows, excluded)
 
 
-def _is_monotonic_or_small_setting(vals: list[float]) -> bool:
+def _is_code_or_id_column(num_strs: list[str], vals: list[float], has_other_unique: bool) -> bool:
     if len(vals) >= 4:
         diffs = [round(vals[i + 1] - vals[i], 6) for i in range(len(vals) - 1)]
         if all(d > 0 for d in diffs) and len(set(diffs)) == 1:
             return True
-    return all(v.is_integer() for v in vals) and len(set(vals)) <= 5
+    if all(v.is_integer() for v in vals) and len(set(vals)) <= 5:
+        return True
+    plain_int = all("." not in s and "e" not in s.lower() and not s.startswith(("-", "+")) for s in num_strs)
+    if not plain_int or not vals:
+        return False
+    if any(len(s) >= 2 and s.startswith("0") for s in num_strs):
+        return True
+    uniq_ratio = len(set(vals)) / len(vals)
+    if len({len(s) for s in num_strs}) == 1 and len(num_strs[0]) >= 3 and uniq_ratio >= 0.9:
+        return True
+    return has_other_unique and all(v >= 100 for v in vals) and uniq_ratio >= 0.75
 
 
 def _validate_groups(rows, excluded):

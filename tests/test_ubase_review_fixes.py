@@ -572,3 +572,172 @@ def test_r13_already_clean_photo_produces_no_card(tmp_path):
         res = session.ingest([p])
         proposed = [c for c in res["cards"] if c["status"] == "proposed"]
         assert proposed == [], f"乾淨圖檔 {p.name} 不應再出清理卡片"
+
+
+def test_s1_revert_and_rollback_preserve_preexisting_empty_dirs(tmp_path, monkeypatch):
+    home, _, wb, _, session = _boot(tmp_path, bundled=("事件工作台", "行事曆"))
+    cal_root = tmp_path / "cal"
+    pre_year = cal_root / "2027"
+    pre_year.mkdir(parents=True)
+    (home / "modules" / "行事曆" / "設定.json").write_text(
+        json.dumps({"資料夾": str(cal_root)}, ensure_ascii=False), encoding="utf-8"
+    )
+    box = tmp_path / "box"
+    box.mkdir()
+    ev = box / "one.txt"
+    ev.write_text("2027-07-05 下午開會\n", encoding="utf-8")
+
+    snap = session.ingest([ev])
+    cid = snap["cards"][0]["card_id"]
+    session.use(cid)
+    created_day = cal_root / "2027" / "07" / "05"
+    created_month = cal_root / "2027" / "07"
+    assert created_day.is_dir()
+
+    session.revert(cid)
+    assert not created_day.exists()
+    assert not created_month.exists()
+    assert pre_year.is_dir(), "原本就存在的空資料夾 2027/ 不可被刪除"
+    assert cal_root.is_dir(), "行事曆根資料夾不可被刪除"
+
+    # 套用失敗自動回滾時，也必須清除這次新建的空資料夾並保留原有的 2027/
+    ev2 = box / "two.txt"
+    ev2.write_text("2027-08-01 實驗討論\n2027-08-02 論文修改\n", encoding="utf-8")
+    snap2 = session.ingest([ev2])
+    c2 = next(c for c in snap2["cards"] if c["status"] == "proposed")
+    t1 = Path(c2["changes"][0]["target"])
+    t2 = Path(c2["changes"][1]["target"])
+    orig_write = wb._write_atomic
+
+    def fail_second(path: Path, data: bytes) -> None:
+        if path == t2:
+            raise OSError("disk full")
+        orig_write(path, data)
+
+    monkeypatch.setattr(wb, "_write_atomic", fail_second)
+    session.use(c2["card_id"])
+    assert not t1.exists() and not t2.exists()
+    assert not (cal_root / "2027" / "08" / "01").exists()
+    assert not (cal_root / "2027" / "08").exists()
+    assert pre_year.is_dir()
+    assert cal_root.is_dir()
+
+
+def test_s2_ingest_preserves_partial_reverted_cards(tmp_path):
+    _, _, _, _, session = _boot(tmp_path, bundled=("事件工作台", "照片清理"))
+    box = tmp_path / "box"
+    box.mkdir()
+    p1 = box / "a.jpg"
+    p2 = box / "b.jpg"
+    p3 = box / "c.jpg"
+    _dirty_jpeg(p1, color=(10, 20, 30))
+    _dirty_jpeg(p2, color=(40, 50, 60))
+    _dirty_jpeg(p3, color=(70, 80, 90))
+
+    snap1 = session.ingest([p1, p2])
+    cid = snap1["cards"][0]["card_id"]
+    session.use(cid)
+    t2 = Path(snap1["cards"][0]["changes"][1]["target"])
+    t2.write_bytes(b"user-edit")
+
+    rev = session.revert(cid)
+    assert next(c for c in rev["cards"] if c["card_id"] == cid)["status"] == "partial_reverted"
+
+    snap2 = session.ingest([p3])
+    kept = [c for c in snap2["cards"] if c["card_id"] == cid]
+    assert kept and kept[0]["status"] == "partial_reverted"
+
+
+def test_s3_random_id_no_undo_collision_and_deterministic_rank(tmp_path):
+    _, view, wb, _, s1 = _boot(
+        tmp_path,
+        extra={
+            "同分甲": _simple_text_mod("同分甲", "a", accepts_init=0),
+            "同分乙": _simple_text_mod("同分乙", "b", accepts_init=0),
+        },
+    )
+    s2 = wb.Session(s1.app)
+    box = tmp_path / "box"
+    box.mkdir()
+    f = box / "note.txt"
+    f.write_text("hi", encoding="utf-8")
+
+    sn1 = s1.ingest([f])
+    sn2 = s2.ingest([f])
+    id1 = sn1["cards"][0]["card_id"]
+    id2 = sn2["cards"][0]["card_id"]
+    assert id1 != id2, "不同 Session 重開不應算出相同識別碼"
+    assert sn1["cards"][0]["chain"] == sn2["cards"][0]["chain"], "同分排序不可依隨機識別碼"
+
+    # 預先佔用 undo_root/<id1> 模擬舊備份撞號 → 套用後舊 manifest 不得被覆寫，且仍可復原本次套用
+    old_undo = s1.undo_root / id1
+    old_undo.mkdir(parents=True, exist_ok=True)
+    sentinel = json.dumps({"card_id": id1, "sentinel": "OLD_BACKUP"})
+    (old_undo / "manifest.json").write_text(sentinel, encoding="utf-8")
+
+    s1.use(id1)
+    target = Path(sn1["cards"][0]["changes"][0]["target"])
+    assert target.exists()
+    assert (old_undo / "manifest.json").read_text(encoding="utf-8") == sentinel
+    s1.revert(id1)
+    assert not target.exists()
+    assert view.reports == []
+
+
+def test_s4_unseen_decoys_rejected_and_valid_schedules_accepted(tmp_path):
+    home, _, _, _, session = _boot(tmp_path, bundled=("事件工作台", "量測統計", "行事曆"))
+    cal_root = tmp_path / "cal"
+    cal_root.mkdir()
+    (home / "modules" / "行事曆" / "設定.json").write_text(
+        json.dumps({"資料夾": str(cal_root)}, ensure_ascii=False), encoding="utf-8"
+    )
+    box = tmp_path / "box"
+    box.mkdir()
+
+    # 行事曆反例（均須不出卡片）
+    cal_decoys = [
+        ("svc.txt", "2027-01-05 08:00 service started\n2027-01-05 08:01 worker ready\n"),
+        ("sshd.txt", "2027/01/05 server01 sshd: session opened\n"),
+        ("telecom.txt", "2027-01-25 電信費 499\n"),
+        ("transfer.txt", "2027-01-25 本期費用 1,580，請於期限前完成轉帳\n"),
+        ("release.txt", "2027-01-05 v1.2.0 released\n"),
+        ("profile.txt", "姓名 王小明\n2001-03-04 出生\n"),
+    ]
+    for name, content in cal_decoys:
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        snap = session.ingest([p])
+        assert snap["cards"] == [], f"行事曆反例 {name} 誤出卡片：{snap['cards']}"
+
+    # 量測統計反例：分機表（排序、未排序／共用分機）
+    for name, content in (
+        ("ext_seq.csv", "name,dept,ext\n王小明,研發,201\n林小華,研發,202\n陳大文,行政,305\n李小美,行政,306\n"),
+        ("ext_shared.csv", "name,dept,ext\n王小明,研發,215\n林小華,研發,218\n陳大文,行政,342\n李小美,行政,349\n張三,業務,412\n"),
+    ):
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        snap = session.ingest([p])
+        assert snap["cards"] == [], f"量測統計反例 {name} 誤出卡片：{snap['cards']}"
+
+    # 正例（均須通過）
+    valid_cases = [
+        ("v1.txt", "2027-03-01 14:00 和教授開會\n", {"2027/03/01": ["14:00 和教授開會"]}),
+        ("v2.txt", "2027-03-05 社團聚餐\n", {"2027/03/05": ["社團聚餐"]}),
+        ("v3.txt", "- 2027/03/09 看牙醫\n", {"2027/03/09": ["看牙醫"]}),
+        (
+            "v4.txt",
+            "2027-03-12 09:30 小組討論\n2027-03-12 晚上聚會\n",
+            {"2027/03/12": ["09:30 小組討論", "晚上聚會"]},
+        ),
+    ]
+    for name, content, expect in valid_cases:
+        p = box / name
+        p.write_text(content, encoding="utf-8")
+        snap = session.ingest([p])
+        proposed = [c for c in snap["cards"] if c["status"] == "proposed"]
+        assert len(proposed) == 1 and proposed[0]["chain"] == ["行事曆"], f"正例 {name} 失敗：{snap}"
+        session.use(proposed[0]["card_id"])
+        for rel, lines in expect.items():
+            got = (cal_root / rel / "行程.txt").read_text(encoding="utf-8")
+            for ln in lines:
+                assert ln in got, f"正例 {name} 缺 {ln}"
